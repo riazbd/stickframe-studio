@@ -338,3 +338,16 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   caption band. RENDERER_VERSION 1.0.11.
 - Prop states are numbers: `PropPlacement._numeric_state` turns model words into 1.0/0.0 (a phone "glowing_coral"
   screen crashed a B4 render). Ticks close rows left in "producing" by a restart.
+
+## Handoff to Claude Duet; the VPS is test bench + production (2026-12-12)
+- Private repo `riazbd/stickframe-studio`. `DUET.md` is the handoff brief.
+- Push to main → workflow `test-and-deploy` → `deploy/ship.sh` on the VPS: UI build (node container), new image,
+  fast tests inside it (103 passed, 1 skipped), swap, health check with automatic rollback. Docs-only pushes don't
+  restart production.
+- Dev box `stickframe-dev`: ttyd browser terminal at https://studio.riaznur.com/term/ (Caddy, same login).
+  - `/src` is a git clone that can push, via a VPS deploy key.
+  - `/work` is scratch, `/prod` is the live work dir.
+  - Limits: 1 CPU, 1.2 GB.
+- Workflows `vps` (run a host command) and `modal-painter` (modal deploy). GitHub secrets: the VPS ssh key and the
+  Modal token.
+- Lesson: git drops empty dirs; `assets/*` keep `.gitkeep` (the server's startup mkdir under /app fails without them).
