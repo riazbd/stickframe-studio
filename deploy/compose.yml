@@ -27,7 +27,7 @@ services:
       - ./src:/src
       - ./devwork:/work
       - ./models:/src/models:ro
-      - ./work:/prod:ro
+      - ./work:/prod
       - ./devkeys:/home/sf/.ssh
     cpus: 1.0
     mem_limit: 1200m

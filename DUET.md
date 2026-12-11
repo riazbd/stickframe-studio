@@ -16,20 +16,40 @@ ideas → script → storyboard → paint backgrounds → narration → render �
   piece of work). Coding rules: `CLAUDE.md`. The style catalogue is `docs/STYLE_ROADMAP.md` (it's a catalogue, not an
   order to follow).
 
-## How you work (no PC needed)
-Everything goes through GitHub repo `riazbd/stickframe-studio`:
+## How you work: everything happens on the VPS
+The VPS is both the test bench and production. No PC is needed.
 
-| What | How |
+**Your workbench is the dev box terminal at https://studio.riaznur.com/term/** (the same login as the studio).
+It's a shell in container `stickframe-dev`, with the same Python, FFmpeg and models as production:
+- `/src` is your git clone of `riazbd/stickframe-studio` (branch main). You can push from it.
+- `/work` is scratch data for tests and trial renders. It never touches production.
+- `/prod` is the production work dir: the agency DB and logs. It is live, so read it; change it only on purpose.
+- The live keys are loaded, so trial renders and judge runs work. They spend the same free quotas, so be sparing.
+
+The loop:
+```
+git pull
+# edit (nano / vim / sed / python), then:
+t                      # fast tests (~30 s)
+tslow                  # render tests, when drawing code changed
+git commit -am "..." && git push
+```
+A push to `main` ships to production automatically. Workflow **test-and-deploy** runs `deploy/ship.sh` on the VPS:
+UI build → new image → fast tests inside it → swap → health check. If the tests fail, production is untouched.
+If the new server doesn't come up, the previous version is restored automatically. Check the run in GitHub Actions.
+
+| Other tools | How |
 |---|---|
-| Change code | Commit to `main` (or open a PR and merge it). |
-| Test + deploy | Automatic on every push to `main`: workflow **test-and-deploy** runs the fast tests and the UI build on Linux, then ships to the VPS and restarts the container. If tests fail, nothing deploys: fix them. |
-| See the server / run anything on it | Actions → **vps** → Run workflow, then type a shell command (runs as root on the VPS). Read the output in the job log. |
+| Run a command on the VPS host (root) | Actions → **vps** → Run workflow. For example `docker logs --tail 300 stickframe-web 2>&1`. |
 | Redeploy the GPU painter | Actions → **modal-painter** → Run workflow (after editing `backend/painting/modal_app.py`). |
-| Watch the live app | https://studio.riaznur.com (login: the owner has it). |
+| Watch the live app and its videos | https://studio.riaznur.com |
+| Look at rendered frames | Render in the dev box, put a contact sheet under `/work`, and view it. Or open the project in the studio UI. |
 
-Useful `vps` commands:
+Don't run `scripts/deploy_vps.py`. That's the old PC route. Shipping is always a push to `main`.
+
+Useful commands:
 - `docker logs --tail 300 stickframe-web 2>&1`: server + agency tick log (ticks run hourly at about :02).
-- `docker exec stickframe-web sqlite3 /work/data/agency.db "select id,status,title,score,error from videos order by id desc limit 20"`
+- In the dev box: `pdb "select id,status,title,score,error from videos order by rowid desc limit 20"`. Via **vps**: `docker exec stickframe-web sqlite3 /work/data/agency.db "select id,status,title,score,error from videos order by id desc limit 20"`
   (if sqlite3 isn't installed, use `python -c` with the sqlite3 module).
 - `cat /opt/projects/stickframe/app/BUILD_STATUS.md | tail -50`
 

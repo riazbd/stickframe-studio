@@ -8,7 +8,7 @@ alias tslow='python -m pytest tests -m slow -q -p no:cacheprovider'
 alias plog='tail -n 200 /prod/logs/*.log 2>/dev/null | tail -n 200'
 alias pdb='sqlite3 -readonly /prod/data/agency.db'
 cat <<'TXT'
-StickFrame dev box. /src = your git clone (branch main). /work = scratch data. /prod = production (read-only).
+StickFrame dev box. /src = your git clone (branch main). /work = scratch data. /prod = production data (live! read, don't write).
   t                fast tests (~30 s)          tslow   render tests (slow)
   pdb              production agency DB (read-only), e.g.  pdb "select id,status,score,title from videos order by rowid desc limit 10"
   git pull; ...edit...; t; git commit -am "msg"; git push   -> GitHub tests+ships it to production (watch Actions)
