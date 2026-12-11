@@ -1,0 +1,20 @@
+pen_alphabet.json is converted from the Hershey "futural" (simplex roman) font data.
+
+Source: https://github.com/kamalmostafa/hershey-fonts, file hershey-fonts/futural.jhf, which that repository
+distributes under the Hershey Fonts licence (not its GPL code licence). Converted with scripts/build_pen_alphabet.py.
+
+Use restriction of the original Usenet distribution: the Hershey Fonts may be used by anyone for any purpose,
+commercial or otherwise, provided that
+
+  1. The following acknowledgements are distributed with the font data:
+     - The Hershey Fonts were originally created by Dr. A. V. Hershey while working at the U. S. National Bureau
+       of Standards.
+     - The format of the Font data in this distribution was originally created by
+         James Hurt
+         Cognition, Inc.
+         900 Technology Park Drive
+         Billerica, MA 01821
+         (mit-eddie!ci-dandelion!hurt)
+  2. The font data may be converted into any other format EXCEPT the format distributed by the U.S. NTIS.
+
+StickFrame stores it in its own JSON format and draws it as hand-made pen strokes.
