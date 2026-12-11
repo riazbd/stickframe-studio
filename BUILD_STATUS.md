@@ -429,3 +429,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   label twice in a pair), and B9 portrait label/note sizes are 54/46 px (were 42/38).
 - RENDERER_VERSION 1.0.15. Tests: opening lines (B1, B4, B9), `unstack_texts`, label wording, second label lasts.
   Fast 121 passed, slow 2 passed. Checked on B1/B9 opening frames and B9 phone/kite/sky contact sheets.
+
+### Hook readable on the first frame (2026-12-11, Claude Duet)
+- Judge complaint "First frame visual is overly minimalist and fails to hook viewers": a Short's first frame held the
+  first pen stroke of the question. `builder.hook_on_first_frame` now shows the opening question whole from frame one
+  (B9: kept ink on the board; B1/B4: no write-on); the answer line still writes on, so the opening still moves.
+- RENDERER_VERSION 1.0.16. Test `test_hook_question_is_whole_on_the_first_frame` (B1, B4, B9). Fast 124 passed, slow 2
+  passed; no QC errors across 7 test scripts x 3 styles with an opening. Checked frame 0 of B1, B4 and B9.

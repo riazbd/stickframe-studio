@@ -603,6 +603,18 @@ def drop_spoken_texts(scene: dict, narration: dict[str, str]) -> list[str]:
     return [str(t.get("text", "")) for t in dropped]
 
 
+def hook_on_first_frame(scene: dict, style) -> None:
+    """A Short's first frame is its preview in the feed (and the judge's first look): the opening question is already
+    there, whole, instead of the first stroke of a pen. The answer line still writes on, so the opening still moves."""
+    for t in scene.get("texts", []) or []:
+        if t.get("ref") == "open_setup":
+            if getattr(style.traits, "canvas_continuation", False):
+                t["predrawn"] = True  # pen styles: ink already on the board
+            else:
+                t["reveal"] = "none"
+            t["start"] = 0.0
+
+
 def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, payoff: str | None = None,
            narration: dict[str, str] | None = None) -> dict:
     """Apply opening + motion density + shot planning; validate; measure motion. Returns new dict + report.
@@ -616,6 +628,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         for sc in scenes:
             drop_spoken_texts(sc, narration)
     st.link_scenes(scenes, fmt)
+    if scenes and fmt == "short":
+        hook_on_first_frame(scenes[0], st)  # after linking: a fresh canvas resets kept ink
     poses = getattr(st, "poses", None)
     poses = poses() if callable(poses) else poses
     poses = set(poses) if isinstance(poses, (dict, list, set)) else None

@@ -308,3 +308,16 @@ def test_texts_on_screen_together_are_unstacked():
     unstack_texts([a, b, c, d])
     assert abs(b["y"] - a["y"]) >= SHORTS_TEXT_GAP - 1e-6 and abs(c["y"] - a["y"]) >= SHORTS_TEXT_GAP - 1e-6
     assert d["y"] == 0.3  # alone on screen by then
+
+
+@pytest.mark.parametrize("style", ["B1", "B4", "B9"])
+def test_hook_question_is_whole_on_the_first_frame(style):
+    # live judge: "First frame visual is overly minimalist and fails to hook viewers" -- frame one held one pen stroke
+    from backend.storyboard.builder import build_rule_based, finish
+    from tests.scripts import SCRIPTS
+    sb = finish(build_rule_based(SCRIPTS["phone"], style, "short")["storyboard"], style, "short",
+                "Why phones get warm", "Heat is work")["storyboard"]
+    hook = next(t for t in sb["scenes"][0]["texts"] if t["ref"] == "open_setup")
+    assert hook["start"] == 0.0 and (hook["predrawn"] or hook["reveal"] == "none")
+    pay = next(t for t in sb["scenes"][0]["texts"] if t["ref"] == "open_payoff")
+    assert pay["reveal"] != "none" and not pay["predrawn"]  # the answer still writes on
