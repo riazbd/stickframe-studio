@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-de
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+RUN pip install -r requirements.txt pytest==9.2.0
 COPY . .
 RUN useradd -u 1500 -m sf && mkdir -p /work && chown sf /work
 USER sf

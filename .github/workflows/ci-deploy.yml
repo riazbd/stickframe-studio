@@ -1,60 +1,25 @@
 name: test-and-deploy
-# Every push to main: fast tests + UI build on Linux, then ship to the VPS (same script as the PC uses).
+# Every push to main ships it on the VPS (the VPS is both the test bench and production):
+#   deploy/ship.sh = UI build -> image -> fast tests inside that image -> swap -> health check (auto rollback).
+# If tests fail, production is untouched and this run goes red. The log below is the full ship log.
 on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      skip_tests:
-        description: "Deploy even if tests are skipped (emergency only)"
-        type: boolean
-        default: false
 concurrency:
   group: deploy
   cancel-in-progress: false
 jobs:
-  test:
-    if: ${{ !inputs.skip_tests }}
+  ship:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12", cache: pip }
-      - name: ffmpeg
-        timeout-minutes: 12
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
-      - run: pip install -q -r requirements-dev.txt
-      - run: python -m pytest tests -m "not slow and not live" -q
-      - uses: actions/setup-node@v4
-        with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
-      - run: cd frontend && npm ci && npm run build
-  deploy:
-    needs: test
-    if: ${{ always() && (needs.test.result == 'success' || inputs.skip_tests) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - uses: actions/setup-node@v4
-        with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
-      - run: cd frontend && npm ci && npm run build
       - name: ssh setup
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-          printf 'Host timeline-vps\n  HostName %s\n  User root\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n' "${{ secrets.VPS_HOST }}" > ~/.ssh/config
-      - name: deploy (code only; secrets stay on the VPS)
-        run: python scripts/deploy_vps.py
-      - name: health (fails the run if the server doesn't answer within 2 minutes)
+          printf 'Host timeline-vps\n  HostName %s\n  User root\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n  ServerAliveInterval 30\n' "${{ secrets.VPS_HOST }}" > ~/.ssh/config
+      - name: ship on the VPS
         run: |
-          for i in $(seq 1 24); do
-            sleep 5
-            if ssh timeline-vps "docker exec stickframe-web python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/api/health',timeout=5)\"" 2>/dev/null; then
-              echo "server healthy"; ssh timeline-vps "docker logs --tail 15 stickframe-web 2>&1"; exit 0
-            fi
-          done
-          echo "SERVER NOT HEALTHY"; ssh timeline-vps "docker ps -a --filter name=stickframe-web; docker logs --tail 80 stickframe-web 2>&1"; exit 1
+          ssh timeline-vps 'set -e; D=/opt/projects/stickframe; export GIT_SSH_COMMAND="ssh -i $D/devkeys/id_ed25519 -o UserKnownHostsFile=$D/devkeys/known_hosts -o IdentitiesOnly=yes"; git -C $D/build fetch -q origin && git -C $D/build reset -q --hard origin/main && sh $D/build/deploy/ship.sh'

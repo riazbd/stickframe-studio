@@ -16,6 +16,24 @@ services:
     pids_limit: 512
     logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
     networks: [riaznur_proxy]
+  dev:
+    # Claude Duet's dev box: browser terminal at https://studio.riaznur.com/term/ (same login as the studio).
+    build: { context: ./app, dockerfile: deploy/Dockerfile.dev }
+    image: stickframe-dev:latest
+    container_name: stickframe-dev
+    restart: unless-stopped
+    env_file: ./secrets.env
+    volumes:
+      - ./src:/src
+      - ./devwork:/work
+      - ./models:/src/models:ro
+      - ./work:/prod:ro
+      - ./devkeys:/home/sf/.ssh
+    cpus: 1.0
+    mem_limit: 1200m
+    pids_limit: 512
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+    networks: [riaznur_proxy]
 networks:
   riaznur_proxy:
     external: true

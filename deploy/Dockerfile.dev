@@ -1,0 +1,18 @@
+# Dev box on the VPS (container stickframe-dev): a browser terminal at https://studio.riaznur.com/term/
+# Same Python/FFmpeg as production (built FROM it) plus git, editors and pytest. Works on /src (its own git clone);
+# runs with its own /work so tests and trial renders never touch production data. /prod = production work dir, read-only.
+FROM stickframe:latest
+USER root
+ARG TTYD=1.7.7
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client curl ca-certificates nano vim-tiny \
+        less sqlite3 procps rsync jq \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL -o /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/${TTYD}/ttyd.x86_64 \
+    && chmod +x /usr/local/bin/ttyd \
+    && pip install pytest==9.2.0 httpx
+COPY deploy/devbox.bashrc /etc/devbox.bashrc
+RUN echo '. /etc/devbox.bashrc' >> /home/sf/.bashrc
+USER sf
+WORKDIR /src
+ENV STICKFRAME_WORKDIR=/work STICKFRAME_HOST=127.0.0.1 PYTHONDONTWRITEBYTECODE=1
+CMD ["ttyd", "-W", "-p", "7681", "-b", "/term", "-t", "titleFixed=StickFrame dev box", "-t", "fontSize=15", "bash", "-l"]

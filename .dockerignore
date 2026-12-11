@@ -14,3 +14,5 @@ frontend/src
 .env
 secrets.env
 tests
+.git
+.github
