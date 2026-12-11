@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 
-from ...animation.rig import Pose, RigProportions, apply_hand_ik, make_pose, solve_skeleton
+from ...animation.rig import far_arm_visibility, Pose, RigProportions, apply_hand_ik, make_pose, solve_skeleton
 from ...animation.state import CharacterState, FaceState
 from ...rendering import sketch
 from ...rendering.canvas import Canvas
@@ -32,6 +32,7 @@ CAST: dict[str, dict] = {
 
 LIMB_W = 0.0105
 HEAD_LINE = 0.0095
+ARM_HIDE_CLEARANCE = 0.035  # side view: the far arm within this of the torso is behind the body
 BASE_HEIGHT = {"short": 560.0, "long": 450.0}
 
 
@@ -165,7 +166,9 @@ def draw(cv: Canvas, st: CharacterState, fmt: str, light_dir: float = -1.0) -> N
         r = prop.head_r * H
         cv.ellipse(hx - f * r * 0.12, hy - r * 0.05, r * 1.28, r * 1.26, fill=b["hair_color"], stroke=CONTOUR, width=H * HEAD_LINE, opacity=op)
     if not front_view:
-        arm("b", 0.95)
+        vis = far_arm_visibility(sk, "b", H * ARM_HIDE_CLEARANCE) if side > 0.6 else 1.0
+        if vis > 0.02:
+            arm("b", 0.95 * vis)
         leg("b", 0.95)
     else:
         leg("b")

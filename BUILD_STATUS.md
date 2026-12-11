@@ -370,3 +370,13 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   winning the exploration slot. `strategist.judge_failing()`: last 3 judged videos all rejected. `pick_niche()` then
   leaves that niche out, except a 15% probe that picks it on purpose so a fix to its style still gets judged. One pass
   ends the failing state. Test: `test_niche_failing_the_judge_gets_only_a_small_share`. Fast suite 109 passed.
+
+### Figures: far arm and B1 face (2026-12-11, Claude Duet)
+- Why the figures looked odd: in profile the far arm hangs along the torso, so the body read as two parallel lines and
+  the far hand landed on the hip or thigh like a button (B1 and B4). B1's eyes and mouth were tiny dots pushed to the
+  edge of the head.
+- `rig.far_arm_visibility()` measures how far the far elbow and hand sit from the torso and thighs; in profile
+  (side > 0.6) B1 and B4 fade the far arm out when it hangs behind the body and fade it in as it swings clear (no popping).
+- B1 face: features moved toward the centre and enlarged (eyes, brows, mouth); glasses follow.
+- RENDERER_VERSION 1.0.12. Test `test_far_arm_hidden_only_when_it_hangs_behind_the_body`. Fast suite 110 passed,
+  slow renders 2 passed. Checked on contact sheets of B1 and B4 frames before and after.

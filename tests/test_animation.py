@@ -45,3 +45,17 @@ def test_storyboard_keywords_match_whole_words():
     assert _pick("Grab the flashlight, but do not turn it on.", PROP_KEYWORDS) == "flashlight"
     assert _pick("It happened three times.", PROP_KEYWORDS) is None
     assert _pick("The lights went out.", PROP_KEYWORDS) == "lamp"
+
+
+def test_far_arm_hidden_only_when_it_hangs_behind_the_body():
+    """In profile a far arm hanging along the torso doubled the body line; it should fade out there only."""
+    from backend.animation.rig import RigProportions, far_arm_visibility, make_pose, solve_skeleton
+    prop = RigProportions()
+    clear = prop.height * 0.035
+    hang = solve_skeleton(make_pose(bs=-8, be=6), prop, 0.0, 0.0, 1.0, 1.0)
+    reach = solve_skeleton(make_pose(bs=95, be=10), prop, 0.0, 0.0, 1.0, 1.0)
+    assert far_arm_visibility(hang, "b", clear) == 0.0
+    assert far_arm_visibility(reach, "b", clear) == 1.0
+    mid = [far_arm_visibility(solve_skeleton(make_pose(bs=a, be=6), prop, 0.0, 0.0, 1.0, 1.0), "b", clear)
+           for a in range(-8, 96, 4)]
+    assert all(b >= a - 1e-9 for a, b in zip(mid, mid[1:]))  # fades in smoothly, no popping back

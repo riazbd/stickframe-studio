@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from ...animation.rig import Pose, RigProportions, apply_hand_ik, make_pose, solve_skeleton
+from ...animation.rig import far_arm_visibility, Pose, RigProportions, apply_hand_ik, make_pose, solve_skeleton
 from ...animation.state import CharacterState, FaceState
 from ...rendering import sketch
 from ...rendering.canvas import Canvas, mix
@@ -34,6 +34,7 @@ CAST: dict[str, dict] = {
 
 LINE_W = 0.0058       # limb ink width as fraction of height
 HEAD_LINE_W = 0.0052
+ARM_HIDE_CLEARANCE = 0.035  # side view: the far arm within this of the torso is behind the body
 BASE_HEIGHT = {"short": 600.0, "long": 470.0}
 
 
@@ -138,7 +139,9 @@ def draw(cv: Canvas, st: CharacterState, boil: int, fmt: str) -> None:
 
     front_view = side < 0.35
     if not front_view:
-        arm("b", 0.92)
+        vis = far_arm_visibility(sk, "b", H * ARM_HIDE_CLEARANCE) if side > 0.6 else 1.0
+        if vis > 0.02:
+            arm("b", 0.92 * vis)
         leg("b", 0.92)
     else:
         leg("b")
@@ -200,8 +203,8 @@ def _hair(cv, bible, hx, hy, r, f, lw, seed, boil, amp, op, st):
                             (base[0] - f * r * (0.45 + sway), base[1] + r * 1.05), 12)
         _ink(cv, tail, lw * 1.6, seed + 13, boil, amp, op)
     if bible.get("accessory") == "glasses":
-        eye_cx = hx + f * r * 0.32
-        sp = r * 0.3 * (1 - 0.35 * abs(f))
+        eye_cx = hx + f * r * 0.22
+        sp = r * 0.34 * (1 - 0.3 * abs(f))
         for ex in (eye_cx - sp / 2, eye_cx + sp / 2):
             cv.ellipse(ex, hy - r * 0.04, r * 0.2, r * 0.2, stroke=INK, width=lw * 0.6, opacity=op)
         cv.line([(eye_cx - sp / 2 + r * 0.2, hy - r * 0.06), (eye_cx + sp / 2 - r * 0.2, hy - r * 0.06)], INK, lw * 0.5, op)
@@ -209,11 +212,13 @@ def _hair(cv, bible, hx, hy, r, f, lw, seed, boil, amp, op, st):
 
 def _face(cv: Canvas, fc: FaceState, hx, hy, r, f, lw, op, talking: float, bible) -> None:
     side = abs(f)
-    cx = hx + f * r * 0.32
-    sp = r * 0.3 * (1 - 0.35 * side)
+    # Face a little off-centre toward the facing side, eyes large enough to read on a phone (they were 4 px dots at
+    # 1080p and pushed to the head's edge, so faces looked blank and lopsided).
+    cx = hx + f * r * 0.22
+    sp = r * 0.34 * (1 - 0.3 * side)
     ey = hy - r * 0.04
-    ew = r * 0.075 * fc.eye_scale
-    eh = r * 0.14 * fc.eye_scale * max(0.08, fc.eye_open) * (1 - 0.6 * fc.happy_eyes)
+    ew = r * 0.095 * fc.eye_scale
+    eh = r * 0.18 * fc.eye_scale * max(0.08, fc.eye_open) * (1 - 0.6 * fc.happy_eyes)
     gx, gy = fc.pupil_dx * r * 0.06, fc.pupil_dy * r * 0.05
     for i, ex in enumerate((cx - sp / 2, cx + sp / 2)):
         ew_i = ew * (0.78 if (side > 0.6 and ((i == 0 and f > 0) or (i == 1 and f < 0))) else 1.0)
@@ -225,7 +230,7 @@ def _face(cv: Canvas, fc: FaceState, hx, hy, r, f, lw, op, talking: float, bible
             cv.ellipse(ex + gx, ey + gy, ew_i, eh, fill=INK, opacity=op)
     # brows: positive angle pushes the inner end down (anger), negative lifts it (worry)
     by = ey - r * 0.26 - fc.brow_y * r * 0.13
-    bl = r * 0.11
+    bl = r * 0.13
     for ex, ang, inner in ((cx - sp / 2, fc.brow_l, 1), (cx + sp / 2, fc.brow_r, -1)):
         a = math.radians(ang)
         dx, dy = math.cos(a) * bl, math.sin(a) * bl
@@ -235,7 +240,7 @@ def _face(cv: Canvas, fc: FaceState, hx, hy, r, f, lw, op, talking: float, bible
     # mouth (single parametric shape: smooth transitions, never doubled)
     mo = max(fc.mouth_open, talking * 0.55)
     mx, my = cx + f * r * 0.04, hy + r * 0.42
-    w = r * 0.3 * fc.mouth_width
+    w = r * 0.36 * fc.mouth_width
     c = fc.mouth_curve
     L = (mx - w / 2, my - c * r * 0.05)
     R = (mx + w / 2, my - c * r * 0.05)

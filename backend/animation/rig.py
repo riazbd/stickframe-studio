@@ -199,3 +199,27 @@ def bone_lengths_ok(sk: Skeleton, prop: RigProportions, tol: float = 0.02) -> bo
         if abs(math.dist(e, h) - prop.forearm * H) > max(tol * H, 1.5):
             return False
     return True
+
+
+def _seg_dist(p, a, b) -> float:
+    ax, ay = a
+    bx, by = b
+    dx, dy = bx - ax, by - ay
+    t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
+
+
+def arm_hidden_by_torso(sk: Skeleton, limb: str, clearance: float) -> bool:
+    """True when an arm lies along the body: elbow and hand both within `clearance` (pixels) of the torso or a thigh.
+    Seen side-on, the far arm then hides behind the body; drawn anyway it doubles the torso line and puts the hand
+    on the belly like a button (the 'weird figure' look the owner pointed out, 2026-12-11)."""
+    return far_arm_visibility(sk, limb, clearance) <= 0.0
+
+
+def far_arm_visibility(sk: Skeleton, limb: str, clearance: float) -> float:
+    """0 when the arm lies along the body (see arm_hidden_by_torso), 1 when it is clearly away from it, a smooth ramp
+    between, so an arm swinging out of the body fades in instead of popping."""
+    j = sk.joints
+    body = [(j["chest"], j["pelvis"])] + [(j[f"{s}_hip"], j[f"{s}_knee"]) for s in ("f", "b")]
+    d = max(min(_seg_dist(j[f"{limb}_{k}"], a, b) for a, b in body) for k in ("elbow", "hand"))
+    return max(0.0, min(1.0, (d - clearance) / (0.6 * clearance)))
