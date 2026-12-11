@@ -1,0 +1,53 @@
+name: test-and-deploy
+# Every push to main: fast tests + UI build on Linux, then ship to the VPS (same script as the PC uses).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: "Deploy even if tests are skipped (emergency only)"
+        type: boolean
+        default: false
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  test:
+    if: ${{ !inputs.skip_tests }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q -r requirements-dev.txt
+      - run: python -m pytest tests -m "not slow and not live" -q -x
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: cd frontend && npm ci && npm run build
+  deploy:
+    needs: test
+    if: ${{ always() && (needs.test.result == 'success' || inputs.skip_tests) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: cd frontend && npm ci && npm run build
+      - name: ssh setup
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          printf 'Host timeline-vps\n  HostName %s\n  User root\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n' "${{ secrets.VPS_HOST }}" > ~/.ssh/config
+      - name: deploy (code only; secrets stay on the VPS)
+        run: python scripts/deploy_vps.py
+      - name: health
+        run: |
+          sleep 25
+          ssh timeline-vps "docker ps --filter name=stickframe-web --format '{{.Names}} {{.Status}}'; docker logs --tail 30 stickframe-web 2>&1"
