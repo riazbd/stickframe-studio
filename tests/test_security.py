@@ -1,5 +1,6 @@
 """Path confinement, secret handling and the local-API guard."""
 import logging
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,7 +23,7 @@ def test_resolve_inside_blocks_traversal(work):
     with pytest.raises(PathSecurityError):
         resolve_inside(work, "..", "outside.txt")
     with pytest.raises(PathSecurityError):
-        resolve_inside(work, "C:/Windows/win.ini")
+        resolve_inside(work, str(Path(work.anchor) / "outside.txt"))  # absolute on any OS
     assert resolve_inside(work, "a", "b.txt").parent.name == "a"
 
 
