@@ -285,3 +285,26 @@ def test_second_acting_beat_changes_the_held_pose():
     assert len(sc["animation_events"]) == 1
     short = {"duration": 2.0, "characters": [{"ref": "a"}], "animation_events": []}
     assert not second_beat(short, poses)["animation_events"]
+
+
+@pytest.mark.parametrize("style", ["B1", "B4", "B9"])
+def test_opening_question_and_answer_never_share_a_line(style):
+    # live judge: "doubled text" -- the Shorts rule pushed both opening lines to y=0.3, one over the other
+    from backend.storyboard.builder import SHORTS_TEXT_GAP, build_rule_based, finish
+    from tests.scripts import SCRIPTS
+    sb = finish(build_rule_based(SCRIPTS["phone"], style, "short")["storyboard"], style, "short",
+                "Why phones die", "Heat kills batteries")["storyboard"]
+    ys = {t["ref"]: t["y"] for t in sb["scenes"][0]["texts"]}
+    assert ys["open_payoff"] - ys["open_setup"] >= SHORTS_TEXT_GAP - 1e-6
+
+
+def test_texts_on_screen_together_are_unstacked():
+    from backend.storyboard.builder import SHORTS_TEXT_GAP, unstack_texts
+    a = {"text": "One", "y": 0.3, "start": 0.0}
+    a["end"] = 1.9
+    b = {"text": "Two", "y": 0.3, "start": 1.0, "end": 1.8}
+    c = {"text": "Three", "y": 0.3, "start": 0.0, "end": 0.5}
+    d = {"text": "Later", "y": 0.3, "start": 2.0}
+    unstack_texts([a, b, c, d])
+    assert abs(b["y"] - a["y"]) >= SHORTS_TEXT_GAP - 1e-6 and abs(c["y"] - a["y"]) >= SHORTS_TEXT_GAP - 1e-6
+    assert d["y"] == 0.3  # alone on screen by then

@@ -11,6 +11,7 @@ import re
 from ...assets.prop_geometry import PROPS
 from ...audio.narration import strip_tags
 from ...config.settings import FORMATS
+from . import typography
 
 STOP = {"the", "a", "an", "and", "but", "so", "to", "of", "in", "on", "at", "for", "with", "you", "your", "it", "is", "are",
         "that", "this", "every", "each", "after", "most", "people", "right", "there", "their", "they", "which", "why"}
@@ -20,6 +21,36 @@ def short_headline(text: str, limit: int = 3) -> str:
     words = [w.strip(".,!?;:\"'") for w in re.split(r"[.!?]", strip_tags(text))[0].split()]
     keep = [w for w in words if w and w.lower() not in STOP]
     return " ".join(keep[:limit]).capitalize() if keep else ""
+
+
+_AMOUNT = re.compile(r"\$?\d[\d,.]*%?(?:\s+(?:days?|weeks?|months?|years?|percent|cents?|dollars?|million|billion|times))?",
+                     re.IGNORECASE)
+
+
+_WEAK = {"about", "would", "could", "should", "there", "these", "those", "because", "really", "never", "always", "other",
+         "being", "where", "while", "think", "thing", "things", "makes", "means", "before", "after", "right", "little",
+         "something", "anything", "everything", "actually", "almost", "already", "maybe", "which", "whose", "share",
+         "follow", "against", "along", "behind", "itself", "yourself", "through", "someone", "everyone", "anyone",
+         "nowhere", "somewhere", "nothing", "today", "tomorrow"}
+_NEGATE = {"not", "no", "never", "isn't", "aren't", "wasn't", "don't", "doesn't", "didn't", "won't", "can't", "nothing"}
+
+
+def keyword_label(text: str, fallback: str, avoid: str = "") -> str:
+    """The word worth writing beside a drawing: a number or amount from the narration, else its strongest word.
+    The object's own name ("chart", "laptop") only labels what the drawing already shows, so it is the last resort.
+    A word the narration denies ("it is not broken") is never written."""
+    plain = strip_tags(text or "")
+    m = _AMOUNT.search(plain)
+    if m and m.group(0).strip(" .,") not in ("0", "1") and m.group(0).strip(" .,") != avoid:
+        return m.group(0).strip(" .,")[:18]
+    raw = [w.strip(".,!?;:\"'()").lower() for w in plain.split()]
+    words = []
+    for i, w in enumerate(raw):
+        if i and raw[i - 1] in _NEGATE or i > 1 and raw[i - 2] in _NEGATE and raw[i - 1] in ("a", "the", "so", "very"):
+            continue
+        if len(w) >= 5 and w.isalpha() and w not in STOP and w not in _WEAK and not w.endswith("ly") and w != fallback and w != avoid:
+            words.append(w)
+    return max(words, key=len)[:18] if words else fallback
 
 
 def _ink_box(prop_id: str, x: float, y: float, scale: float, rot: float, fmt: str, style) -> tuple[float, float, float, float]:
@@ -47,7 +78,7 @@ def _slot(fmt: str, style, which: str, prop_id: str) -> dict:
     x0, y0, x1, y1 = _ink_box(prop_id, x, y, scale, 0.0, fmt, style)
     y -= y1 - bottom  # stand the drawn object on the slot line whatever its anchor
     y0, y1 = y0 - (y1 - bottom), bottom
-    cap = 42.0 / FORMATS[fmt].height
+    cap = typography.role_size("label", fmt == "short") / FORMATS[fmt].height
     label_y = y0 - cap * 0.5 - 0.03 if (fmt != "short" or which == "A") else y1 + cap * 0.5 + 0.035
     return {"x": x, "y": round(y, 3), "scale": round(scale, 2), "top": y0, "bottom": y1, "label_y": round(label_y, 3)}
 
@@ -55,6 +86,7 @@ def _slot(fmt: str, style, which: str, prop_id: str) -> dict:
 def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
     segs = {s["id"]: s for s in script.get("segments", [])}
     prev_prop = None
+    prev_label = ""
     spec = FORMATS[fmt]
     char_h = style.char_base_height(fmt)
     for i, sc in enumerate(scenes):
@@ -101,7 +133,9 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
             evs.append({"id": f"{ref}_on", "action": "draw_on", "target": ref, "start": on, "duration": 0.8,
                         "intent": "rule: draw the object when the narration names it"})
             name = PROPS[prop_id].name.lower().split()[-1][:18]
-            label = name if first or prop_id != prev_prop else f"more {name}s"
+            label = keyword_label(seg.get("text", ""), name if first or prop_id != prev_prop else f"more {name}s",
+                                  avoid="" if first else prev_label)
+            prev_label = label
             sc["texts"].append({"ref": "lab" if first else "lab2", "text": label, "role": "label", "x": sl["x"], "y": sl["label_y"],
                                 "start": round(min(d - 0.8, on + 1.0), 2)})
             prev_prop = prop_id

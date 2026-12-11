@@ -416,3 +416,16 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   no character, and `generate_ai` spreads the narration over the scenes when the model left every scene without ids.
 - Drawing is unchanged, so no RENDERER_VERSION bump. Test `test_model_slips_no_longer_throw_away_the_ai_storyboard`
   (reproduces the live ValidationError without the fix). Fast 115 passed, slow 2 passed.
+
+### Opening hook on two lines; B9 labels from the narration (2026-12-11, Claude Duet)
+- Judge complaint "doubled text": the Shorts rule pushed every text below y=0.3, so the opening question and its
+  answer (laid out at 0.13/0.22) were written over each other on one line, in B1, B4 and B9. Opening titles now keep
+  their place (floor 0.1), and `unstack_texts` keeps any two texts on screen together at least 0.07 apart.
+- B9 whiteboard (fixed camera): new traits `fixed_camera` and `shorts_text_top` (0.12). The Shorts close-up used to
+  cut every second scene's texts at half time, so the result's label vanished half written; B9 now gets no framing.
+  Labels above an object no longer get pushed onto it.
+- Judge complaint "placeholder labels ('chart', 'laptop')" and "annotations are tiny": rule-layout labels are now a
+  number or the strongest word of the narration (`keyword_label`; never a word the narration denies, never the same
+  label twice in a pair), and B9 portrait label/note sizes are 54/46 px (were 42/38).
+- RENDERER_VERSION 1.0.15. Tests: opening lines (B1, B4, B9), `unstack_texts`, label wording, second label lasts.
+  Fast 121 passed, slow 2 passed. Checked on B1/B9 opening frames and B9 phone/kite/sky contact sheets.

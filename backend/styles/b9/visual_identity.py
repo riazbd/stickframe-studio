@@ -46,5 +46,7 @@ TRAITS = StyleTraits(
                       "science", "learn", "compare", "cause", "simple", "plan", "work", "study"),
     publish_category="Education",
     extra_actions=("drag",),
+    fixed_camera=True,  # whiteboard: one canvas, clean cuts; a close-up used to cut every second label off half way
+    shorts_text_top=0.12,  # the canvas never zooms, so labels may sit above an object near the top of the board
     canvas_continuation=True,
 )

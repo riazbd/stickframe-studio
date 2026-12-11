@@ -436,6 +436,8 @@ SHORTS_ZOOM = 1.4
 SHORTS_GROUND_ON_SCREEN = 0.80
 SHORTS_MAX_TEXT_WORDS = 4
 SHORTS_TEXT_MIN_Y = 0.3
+SHORTS_OPENING_MIN_Y = 0.1   # opening titles sit at the top, clear of the app's own buttons
+SHORTS_TEXT_GAP = 0.07       # two texts on screen at the same time keep this much height between their centres
 SHORTS_PROP_CLEAR = 0.12   # a prop this close to a figure's x overlaps the body
 SHORTS_PROP_OFFSET = 0.24
 SHORTS_CLOSE_ZOOM = 2.0     # punch-in on the figure halfway through every other scene
@@ -492,14 +494,37 @@ SHORTS_PROP_FIXTURES = {"chair", "table", "bed", "door", "window", "tree", "hous
                         "desk", "bench", "stool", "bus"}  # furniture/scenery a figure may stand at or sit on
 
 
-def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev_pose: str | None = None) -> dict:
+def unstack_texts(texts: list[dict]) -> None:
+    """Texts on screen at the same time never sit on top of each other: a later or lower one moves down."""
+    placed: list[dict] = []
+    for t in sorted(texts, key=lambda t: (float(t.get("y", 0.5)), float(t.get("start", 0.0)))):
+        s0 = float(t.get("start", 0.0))
+        e0 = float("inf") if t.get("end") is None else float(t["end"])
+        moved = True
+        while moved:
+            moved = False
+            for o in placed:
+                s1 = float(o.get("start", 0.0))
+                e1 = float("inf") if o.get("end") is None else float(o["end"])
+                if s0 < e1 and s1 < e0 and abs(float(t.get("y", 0.5)) - float(o["y"])) < SHORTS_TEXT_GAP - 1e-6:
+                    t["y"] = round(float(o["y"]) + SHORTS_TEXT_GAP, 3)
+                    moved = True
+        placed.append(t)
+
+
+def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev_pose: str | None = None,
+                  text_top: float = SHORTS_TEXT_MIN_Y, fixed_camera: bool = False) -> dict:
     keep = []
     for t in scene.get("texts", []) or []:
         if len(str(t.get("text", "")).split()) > SHORTS_MAX_TEXT_WORDS:
             continue
-        if float(t.get("y", 0.5)) < SHORTS_TEXT_MIN_Y:
-            t["y"] = SHORTS_TEXT_MIN_Y
+        # the opening's question and answer are laid out as a pair at the top; pushing both to one line wrote them
+        # over each other
+        top = SHORTS_OPENING_MIN_Y if str(t.get("ref", "")).startswith("open_") else text_top
+        if float(t.get("y", 0.5)) < top:
+            t["y"] = top
         keep.append(t)
+    unstack_texts(keep)
     scene["texts"] = keep
     # Props parked on a figure (a badge on the face, a heart at the feet) read as clutter: move them beside it.
     figs = [float(c.get("x", 0.5)) for c in scene.get("characters", []) if c.get("visible", True)]
@@ -524,6 +549,8 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
                     c["pose"] = options[index % len(options)]
                     prev_pose = c["pose"]
                 break
+    if fixed_camera:
+        return scene  # no framing, so no close-up to clear texts for
     focus_y = round(min(0.6, max(0.36, ground_y - (SHORTS_GROUND_ON_SCREEN - 0.5) / SHORTS_ZOOM)), 3)
     shots = scene.get("shots") or []
     if shots:
@@ -596,7 +623,9 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     for i, sc in enumerate(scenes):
         if fmt == "short":
             # layout first: dropped texts open still windows that motion density must then fill
-            shorts_layout(sc, st.ground_y(fmt), index=i, poses=poses, prev_pose=prev_pose)
+            shorts_layout(sc, st.ground_y(fmt), index=i, poses=poses, prev_pose=prev_pose,
+                          text_top=getattr(st.traits, "shorts_text_top", SHORTS_TEXT_MIN_Y),
+                          fixed_camera=getattr(st.traits, "fixed_camera", False))
             first = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
             prev_pose = first.get("pose") if first else prev_pose
             second_beat(sc, poses, index=i)

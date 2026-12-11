@@ -191,3 +191,27 @@ def test_continued_canvas_keeps_finished_ink_where_it_ended():
     r = SceneRenderer(b, st, "long", out_w=480)
     first = np.asarray(r.render(0.0, 0))
     assert (first < 100).sum() > 500                              # the kept drawing is there from the first frame
+
+
+def test_rule_labels_come_from_the_narration():
+    # live judge: "Placeholder text labels ('chart', 'laptop') look unpolished"
+    from backend.storyboard.builder import build_rule_based
+    from backend.styles.b9.rule_layout import keyword_label
+    from tests.scripts import SCRIPTS
+    assert keyword_label("A penny doubled for 30 days becomes 5 million dollars.", "chart") == "30 days"
+    assert keyword_label("Your phone is warm, and it is not broken.", "phone") == "phone"  # a denied word is never written
+    assert keyword_label("Moving charge leaves heat behind.", "chart", avoid="moving") == "charge"
+    sb = build_rule_based(SCRIPTS["phone"], "B9", "short")["storyboard"]
+    labels = [t["text"] for sc in sb["scenes"] for t in sc["texts"] if t.get("role") == "label"]
+    assert "millions" in labels and "electric" in labels
+    assert all(not lab.startswith("more ") for lab in labels)
+
+
+def test_second_label_stays_for_the_whole_scene():
+    # the Shorts close-up cleared texts half way through every second scene, but B9's camera never moves, so the
+    # result's label vanished half written
+    from backend.storyboard.builder import build_rule_based, finish
+    from tests.scripts import SCRIPTS
+    sb = finish(build_rule_based(SCRIPTS["phone"], "B9", "short")["storyboard"], "B9", "short", "", "")["storyboard"]
+    lab2 = [t for t in sb["scenes"][1]["texts"] if t["ref"] == "lab2"]
+    assert lab2 and lab2[0].get("end") is None
