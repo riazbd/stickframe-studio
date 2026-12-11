@@ -436,3 +436,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   (B9: kept ink on the board; B1/B4: no write-on); the answer line still writes on, so the opening still moves.
 - RENDERER_VERSION 1.0.16. Test `test_hook_question_is_whole_on_the_first_frame` (B1, B4, B9). Fast 124 passed, slow 2
   passed; no QC errors across 7 test scripts x 3 styles with an opening. Checked frame 0 of B1, B4 and B9.
+
+### Script writer: stage-direction check narrowed (2026-12-11, Claude Duet)
+- Live, the money video at 19:27 lost three script attempts: `is_stage` flagged ordinary speech (any double quote,
+  "shows", "fades", "badge", "icon"), the rewrite kept the word, and each attempt was thrown away.
+- The check now flags only screen language ("appears", "cut to", "zoom in", "on screen", "thought bubble", "screen
+  shows", a line in brackets). "Research shows", "the feeling fades" and a quoted rule are speech again.
+- Agency code only. Test `test_stage_direction_narration_is_detected` extended. Fast 124 passed.

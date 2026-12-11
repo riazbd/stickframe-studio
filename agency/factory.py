@@ -32,12 +32,17 @@ class FactoryError(RuntimeError):
 
 
 # Narration that describes the picture ("a counter appears on screen") is read aloud by the voice: reject it.
-_STAGE = re.compile(r"\b(appears?|appearing|shows|flash(es)?|fades?|fading|glows?|zooms?|pans?|cuts? to|dissolves?|"
-                    r"on[- ]screen|in bold|text overlay|banner|badge|icon|thought bubble)\b", re.I)
+# Kept narrow: "research shows", "the feeling fades" and a quoted rule ("Never answer") are ordinary speech, and
+# flagging them threw away good scripts (the rewrite kept the word, so whole attempts were lost).
+_STAGE = re.compile(r"\b(appears?|appearing|flash(es)?|zooms?( in| out)?|pans? (to|across|over|up|down)|cuts? to|"
+                    r"fades? (in|out|to)|dissolves?( to| into)?|on[- ]screen|in bold|text overlay|title card|"
+                    r"thought bubble|speech bubble|(screen|graphic|caption|banner|badge|icon|overlay|animation|image) "
+                    r"(shows|reads|says|pops|lights|displays))\b", re.I)
 
 
 def is_stage(text: str) -> bool:
-    return bool(_STAGE.search(text or "")) or '"' in (text or "")
+    t = (text or "").strip()
+    return bool(_STAGE.search(t)) or t.startswith(("(", "[")) and t.endswith((")", "]"))
 
 
 def stage_lines(doc: dict) -> int:

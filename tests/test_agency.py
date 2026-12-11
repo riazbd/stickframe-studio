@@ -130,6 +130,10 @@ def test_stage_direction_narration_is_detected():
                          {"text": "Your brain just logged it. One play."}]}
     assert stage_lines(bad) == 2
     assert stage_lines(good) == 0
+    # ordinary speech that used to be flagged (and cost whole script attempts live)
+    speech = {"segments": [{"text": "Research shows we remember unfinished tasks."}, {"text": "The feeling fades by morning."},
+                           {"text": 'Rule one: "Never answer the 3 AM call."'}]}
+    assert stage_lines(speech) == 0
 
 
 def test_stage_repair_rewrites_only_bad_lines_and_keeps_the_picture():
