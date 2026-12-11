@@ -406,3 +406,13 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   snapping back to the first pose.
 - RENDERER_VERSION 1.0.14. Test `test_second_acting_beat_changes_the_held_pose`. Fast 114 passed, slow 2 passed; motion
   QC re-run on 126 retimed B1 and B4 scenes: 0 failures. Checked on B1 and B4 contact sheets.
+
+### AI storyboards survive model slips (2026-12-11, Claude Duet)
+- Live, several AI storyboards were thrown away for the plainer rule-based board over small model slips:
+  draw_on/text_reveal events aimed at texts the Shorts layout had dropped, a transition named `fade_to_black`,
+  a prop `state` given as a string, and boards with no narration segment ids at all.
+- `builder.finish()` now prunes events whose target no longer exists (`prune_dangling_events`), sanitize maps unknown
+  transitions to the nearest real one (`nearest_transition`), resets a non-dict prop state, drops a `held_by` that names
+  no character, and `generate_ai` spreads the narration over the scenes when the model left every scene without ids.
+- Drawing is unchanged, so no RENDERER_VERSION bump. Test `test_model_slips_no_longer_throw_away_the_ai_storyboard`
+  (reproduces the live ValidationError without the fix). Fast 115 passed, slow 2 passed.

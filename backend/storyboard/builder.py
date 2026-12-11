@@ -22,7 +22,7 @@ from ..assets.prop_geometry import PROPS
 from ..config.settings import FORMATS
 from ..content.engine import _ask_json, load_prompt
 from ..styles.registry import get_style
-from .schema import ACTIONS, CAMERA_MOVES, EXPRESSIONS, SCHEMA_VERSION, STYLE_ONLY_ACTIONS, TEXT_ROLES, Storyboard
+from .schema import ACTIONS, CAMERA_MOVES, EXPRESSIONS, SCHEMA_VERSION, STYLE_ONLY_ACTIONS, TEXT_ROLES, TRANSITIONS, Storyboard
 
 # ------------------------------------------------------------------ vocabulary
 def vocabulary(style_id: str) -> dict:
@@ -66,6 +66,17 @@ def sanitize(data: dict, style_id: str, fmt: str) -> tuple[dict, list[str]]:
                 c["expression"] = "neutral"
         sc["props"] = [p for p in sc.get("props", []) if p.get("prop_id") in PROPS or notes.append(
             f"{sc['scene_id']}: dropped unknown prop '{p.get('prop_id')}'")]
+        chars = {c.get("ref") for c in sc.get("characters", [])}
+        for p in sc["props"]:
+            if "state" in p and not isinstance(p["state"], dict):  # models write state: "screen_on"
+                notes.append(f"{sc['scene_id']}: prop '{p.get('ref')}' state '{p['state']}' dropped")
+                p["state"] = {}
+            if p.get("held_by") and str(p["held_by"]).split(".")[0] not in chars:
+                p["held_by"] = None
+        tr = sc.get("transition")
+        if isinstance(tr, dict) and tr.get("type") not in TRANSITIONS:
+            tr["type"] = nearest_transition(tr.get("type"))
+            notes.append(f"{sc['scene_id']}: transition -> '{tr['type']}'")
         refs = {x["ref"] for k in ("characters", "props", "texts", "lights") for x in sc.get(k, []) if "ref" in x}
         evs = []
         for j, ev in enumerate(sc.get("animation_events", [])):
@@ -83,6 +94,31 @@ def sanitize(data: dict, style_id: str, fmt: str) -> tuple[dict, list[str]]:
                 t["role"] = "headline"
             t["text"] = str(t.get("text", ""))[:160]
     return data, notes
+
+
+def nearest_transition(name) -> str:
+    n = str(name or "").lower()
+    for key, tr in (("black", "dip_black"), ("white", "dip_white"), ("fade", "fade"), ("dissolve", "fade"),
+                    ("wipe", "wipe"), ("match", "match")):
+        if key in n:
+            return tr
+    return "cut"
+
+
+def prune_dangling_events(scene: dict) -> int:
+    """Drop events whose target left the scene (a text removed by layout, a prop dropped). Returns how many."""
+    refs = {x.get("ref") for k in ("characters", "props", "texts", "lights") for x in scene.get(k, []) or []}
+    evs = scene.get("animation_events", []) or []
+    keep = [e for e in evs if e.get("target", "") in refs | {"camera", "scene", ""}]
+    scene["animation_events"] = keep
+    return len(evs) - len(keep)
+
+
+def spread_segments(scenes: list[dict], order: list[str]) -> None:
+    """The model gave no scene any narration: hand the segments out in order, evenly across the scenes."""
+    n, m = len(order), len(scenes)
+    for k, sc in enumerate(scenes):
+        sc["narration_segment_ids"] = order[k * n // m:(k + 1) * n // m]
 
 
 def validate(data: dict) -> Storyboard:
@@ -117,6 +153,10 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
         scenes = clean.get("scenes") or []
         covered = {sid for sc in scenes for sid in (sc.get("narration_segment_ids") or [])}
         missing = [sid for sid in order if sid not in covered]
+        if scenes and not covered and len(scenes) * 2 >= len(order):
+            spread_segments(scenes, order)
+            notes_holder.append("no scene had narration: segments spread over the scenes in order")
+            missing = []
         if missing and scenes and len(missing) <= max(1, len(order) * 0.4):
             for sid in missing:
                 i = order.index(sid)
@@ -562,6 +602,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
             second_beat(sc, poses, index=i)
         st.ensure_motion_density(sc, fmt)
     st.finish_film(scenes, fmt)
+    for sc in scenes:
+        prune_dangling_events(sc)  # layout or spoken-text rules may have removed what an event pointed at
     model = validate(sb)
     sb = model.model_dump()
     report = {"scenes": []}

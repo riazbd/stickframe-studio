@@ -59,3 +59,31 @@ def test_opening_without_titles_has_no_scrim():
              "texts": [{"ref": "open_setup", "text": "Never open the basement door", "role": "setup"}]}
     builder.drop_spoken_texts(scene, {"s1": "Never open the basement door after midnight."})
     assert scene["texts"] == [] and "opening" not in scene
+
+
+def test_model_slips_no_longer_throw_away_the_ai_storyboard():
+    """Live failures on 11 Dec: each of these sent a video to the plainer rule-based storyboard."""
+    from backend.storyboard.builder import build_rule_based, finish, nearest_transition, sanitize, spread_segments
+    from tests.scripts import SCRIPTS
+    assert nearest_transition("fade_to_black") == "dip_black" and nearest_transition("swirl") == "cut"
+    sb = build_rule_based(SCRIPTS["phone"], "B1", "short")["storyboard"]
+    sc = sb["scenes"][0]
+    sc["transition"] = {"type": "fade_to_black"}
+    if sc.get("props"):
+        sc["props"][0]["state"] = "screen_on"
+    clean, notes = sanitize(sb, "B1", "short")
+    assert clean["scenes"][0]["transition"]["type"] == "dip_black"
+    assert all(isinstance(p.get("state", {}), dict) for p in clean["scenes"][0].get("props", []))
+    scenes = [{"narration_segment_ids": []} for _ in range(3)]
+    spread_segments(scenes, ["s1", "s2", "s3", "s4", "s5", "s6", "s7"])
+    assert [x for s in scenes for x in s["narration_segment_ids"]] == ["s1", "s2", "s3", "s4", "s5", "s6", "s7"]
+    assert all(s["narration_segment_ids"] for s in scenes)
+    # a text the Shorts layout removes (too long) must take its reveal event with it
+    for style in ("B1", "B9"):
+        sb = build_rule_based(SCRIPTS["phone"], style, "short")["storyboard"]
+        sc = sb["scenes"][0]
+        sc.setdefault("texts", []).append({"ref": "t_long", "text": "a sentence far too long for a Short's screen", "role": "headline",
+                                           "x": 0.5, "y": 0.3, "start": 0.2})
+        sc.setdefault("animation_events", []).append({"id": "tl", "action": "text_reveal", "target": "t_long", "start": 0.2, "duration": 0.5})
+        out = finish(sb, style, "short")["storyboard"]
+        assert not any(e.get("target") == "t_long" for e in out["scenes"][0]["animation_events"])
