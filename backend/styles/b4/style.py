@@ -10,7 +10,7 @@ from ...animation.rig import Pose, RigProportions
 from ...animation.state import CharacterState, FaceState, FrameState, LightState, PropState, TextState
 from ...rendering import sketch
 from ...rendering.canvas import Canvas, rgb
-from ...rendering.text import get_font, paste_scaled, render_text_block, wrap_text
+from ...rendering.text import get_font, keep_inside, paste_scaled, render_text_block, wrap_text
 from ..base_style import CaptionStyle, RenderContext, StyleDefinition
 from . import backgrounds, camera_rules, character_system, lighting, motion_rules, opening_templates, props, quality_validator, sound_design, typography
 from .color_palette import CONTOUR, CORAL, CREAM, POSTER_CORAL, POSTER_CREAM, POSTER_SHADOW, TYPE_OUTLINE, TYPE_SHADOW
@@ -209,8 +209,16 @@ class B4Style(StyleDefinition):
         stroke = max(1, int(px * 0.06)) if font != "caveat" else max(1, int(px * 0.035))
         sh = max(1, int(px * 0.06))
         max_w = int((st.max_width or (ctx.design_w * (0.86 if ctx.portrait else 0.44))) * s)
-        timg = _text_img(st.text, font, px, color, outline, stroke, int(sh * 0.6), sh, shadow_c, max_w)
-        cx, cy = st.x * s, st.y * s
+        while True:  # a word longer than the line would run off the frame: set it smaller
+            timg = _text_img(st.text, font, px, color, outline, stroke, int(sh * 0.6), sh, shadow_c, max_w)
+            if timg.width <= max_w * 1.04 or px <= 12:
+                break
+            px = max(12, int(px * 0.9))
+            stroke = max(1, int(px * 0.06)) if font != "caveat" else max(1, int(px * 0.035))
+            sh = max(1, int(px * 0.06))
+        m = img.width * 0.04
+        cx = keep_inside(st.x * s, timg.width * st.scale, img.width, m)
+        cy = keep_inside(st.y * s, timg.height * st.scale, img.height, m)
         paste_scaled(img, timg, cx, cy, st.scale, st.opacity, 1.0)
         if st.underline > 0:  # short accent line that resolves with the emphasis
             d = ImageDraw.Draw(img, "RGBA")

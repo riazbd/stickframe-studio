@@ -166,6 +166,14 @@ def render_text_block(lines: list[tuple[str, ImageFont.FreeTypeFont, tuple]], al
     return img
 
 
+def keep_inside(c: float, size: float, limit: float, margin: float) -> float:
+    """Centre of a block of `size` moved so the whole block stays within [margin, limit - margin]."""
+    half = size / 2
+    if size + 2 * margin >= limit:
+        return limit / 2
+    return min(max(c, half + margin), limit - half - margin)
+
+
 def paste_scaled(dst: Image.Image, src: Image.Image, cx: float, cy: float, scale: float = 1.0,
                  opacity: float = 1.0, reveal: float = 1.0, reveal_soft: int = 12,
                  reveal_lines: tuple | None = None) -> None:

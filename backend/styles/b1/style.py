@@ -10,7 +10,7 @@ from ...animation.rig import Pose, RigProportions
 from ...animation.state import CharacterState, FaceState, FrameState, PropState, TextState
 from ...rendering import sketch
 from ...rendering.canvas import Canvas, rgb
-from ...rendering.text import get_font, paste_scaled
+from ...rendering.text import get_font, keep_inside, paste_scaled
 from ..base_style import CaptionStyle, RenderContext, StyleDefinition
 from . import backgrounds, camera_rules, character_system, motion_rules, opening_templates, props, quality_validator, sound_design, typography
 from .color_palette import INK, MARKER, PAPER
@@ -50,7 +50,9 @@ def _rich_text(text: str, size: int, color: str, emph: tuple[str, ...], emph_col
         line_boxes.append((int(x), int(y), int(x + lw + size * 0.1), int(y + lh + size * 0.12)))
         for w in ln:
             is_e = w.lower().strip(".,!?\"'") in emph_l
-            d.text((x, y), w, font=font, fill=rgb(emph_color if is_e else color))
+            # paper halo: lettering stays readable over painted scenery and drawn lines behind it
+            d.text((x, y), w, font=font, fill=rgb(emph_color if is_e else color),
+                   stroke_width=max(2, int(size * 0.07)), stroke_fill=rgb(PAPER))
             wl = font.getlength(w)
             if is_e:
                 boxes.append((x, y + asc * 0.95, x + wl))
@@ -161,9 +163,16 @@ class B1Style(StyleDefinition):
         size = max(8, int(base * st.size * s))
         color = st.color or typography.ROLE_COLOR.get(st.role, INK)
         max_w = int((st.max_width or ctx.design_w * 0.86) * s)
-        timg, boxes, line_boxes = _rich_text(st.text, size, color, tuple(st.emphasis), typography.EMPHASIS_COLOR, max_w,
-                                 typography.HAND_FONT, typography.HAND_WEIGHT)
-        cx, cy = st.x * s, st.y * s
+        while True:  # a word longer than the line would run off the frame: letter it smaller
+            timg, boxes, line_boxes = _rich_text(st.text, size, color, tuple(st.emphasis), typography.EMPHASIS_COLOR, max_w,
+                                     typography.HAND_FONT, typography.HAND_WEIGHT)
+            if timg.width <= max_w * 1.04 or size <= 12:
+                break
+            size = max(12, int(size * 0.9))
+        # never cut off at the frame edge: a block placed near the side slides inwards
+        m = img.width * 0.04
+        cx = keep_inside(st.x * s, timg.width * st.scale, img.width, m)
+        cy = keep_inside(st.y * s, timg.height * st.scale, img.height, m)
         if st.underline > 0 and boxes:
             d = ImageDraw.Draw(img, "RGBA")
             ox, oy = cx - timg.width / 2, cy - timg.height / 2

@@ -390,3 +390,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - `runner.attempts_today()`: videos cut off by a restart or deploy no longer count toward the daily attempt cap.
 - A failed QC now names the failed checks in the video's error (render result `qc_failed`).
 - Test `test_deploys_dont_cost_attempts`. Fast suite 111 passed.
+
+### Readable scene text (2026-12-11, Claude Duet)
+- Judge complaints: headers cut off at the right margin, text hard to read on mobile.
+- `text.keep_inside()`: B1 and B4 scene text placed near a side slides inwards (4% margin); a word longer than the
+  line shrinks the lettering instead of running off the frame.
+- B1 lettering has a thin paper halo, so ink stays readable over painted scenery and drawn lines behind it.
+- RENDERER_VERSION 1.0.13. Test `test_scene_text_near_the_edge_stays_in_frame` (B1, B4). Fast 113 passed, slow 2 passed.

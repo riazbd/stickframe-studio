@@ -59,3 +59,19 @@ def test_far_arm_hidden_only_when_it_hangs_behind_the_body():
     mid = [far_arm_visibility(solve_skeleton(make_pose(bs=a, be=6), prop, 0.0, 0.0, 1.0, 1.0), "b", clear)
            for a in range(-8, 96, 4)]
     assert all(b >= a - 1e-9 for a, b in zip(mid, mid[1:]))  # fades in smoothly, no popping back
+
+
+@pytest.mark.parametrize("style", ["B1", "B4"])
+def test_scene_text_near_the_edge_stays_in_frame(style):
+    """The judge saw headers cut off at the right edge: a block placed near a side slides inwards."""
+    import numpy as np
+    from backend.rendering.compositor import SceneRenderer
+    from backend.rendering.text import keep_inside
+    assert keep_inside(950, 300, 1000, 40) == 810 and keep_inside(20, 300, 1000, 40) == 190
+    sc = build_rule_based(DOC, style, "short")["storyboard"]["scenes"][1]
+    sc["texts"] = [{"ref": "edge", "text": "Overthinking everything", "x": 0.97, "y": 0.2, "start": 0.0, "role": "headline"}]
+    with_text = np.asarray(SceneRenderer(sc, get_style(style), "short", out_w=360).render(1.0).convert("L"), dtype=float)
+    sc["texts"] = []
+    without = np.asarray(SceneRenderer(sc, get_style(style), "short", out_w=360).render(1.0).convert("L"), dtype=float)
+    cols = np.where(np.abs(with_text - without).max(axis=0) > 40)[0]
+    assert len(cols) and cols.max() < with_text.shape[1] - 4 and cols.min() > with_text.shape[1] * 0.2
