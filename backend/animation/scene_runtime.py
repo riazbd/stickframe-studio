@@ -1,0 +1,982 @@
+"""Scene runtime: compiles a validated SceneSpec into keyframe tracks, pose timelines, IK
+contacts, prop attachments, lights and camera, then evaluates any frame deterministically.
+
+Every interaction has a visible cause and effect: hands reach props via IK before they are
+attached, pushed props move only after contact, dropped props fall with gravity and bounce.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Callable
+
+from . import easing
+from .easing import get_ease, lerp, smoothstep
+from .keyframes import Track, TrackSet
+from .rig import POSE_DEFAULTS, Pose, add_pose, blend_poses, solve_skeleton
+from .state import CharacterState, FaceState, FrameState, FxState, LightState, PropState, TextState
+from ..assets.prop_geometry import PROPS
+from ..rendering.sketch import seed_of
+
+FACING = {"right": 1.0, "left": -1.0, "front": 0.0}
+
+
+def _face_blend(a: FaceState, b: FaceState, u: float) -> FaceState:
+    f = FaceState()
+    for k in ("eye_open", "eye_scale", "pupil_dx", "pupil_dy", "brow_l", "brow_r", "brow_y", "mouth_curve", "mouth_open",
+              "mouth_width", "mouth_skew", "happy_eyes"):
+        setattr(f, k, lerp(getattr(a, k), getattr(b, k), u))
+    f.extras = b.extras if u >= 0.5 else a.extras
+    return f
+
+
+def drag_phases(t0: float, d: float) -> tuple[float, float]:
+    """An editor drag: acquire (select) -> move -> land/release. Returns when the owner starts and stops moving."""
+    acq = min(0.45, max(0.2, d * 0.25))
+    rel = min(0.35, max(0.15, d * 0.2))
+    m0 = t0 + acq
+    m1 = max(m0 + 0.2, t0 + d - rel)
+    return m0, m1
+
+
+def _drag_target(p: dict, x0: float, y0: float, W: float, H: float) -> tuple[float, float]:
+    x = float(p["x"]) * W if isinstance(p.get("x"), (int, float)) else x0 + float(p.get("dx", 0) or 0) * W
+    y = float(p["y"]) * H if isinstance(p.get("y"), (int, float)) else y0 + float(p.get("dy", 0) or 0) * H
+    return x, y
+
+
+@dataclass
+class Overlay:
+    t0: float
+    t1: float
+    kind: str
+    params: dict = field(default_factory=dict)
+
+
+class PoseTimeline:
+    def __init__(self, base: Pose):
+        self.keys: list[tuple[float, Pose, str]] = [(0.0, dict(base), "linear")]
+
+    def current(self, t: float) -> Pose:
+        return self.at(t)
+
+    def key(self, t: float, pose: Pose, ease: str = "ease_in_out") -> None:
+        # insert keeping order; a key at the same time replaces
+        self.keys = [k for k in self.keys if abs(k[0] - t) > 1e-4]
+        self.keys.append((t, dict(pose), ease))
+        self.keys.sort(key=lambda k: k[0])
+
+    def move(self, t0: float, t1: float, pose: Pose, ease: str = "ease_in_out") -> None:
+        self.key(t0, self.at(t0), "linear")
+        self.key(t1, pose, ease)
+
+    def at(self, t: float) -> Pose:
+        ks = self.keys
+        if t <= ks[0][0]:
+            return dict(ks[0][1])
+        for i in range(1, len(ks)):
+            if t < ks[i][0]:
+                a, b = ks[i - 1], ks[i]
+                span = b[0] - a[0]
+                u = (t - a[0]) / span if span > 0 else 1.0
+                return blend_poses(a[1], b[1], get_ease(b[2])(u))
+        return dict(ks[-1][1])
+
+
+class FaceTimeline:
+    def __init__(self, base: FaceState):
+        self.keys: list[tuple[float, float, FaceState]] = [(0.0, 0.0, base)]  # (start, transition, face)
+
+    def key(self, t: float, face: FaceState, dur: float = 0.3) -> None:
+        self.keys.append((t, max(0.08, dur), face))
+        self.keys.sort(key=lambda k: k[0])
+
+    def at(self, t: float) -> FaceState:
+        cur = self.keys[0][2]
+        for start, dur, face in self.keys[1:]:
+            if t < start:
+                break
+            u = min(1.0, (t - start) / dur)
+            cur = _face_blend(cur, face, easing.ease_out(u)) if u < 1 else face
+        return cur
+
+
+class CharActor:
+    def __init__(self, spec: dict, rt: "SceneRuntime"):
+        self.rt = rt
+        self.ref = spec["ref"]
+        self.cid = spec["character_id"]
+        style = rt.style
+        self.base_pose_name = spec.get("pose", "stand")
+        base = style.poses().get(self.base_pose_name, style.poses()["stand"])
+        self.poses = PoseTimeline(base)
+        exprs = style.expressions()
+        self.faces = FaceTimeline(exprs.get(spec.get("expression", "neutral"), exprs["neutral"]))
+        self.tr = TrackSet({"x": spec.get("x", 0.5) * rt.W, "y": (spec["y"] if spec.get("y") is not None else rt.ground) * rt.H, "scale": spec.get("scale", 1.0),
+                            "opacity": 1.0 if spec.get("visible", True) else 0.0, "facing": FACING.get(spec.get("facing", "right"), 1.0),
+                            "gaze_x": 0.0, "gaze_y": 0.0, "lift": 0.0, "talk": 1.0 if spec.get("talking") else 0.0})
+        self.overlays: list[Overlay] = []
+        self.ik: list[tuple] = []  # (t0, t1, limb, target(t), ramp_in[, ramp_out]) - weight is 1 between the ramps
+        self.layer = spec.get("layer", 0)
+        self.seed = seed_of(self.ref)
+        self.props = style.proportions(self.cid, rt.fmt)
+        self.cache: dict[float, object] = {}
+
+    def height(self, t: float) -> float:
+        return self.props.height * self.tr.track("scale").value_at(t)
+
+    def skeleton(self, t: float, with_ik: bool = False):
+        st = self.state(t, include_ik=with_ik)
+        return solve_skeleton(st.pose, self.props, st.x, st.y, st.scale, st.facing, st.grounded)
+
+    def hand(self, t: float, limb: str = "f") -> tuple[float, float]:
+        key = (round(t, 4), limb)
+        if key in self.cache:
+            return self.cache[key]  # type: ignore[return-value]
+        sk = self.skeleton(t)
+        st = self.state(t, include_ik=True)
+        if limb in st.ik:
+            from .rig import apply_hand_ik
+            apply_hand_ik(sk, self.props, limb, st.ik[limb][0], st.ik[limb][1])
+        val = sk.joints[f"{limb}_hand"]
+        if len(self.cache) > 512:
+            self.cache.clear()
+        self.cache[key] = val
+        return val
+
+    def state(self, t: float, include_ik: bool = True) -> CharacterState:
+        rt = self.rt
+        s = self.tr.sample(t)
+        pose = self.poses.at(t)
+        face = self.faces.at(t)
+        x, y = s["x"], s["y"]
+        facing = max(-1.0, min(1.0, s["facing"]))
+        gait = rt.style.gait()
+        H = self.props.height * s["scale"]
+        talk = s["talk"]
+        # breathing / idle life (never counted as meaningful motion)
+        br = math.sin(t * 2 * math.pi * 0.27 + self.seed % 7)
+        pose = add_pose(pose, {"lean": br * 0.8, "fs": br * 1.5, "bs": -br * 1.5, "head": br * 0.6})
+        for ov in self.overlays:
+            if not (ov.t0 <= t <= ov.t1):
+                continue
+            u = (t - ov.t0) / max(1e-3, ov.t1 - ov.t0)
+            env = smoothstep(0, 0.12, u) * (1 - smoothstep(0.88, 1.0, u))
+            if ov.kind in ("walk", "run"):
+                g = gait[ov.kind]
+                dist = abs(self.tr.track("x").value_at(t) - self.tr.track("x").value_at(ov.t0))
+                stride = g["stride"] * H
+                ph = dist / max(1.0, stride) * math.pi + (0 if ov.kind == "walk" else 0)
+                if dist < 1:
+                    ph = (t - ov.t0) * (5.0 if ov.kind == "walk" else 8.5)
+                sn = math.sin(ph)
+                k_f = max(0.0, math.sin(ph + math.pi / 2))
+                k_b = max(0.0, math.sin(ph - math.pi / 2))
+                delta = {"fh": g["hip"] * sn, "bh": -g["hip"] * sn, "fk": g["knee"] * k_f ** 1.5, "bk": g["knee"] * k_b ** 1.5,
+                         "fs": -g["arm"] * sn, "bs": g["arm"] * sn, "fe": g["elbow"] * 0.5, "be": g["elbow"] * 0.5, "lean": g["lean"]}
+                pose = add_pose(pose, delta, env)
+                pose["lift"] = pose.get("lift", 0) + abs(math.cos(ph)) * g["bob"] * env
+            elif ov.kind == "wave":
+                pose = add_pose(pose, {"fe": 24 * math.sin((t - ov.t0) * 2 * math.pi * 2.4)}, env)
+            elif ov.kind == "nod":
+                pose = add_pose(pose, {"head": 12 * max(0.0, math.sin((t - ov.t0) * 2 * math.pi * 2.0))}, env)
+            elif ov.kind == "shake_head":
+                facing = facing + 0.28 * math.sin((t - ov.t0) * 2 * math.pi * 2.6) * env
+            elif ov.kind == "tremble":
+                amp = ov.params.get("amp", 1.0)
+                x += math.sin(t * 91 + self.seed) * H * 0.0035 * amp * env
+                pose = add_pose(pose, {"fs": 2.5 * math.sin(t * 67) * amp, "bs": 2.5 * math.sin(t * 59 + 1) * amp, "head": 1.5 * math.sin(t * 73) * amp}, env)
+            elif ov.kind == "talk":
+                talk = max(talk, env)
+            elif ov.kind == "jump_lift":
+                u2 = (t - ov.t0) / max(1e-3, ov.t1 - ov.t0)
+                pose["lift"] = pose.get("lift", 0) + ov.params.get("h", 0.22) * 4 * u2 * (1 - u2)
+            elif ov.kind == "celebrate":
+                pose = add_pose(pose, {"fs": 10 * math.sin((t - ov.t0) * 14), "bs": -10 * math.sin((t - ov.t0) * 14)}, env)
+        if talk > 0:
+            env_v = rt.speech_env(rt.scene_start + t) if rt.speech_env else 0.6 + 0.4 * math.sin(t * 31)
+            talk_amt = talk * max(0.0, (0.5 + 0.5 * math.sin(t * 2 * math.pi * 5.2 + self.seed)) * env_v)
+        else:
+            talk_amt = 0.0
+        # blink (life detail)
+        bp = (t + (self.seed % 97) / 31.0) % 3.7
+        if bp < 0.12 and face.eye_open > 0.3:
+            face = _face_blend(face, FaceState(**{**face.__dict__, "eye_open": 0.05}), 1 - abs(bp - 0.06) / 0.06)
+        gx, gy = s["gaze_x"], s["gaze_y"]
+        if abs(gx) > 1e-3 or abs(gy) > 1e-3:
+            face = FaceState(**{**face.__dict__, "pupil_dx": max(-1, min(1, face.pupil_dx + gx)), "pupil_dy": max(-1, min(1, face.pupil_dy + gy))})
+        pose["lift"] = pose.get("lift", 0) + s["lift"]
+        ik = {}
+        if include_ik:
+            for entry in self.ik:
+                t0, t1, limb, target, rin = entry[:5]
+                rout = entry[5] if len(entry) > 5 else rin
+                if t0 <= t <= t1:
+                    w_in = smoothstep(t0, t0 + rin, t) if rin > 0 else 1.0
+                    w_out = 1 - smoothstep(t1 - rout, t1, t) if rout > 0 else 1.0
+                    w = min(w_in, w_out)
+                    if w > 0:
+                        ik[limb] = (target(t), w)
+        return CharacterState(self.ref, self.cid, x, y, s["scale"], facing, pose, face, s["opacity"], ik,
+                              True, talk_amt, self.layer)
+
+
+class PropActor:
+    def __init__(self, spec: dict, rt: "SceneRuntime"):
+        self.rt = rt
+        self.ref = spec["ref"]
+        self.pid = spec["prop_id"]
+        self.pdef = PROPS.get(self.pid)
+        st0 = dict(self.pdef.defaults) if self.pdef else {}
+        st0.update(spec.get("state") or {})
+        self.state_tracks: dict[str, Track] = {}
+        self.static_state: dict = {}
+        for k, v in st0.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                self.state_tracks[k] = Track(float(v))
+            else:
+                self.static_state[k] = v
+        vis = spec.get("visible", True)
+        self.tr = TrackSet({"x": spec.get("x", 0.5) * rt.W, "y": (spec["y"] if spec.get("y") is not None else rt.ground) * rt.H, "scale": spec.get("scale", 1.0),
+                            "rotation": spec.get("rotation", 0.0), "opacity": 1.0 if vis else 0.0, "progress": 1.0 if vis else 0.0,
+                            "dx": 0.0, "dy": 0.0})
+        self.layer = spec.get("layer", "main")
+        self.flip = bool(spec.get("flip", False))
+        self.attach: list[tuple[float, float, str, str]] = []  # t0, t1, char_ref, limb
+        held = spec.get("held_by")
+        if held:
+            cref, _, limb = held.partition(".")
+            self.attach.append((0.0, 1e9, cref, limb or "f"))
+        self.overlays: list[Overlay] = []
+
+    def grip_offset(self, scale: float) -> tuple[float, float]:
+        if not self.pdef:
+            return (0.0, 0.0)
+        u = self.rt.char_unit * scale
+        gx, gy = self.pdef.grip
+        return (gx * u * (-1 if self.flip else 1), gy * u)
+
+    def attached_at(self, t: float):
+        for (t0, t1, cref, limb) in self.attach:
+            if t0 <= t < t1:
+                return cref, limb, t0
+        return None
+
+    def base_pos(self, t: float, free: bool = False) -> tuple[float, float]:
+        s = self.tr.sample(t)
+        x, y = s["x"] + s["dx"], s["y"] + s["dy"]
+        att = None if free else self.attached_at(t)
+        if att:
+            cref, limb, t0 = att
+            ch = self.rt.chars.get(cref)
+            if ch:
+                hx, hy = ch.hand(t, limb)
+                gx, gy = self.grip_offset(s["scale"])
+                # smooth snap into the hand over 0.15 s (visible contact, no teleport)
+                u = smoothstep(t0, t0 + 0.15, t) if t0 > 0 else 1.0
+                return lerp(x, hx - gx, u), lerp(y, hy - gy, u)
+        return x, y
+
+    def state(self, t: float) -> PropState:
+        s = self.tr.sample(t)
+        x, y = self.base_pos(t)
+        rot = s["rotation"]
+        params = dict(self.static_state)
+        for k, tr in self.state_tracks.items():
+            params[k] = tr.value_at(t)
+        params["_t"] = t + self.rt.scene_start
+        sc = s["scale"]
+        for ov in self.overlays:
+            if ov.t0 <= t <= ov.t1:
+                u = (t - ov.t0) / max(1e-3, ov.t1 - ov.t0)
+                if ov.kind == "bounce":
+                    y -= math.sin(u * math.pi) * self.rt.char_unit * 10 * sc * (1 - u * 0.3)
+                elif ov.kind == "shake":
+                    rot += math.sin(u * math.pi * 10) * 8 * (1 - u)
+        att = self.attached_at(t)
+        return PropState(self.ref, self.pid, x, y, sc, rot, s["opacity"], params, s["progress"], self.layer, self.flip,
+                         f"{att[0]}.{att[1]}" if att else None)
+
+
+class TextActor:
+    def __init__(self, spec: dict, rt: "SceneRuntime"):
+        self.spec = spec
+        self.rt = rt
+        self.start = float(spec.get("start", 0))
+        self.end = spec.get("end")
+        self.reveal = spec.get("reveal", "write_on")
+        self.hide_at: float | None = None
+        self.underline_at: float | None = None
+        self.emph_extra: list[str] = []
+        self.moves: list[tuple[float, float, float, float]] = []  # editor drags: (t0, t1, dx, dy)
+
+    def offset(self, t: float) -> tuple[float, float]:
+        ox = oy = 0.0
+        for (t0, t1, dx, dy) in self.moves:
+            if t >= t1:
+                ox, oy = ox + dx, oy + dy
+            elif t > t0:
+                u = easing.ease_in_out((t - t0) / max(1e-3, t1 - t0))
+                ox, oy = ox + dx * u, oy + dy * u
+        return ox, oy
+
+    def state(self, t: float) -> TextState | None:
+        sp = self.spec
+        if t < self.start:
+            return None
+        end = self.end if self.end is not None else self.rt.dur + 1
+        if self.hide_at is not None:
+            end = min(end, self.hide_at)
+        if t > end + 0.3:
+            return None
+        u = t - self.start
+        op, rev, sc, ul = 1.0, 1.0, 1.0, 0.0
+        txt = sp["text"]
+        if self.reveal == "write_on":
+            wd = max(0.45, min(2.2, len(txt) / 20.0))
+            rev = easing.ease_out(min(1.0, u / wd)) if u < wd else 1.0
+            op = min(1.0, u / 0.08)
+            if sp.get("underline"):
+                ul = easing.ease_in_out(min(1.0, max(0.0, (u - wd - 0.12) / 0.45)))
+        elif self.reveal == "group":
+            sf, ss = self.rt.settle
+            op = min(1.0, u / 0.1)
+            sc = lerp(sf, 1.0, easing.ease_out(min(1.0, u / ss)))
+            if sp.get("underline"):
+                ul = easing.ease_in_out(min(1.0, max(0.0, (u - 0.2) / 0.35)))
+        elif self.reveal == "pop":
+            sc = easing.overshoot(min(1.0, u / 0.35)) * 0.4 + 0.6
+            op = min(1.0, u / 0.12)
+        elif self.reveal == "fade":
+            op = easing.ease_in_out(min(1.0, u / 0.4))
+        if self.underline_at is not None and t >= self.underline_at:
+            ul = max(ul, easing.ease_in_out(min(1.0, (t - self.underline_at) / 0.45)))
+        if t > end:
+            op *= max(0.0, 1 - (t - end) / 0.3)
+        s = self.rt
+        ox, oy = self.offset(t)
+        return TextState(sp["ref"], txt, sp.get("role", "headline"), sp.get("x", 0.5) * s.W + ox, sp.get("y", 0.2) * s.H + oy,
+                         sp.get("size", 1.0), op, rev, sc, sp.get("color"), tuple(sp.get("emphasis", []) + self.emph_extra), ul,
+                         sp.get("group", 0))
+
+
+class LightActor:
+    def __init__(self, spec: dict, rt: "SceneRuntime"):
+        self.spec = spec
+        self.tr = TrackSet({"x": spec.get("x", 0.5) * rt.W, "y": spec.get("y", 0.3) * rt.H, "radius": spec.get("radius", 0.35) * rt.W,
+                            "intensity": spec.get("intensity", 1.0) if spec.get("on", True) else 0.0,
+                            "angle": spec.get("angle", 90.0), "spread": spec.get("spread", 28.0)})
+        self.flicker: list[tuple[float, float]] = []
+        self.rt = rt
+
+    def state(self, t: float) -> LightState:
+        s = self.tr.sample(t)
+        inten = s["intensity"]
+        for (t0, t1) in self.flicker:
+            if t0 <= t <= t1:
+                k = int((t - t0) * 24)
+                pattern = (0.15, 1.0, 0.35, 1.0, 1.0, 0.1, 0.8, 1.0)
+                inten *= pattern[k % len(pattern)]
+        sp = self.spec
+        return LightState(sp["ref"], sp.get("kind", "point"), s["x"], s["y"], s["radius"], inten, sp.get("color", "#ffd28a"),
+                          s["angle"], s["spread"])
+
+
+class SceneRuntime:
+    def __init__(self, scene: dict, style, fmt: str, design_w: int, design_h: int, fps: int = 30, scene_start: float = 0.0,
+                 speech_env: Callable[[float], float] | None = None):
+        self.scene = scene
+        self.style = style
+        self.fmt = fmt
+        self.W, self.H = float(design_w), float(design_h)
+        self.fps = fps
+        self.dur = float(scene["duration"])
+        self.scene_start = scene_start
+        self.speech_env = speech_env
+        self.ground = style.ground_y(fmt)
+        self.char_unit = style.char_base_height(fmt) / 100.0
+        self.settle = style.text_settle() if hasattr(style, "text_settle") else (1.035, 0.2)
+        self.chars: dict[str, CharActor] = {c["ref"]: CharActor(c, self) for c in scene.get("characters", [])}
+        self.props: dict[str, PropActor] = {p["ref"]: PropActor(p, self) for p in scene.get("props", [])}
+        self.texts: dict[str, TextActor] = {t["ref"]: TextActor(t, self) for t in scene.get("texts", [])}
+        self.lights: dict[str, LightActor] = {l["ref"]: LightActor(l, self) for l in scene.get("lights", [])}
+        bg = scene.get("background", {})
+        default_amb = {"night": 0.42, "dusk": 0.66, "day": 0.95}.get(bg.get("time_of_day", "day"), 0.9)
+        amb = bg.get("ambient", 1.0)
+        self.ambient = Track(min(default_amb, amb) if style.traits.lit else 1.0)
+        self.cam = TrackSet({"zoom": 1.0, "dx": 0.0, "dy": 0.0, "shake": 0.0})
+        self.fx: list[tuple[float, float, str, float, float, float, float]] = []  # t0,t1,kind,x,y,size,angle
+        self.shots = sorted(scene.get("shots") or [], key=lambda s: s.get("start", 0))
+        self._compile_camera()
+        for ev in sorted(scene.get("animation_events", []), key=lambda e: e.get("start", 0)):
+            self._compile(ev)
+
+    # ---------------------------------------------------------------- compile
+    def _pos_of(self, ref: str, t: float, free: bool = False) -> tuple[float, float] | None:
+        if ref in self.props:
+            pa = self.props[ref]
+            x, y = pa.base_pos(t, free)
+            if pa.pdef:
+                u = self.char_unit * pa.tr.track("scale").value_at(t)
+                gx, gy = pa.pdef.grip if pa.pdef.handheld else (0, -pa.pdef.size[1] * 0.5 if pa.pdef.anchor == "bottom" else 0)
+                return x + gx * u, y + gy * u
+            return x, y
+        if ref in self.chars:
+            ch = self.chars[ref]
+            sk = ch.skeleton(t)
+            return sk.joints["head"]
+        if ref in self.lights:
+            s = self.lights[ref].tr.sample(t)
+            return s["x"], s["y"]
+        return None
+
+    def _fit_low_reach(self, ch: CharActor, crouch: Pose, target: tuple[float, float], t: float, limb: str) -> Pose:
+        """Deepen the bend until the shoulder is within arm's reach of a low target (IK closes the rest)."""
+        deep = {**crouch, "lean": max(crouch.get("lean", 0), 64.0), "head": 22.0, "fh": max(crouch.get("fh", 0), 84.0),
+                "fk": max(crouch.get("fk", 0), 128.0), "bh": max(crouch.get("bh", 0), 44.0), "bk": max(crouch.get("bk", 0), 118.0)}
+        cs = ch.state(t, include_ik=False)
+        arm = (ch.props.upper_arm + ch.props.forearm) * ch.props.height * cs.scale * 0.96
+        for i in range(11):
+            u = i / 10
+            pz = blend_poses(crouch, deep, u)
+            sk = solve_skeleton(pz, ch.props, cs.x, cs.y, cs.scale, cs.facing, True)
+            sx, sy = sk.joints[f"{limb}_shoulder"]
+            if math.hypot(target[0] - sx, target[1] - sy) <= arm:
+                return pz
+        return deep
+
+    def _compile_camera(self) -> None:
+        cam = self.scene.get("camera", {})
+        mv, k = cam.get("move", "static"), float(cam.get("intensity", 0.06))
+        d = self.dur
+        tr = self.cam
+        if mv == "push_in":
+            tr.key("zoom", 0, 1.0, "linear")
+            tr.key("zoom", d, 1.0 + k, "ease_in_out")
+        elif mv == "pull_out":
+            tr.key("zoom", 0, 1.0 + k, "linear")
+            tr.key("zoom", d, 1.0, "ease_in_out")
+        elif mv in ("pan_left", "pan_right"):
+            sgn = 1 if mv == "pan_right" else -1
+            tr.key("zoom", 0, 1.0 + k, "linear")
+            tr.key("dx", 0, -sgn * k * self.W * 0.35, "linear")
+            tr.key("dx", d, sgn * k * self.W * 0.35, "ease_in_out")
+        elif mv in ("tilt_up", "tilt_down"):
+            sgn = 1 if mv == "tilt_down" else -1
+            tr.key("zoom", 0, 1.0 + k, "linear")
+            tr.key("dy", 0, -sgn * k * self.H * 0.3, "linear")
+            tr.key("dy", d, sgn * k * self.H * 0.3, "ease_in_out")
+        elif mv == "drift":
+            tr.key("zoom", 0, 1.0 + k * 0.5, "linear")
+            tr.key("dx", 0, -k * self.W * 0.1, "linear")
+            tr.key("dx", d, k * self.W * 0.1, "linear")
+        elif mv == "shake":
+            tr.key("zoom", 0, 1.03, "linear")
+            tr.key("shake", 0, k, "linear")
+        if cam.get("zoom", 1.0) != 1.0:
+            tr.key("zoom", 0, max(1.0, float(cam["zoom"])), "linear")
+
+    def _compile(self, ev: dict) -> None:
+        a = ev["action"]
+        tgt = ev.get("target", "")
+        t0 = float(ev.get("start", 0))
+        d = max(0.05, float(ev.get("duration", 0.6)))
+        t1 = min(self.dur + 0.001, t0 + d)
+        p = ev.get("params") or {}
+        ease = ev.get("ease") or "ease_in_out"
+        style = self.style
+        poses = style.poses()
+        ch = self.chars.get(tgt)
+        pr = self.props.get(tgt)
+
+        def pose(name: str) -> Pose:
+            return poses.get(name, poses["stand"])
+
+        if ch is not None:
+            stand = pose(ch.base_pose_name if ch.base_pose_name in poses else "stand")
+            if "expression" in p and a not in ("expression",):
+                ex = style.expressions().get(p["expression"])
+                if ex:
+                    ch.faces.key(t0 + min(0.15, d * 0.3), ex, 0.25)
+            if a == "transform":
+                # explicit keyframe from the Animation Studio: hold, then ease to the given values
+                for k, scale in (("x", self.W), ("y", self.H), ("scale", 1.0), ("opacity", 1.0)):
+                    if isinstance(p.get(k), (int, float)) and not isinstance(p.get(k), bool):
+                        ch.tr.hold_then_move(k, t0, t1, float(p[k]) * scale, ease)
+                return
+            if a in ("walk_to", "run_to", "enter", "exit", "step_back"):
+                x0 = ch.tr.track("x").value_at(t0)
+                if a == "enter":
+                    side = p.get("from", "left")
+                    xs = -0.15 * self.W if side == "left" else 1.15 * self.W
+                    x1 = float(p["x"]) * self.W if "x" in p else x0
+                    ch.tr.key("x", max(0.0, t0 - 1e-3), xs, "step")
+                    ch.tr.key("opacity", max(0.0, t0 - 1e-3), 1.0, "step")
+                    x0 = xs
+                elif a == "exit":
+                    side = p.get("to", "right")
+                    x1 = 1.2 * self.W if side == "right" else -0.2 * self.W
+                elif a == "step_back":
+                    f = ch.tr.track("facing").value_at(t0)
+                    x1 = x0 - (1 if f >= 0 else -1) * self.W * float(p.get("distance", 0.045))
+                    ch.poses.move(t0, t0 + d * 0.4, pose("step_back"), "ease_out")
+                    ch.poses.move(t1, t1 + 0.35, stand, "ease_in_out")
+                else:
+                    if "to" in p and self._pos_of(p["to"], t0):
+                        x1 = self._pos_of(p["to"], t0)[0] - self.W * 0.08 * (1 if self._pos_of(p["to"], t0)[0] > x0 else -1)
+                    else:
+                        x1 = float(p.get("x", 0.5)) * self.W
+                if a != "step_back":
+                    dirn = 1.0 if x1 >= x0 else -1.0
+                    ch.tr.key("facing", t0, ch.tr.track("facing").value_at(t0), "linear")
+                    ch.tr.key("facing", t0 + 0.12, dirn, "ease_out")
+                    ch.overlays.append(Overlay(t0, t1, "run" if a == "run_to" else "walk"))
+                    if a == "run_to":
+                        self.fx.append((t0, t0 + 0.5, "dust", x0, ch.tr.track("y").value_at(t0), ch.props.height * 0.15, 0))
+                ch.tr.key("x", t0, x0, "linear")
+                ch.tr.key("x", t1, x1, "ease_in_out" if a != "run_to" else "linear")
+                if a == "exit":
+                    ch.tr.key("opacity", t1, 0.0, "step")
+            elif a == "jump":
+                ch.poses.move(t0, t0 + d * 0.25, pose("jump_prep"), "ease_out")
+                ch.poses.key(t0 + d * 0.42, pose("jump_air"), "overshoot")
+                ch.poses.key(t0 + d * 0.78, pose("jump_air"), "linear")
+                ch.poses.key(t0 + d * 0.86, pose("land"), "ease_in")
+                ch.poses.key(t1, stand, "overshoot")
+                ch.overlays.append(Overlay(t0 + d * 0.3, t0 + d * 0.84, "jump_lift", {"h": float(p.get("height", 0.22))}))
+                if "dx" in p:
+                    x0 = ch.tr.track("x").value_at(t0)
+                    ch.tr.key("x", t0 + d * 0.3, x0, "linear")
+                    ch.tr.key("x", t0 + d * 0.84, x0 + float(p["dx"]) * self.W, "ease_in_out")
+                self.fx.append((t0 + d * 0.84, t0 + d * 0.84 + 0.45, "dust", ch.tr.track("x").value_at(t1), ch.tr.track("y").value_at(t1), ch.props.height * 0.14, 0))
+            elif a == "fall":
+                ch.poses.move(t0, t0 + d * 0.5, pose("fall"), "ease_in")
+                ch.poses.key(t1, pose("lying"), "bounce")
+                self.fx.append((t1 - 0.05, t1 + 0.4, "dust", ch.tr.track("x").value_at(t1), ch.tr.track("y").value_at(t1), ch.props.height * 0.2, 0))
+            elif a in ("sit", "stand", "think", "shrug", "cower", "slump", "lean_in", "freeze", "determined", "talk", "point", "embrace", "celebrate"):
+                name = {"talk": "talk", "freeze": "freeze"}.get(a, a)
+                tgt_pose = pose(name)
+                ch.poses.move(t0, t0 + min(d, 0.45 if a not in ("sit", "stand") else d), tgt_pose, "anticipate_overshoot" if a in ("celebrate", "shrug") else ease)
+                if a == "point" and p.get("at"):
+                    tp = self._pos_of(p["at"], t0)
+                    if tp:
+                        def target(t, ch=ch, tp=tp):
+                            sk = ch.skeleton(t)
+                            sx, sy = sk.joints["f_shoulder"]
+                            ang = math.atan2(tp[1] - sy, tp[0] - sx)
+                            reach = (ch.props.upper_arm + ch.props.forearm) * ch.height(t) * 0.98
+                            return sx + math.cos(ang) * reach, sy + math.sin(ang) * reach
+                        ch.ik.append((t0, t1, "f", target, 0.25))
+                        f = 1.0 if tp[0] >= ch.tr.track("x").value_at(t0) else -1.0
+                        ch.tr.key("facing", t0, ch.tr.track("facing").value_at(t0), "linear")
+                        ch.tr.key("facing", t0 + 0.2, f, "ease_out")
+                if a == "think":
+                    ch.faces.key(t0 + 0.1, style.expressions()["curious"], 0.3)
+                if a == "celebrate":
+                    ch.overlays.append(Overlay(t0, t1, "celebrate"))
+                    ch.overlays.append(Overlay(t0 + 0.05, t0 + min(d, 0.6), "jump_lift", {"h": 0.08}))
+                    self.fx.append((t0 + 0.1, t0 + 0.9, "sparkle", ch.tr.track("x").value_at(t0) + ch.props.height * 0.3,
+                                    ch.tr.track("y").value_at(t0) - ch.props.height * 1.1, ch.props.height * 0.06, 0))
+                if a == "slump":
+                    ch.faces.key(t0 + 0.1, style.expressions()["exhausted"], 0.4)
+                if a == "embrace" and p.get("with") in self.chars:
+                    other = self.chars[p["with"]]
+                    ox = other.tr.track("x").value_at(t0)
+                    mx = ch.tr.track("x").value_at(t0)
+                    gap = ch.props.height * 0.2
+                    tx = ox - gap if mx < ox else ox + gap
+                    ch.tr.key("x", t0, mx, "linear")
+                    ch.tr.key("x", t0 + d * 0.5, tx, "ease_out")
+                    other.poses.move(t0 + d * 0.2, t0 + d * 0.5, pose("embrace"), "ease_out")
+                if a in ("think", "shrug", "lean_in", "point", "talk", "determined") and not p.get("hold", False) and d < self.dur - t0 - 0.5:
+                    ch.poses.move(t1, min(self.dur, t1 + 0.4), stand, "ease_in_out")
+                if a == "talk":
+                    ch.overlays.append(Overlay(t0, t1, "talk"))
+            elif a == "turn":
+                cur = ch.tr.track("facing").value_at(t0)
+                to = FACING.get(p.get("facing", ""), -1.0 if cur >= 0 else 1.0)
+                ch.tr.key("facing", t0, cur, "linear")
+                ch.tr.key("facing", t1, to, ease)
+            elif a == "look":
+                cur = ch.tr.track("facing").value_at(t0)
+                direction = p.get("direction")
+                gx = gy = 0.0
+                head = 0.0
+                if p.get("at"):
+                    tp = self._pos_of(p["at"], t0)
+                    if tp:
+                        cx = ch.tr.track("x").value_at(t0)
+                        f = 1.0 if tp[0] >= cx else -1.0
+                        if f * cur < 0:
+                            ch.tr.key("facing", t0, cur, "linear")
+                            ch.tr.key("facing", t0 + min(d, 0.4), f, "ease_in_out")
+                        hy = ch.skeleton(t0).joints["head"][1]
+                        gy = max(-0.6, min(0.6, (tp[1] - hy) / (self.H * 0.25)))
+                        head = gy * 14
+                        gx = 0.5
+                elif direction == "back":
+                    ch.tr.key("facing", t0, cur, "linear")
+                    ch.tr.key("facing", t0 + min(d, 0.45), -cur if abs(cur) > 0.2 else 1.0, "ease_in_out")
+                    gx = 0.6
+                elif direction in ("up", "down"):
+                    gy = -0.7 if direction == "up" else 0.6
+                    head = -16 if direction == "up" else 14
+                elif direction in ("left", "right"):
+                    f = 1.0 if direction == "right" else -1.0
+                    gx = 0.7 * f * (1 if cur >= 0 else -1)
+                ch.tr.key("gaze_x", t0, ch.tr.track("gaze_x").value_at(t0), "linear")
+                ch.tr.key("gaze_x", t0 + min(d, 0.3), gx, "ease_out")
+                ch.tr.key("gaze_y", t0, ch.tr.track("gaze_y").value_at(t0), "linear")
+                ch.tr.key("gaze_y", t0 + min(d, 0.3), gy, "ease_out")
+                if head:
+                    cp = ch.poses.at(t0)
+                    ch.poses.move(t0, t0 + min(d, 0.35), {**cp, "head": cp.get("head", 0) + head}, "ease_out")
+            elif a in ("reach", "pick_up", "hold", "push", "pull", "give", "drop"):
+                limb = p.get("limb", "f")
+                prop_ref = p.get("prop") or p.get("at") or p.get("object")
+                pa = self.props.get(prop_ref) if prop_ref else None
+                if a == "drop":
+                    for pp in self.props.values():
+                        for i, (s0, s1, cref, lb) in enumerate(pp.attach):
+                            if cref == ch.ref and s0 <= t0 < s1 and (prop_ref in (None, pp.ref)):
+                                hx, hy = pp.base_pos(t0)
+                                pp.attach[i] = (s0, t0, cref, lb)
+                                ground = float(p.get("ground_y", self.ground)) * self.H
+                                pp.tr.key("x", t0, hx, "step")
+                                pp.tr.key("y", t0, hy, "step")
+                                pp.tr.key("dx", t0, 0.0, "step")
+                                pp.tr.key("dy", t0, 0.0, "step")
+                                pp.tr.key("y", t0 + 0.45, ground, "bounce")
+                                pp.tr.key("rotation", t0 + 0.45, pp.tr.track("rotation").value_at(t0) + 70, "ease_out")
+                                self.fx.append((t0 + 0.4, t0 + 0.8, "impact", hx, ground, ch.props.height * 0.1, 0))
+                    ch.poses.move(t0, t0 + 0.3, stand, "ease_out")
+                    return
+                if pa is None:
+                    ch.poses.move(t0, t0 + d * 0.5, pose("reach"), "ease_out")
+                    ch.poses.move(t1, t1 + 0.3, stand)
+                    return
+                gp = self._pos_of(pa.ref, t0)
+                cx = ch.tr.track("x").value_at(t0)
+                f = 1.0 if gp[0] >= cx else -1.0
+                ch.tr.key("facing", t0, ch.tr.track("facing").value_at(t0), "linear")
+                ch.tr.key("facing", t0 + 0.15, f, "ease_out")
+                # approach if the prop is out of reach
+                reach_len = (ch.props.upper_arm + ch.props.forearm + ch.props.spine * 0.35) * ch.height(t0)
+                if abs(gp[0] - cx) > reach_len:
+                    nx = gp[0] - f * reach_len * 0.7
+                    ch.tr.key("x", t0, cx, "linear")
+                    walk_t = min(d * 0.45, abs(nx - cx) / (self.W * 0.35))
+                    ch.tr.key("x", t0 + walk_t, nx, "ease_in_out")
+                    ch.overlays.append(Overlay(t0, t0 + walk_t, "walk"))
+                    t0r = t0 + walk_t
+                else:
+                    t0r = t0
+                contact = t0r + max(0.2, (t1 - t0r) * 0.5)
+                low = gp[1] > ch.tr.track("y").value_at(t0) - ch.height(t0) * 0.35
+                if a == "pick_up" or (a in ("reach", "hold") and low):
+                    ch.poses.move(t0r, contact, self._fit_low_reach(ch, pose("crouch"), gp, contact, limb), "ease_in_out")
+                elif a in ("push", "pull"):
+                    ch.poses.move(t0r, contact, pose(a), "anticipate")
+                elif a == "give":
+                    ch.poses.move(t0r, contact, pose("give"), "ease_out")
+                else:
+                    ch.poses.move(t0r, contact, pose("reach"), "ease_out")
+
+                def grip_target(t, pa=pa):
+                    return self._pos_of(pa.ref, min(t, contact), free=True)
+
+                if a in ("pick_up", "hold"):
+                    ch.ik.append((t0r, contact + 0.3, limb, grip_target, max(0.15, (contact - t0r) * 0.85), 0.3))
+                    pa.attach.append((contact, 1e9, ch.ref, limb))
+                    ch.poses.move(contact + 0.05, min(self.dur, max(contact + 0.5, t1)), pose("hold"), "ease_in_out")
+                elif a == "reach":
+                    ch.ik.append((t0r, t1, limb, grip_target, max(0.15, (contact - t0r) * 0.85), min(0.3, max(0.05, t1 - contact))))
+                    if not p.get("hold", True) or d < self.dur - t0 - 0.6:
+                        ch.poses.move(t1, min(self.dur, t1 + 0.4), stand)
+                elif a in ("push", "pull"):
+                    dist = float(p.get("distance", 0.08)) * self.W * f * (1 if a == "push" else -1)
+                    ch.ik.append((t0r, t1, limb, lambda t, pa=pa: self._pos_of(pa.ref, t), 0.2))
+                    pa.tr.key("dx", contact, pa.tr.track("dx").value_at(contact), "linear")
+                    pa.tr.key("dx", t1, pa.tr.track("dx").value_at(contact) + dist, "ease_in_out")
+                    ch.tr.key("x", contact, ch.tr.track("x").value_at(contact), "linear")
+                    ch.tr.key("x", t1, ch.tr.track("x").value_at(contact) + dist, "ease_in_out")
+                    ch.overlays.append(Overlay(contact, t1, "walk"))
+                    ch.poses.move(t1, min(self.dur, t1 + 0.4), stand)
+                elif a == "give":
+                    recv = self.chars.get(p.get("to", ""))
+                    for i, (s0, s1, cref, lb) in enumerate(pa.attach):
+                        if cref == ch.ref and s0 <= contact < s1:
+                            pa.attach[i] = (s0, contact, cref, lb)
+                    if recv:
+                        def recv_target(t, recv=recv, ch=ch, limb=limb):
+                            return ch.hand(t, limb)
+                        recv.poses.move(t0r, contact, pose("reach"), "ease_out")
+                        recv.ik.append((t0r, contact + 0.3, "f", recv_target, max(0.15, (contact - t0r) * 0.85), 0.3))
+                        pa.attach.append((contact, 1e9, recv.ref, "f"))
+                        recv.poses.move(contact + 0.1, contact + 0.5, pose("hold"))
+                    ch.poses.move(contact + 0.1, contact + 0.5, stand)
+            elif a == "wave":
+                ch.poses.move(t0, t0 + 0.3, pose("wave"), "ease_out")
+                ch.overlays.append(Overlay(t0 + 0.2, t1, "wave"))
+                ch.poses.move(t1, min(self.dur, t1 + 0.35), stand)
+            elif a == "react":
+                ch.poses.move(t0, t0 + min(0.25, d * 0.4), pose("react"), "overshoot")
+                exn = p.get("expression", "surprised")
+                ex = style.expressions().get(exn)
+                if ex:
+                    ch.faces.key(t0, ex, 0.12)
+                if not p.get("hold", False):
+                    ch.poses.move(t1, min(self.dur, t1 + 0.45), stand)
+                hx, hy = ch.skeleton(t0).joints["head"]
+                self.fx.append((t0, t0 + 0.4, "impact", hx, hy, ch.props.height * 0.22, 0))
+            elif a in ("nod", "shake_head"):
+                ch.overlays.append(Overlay(t0, t1, a))
+            elif a == "tremble":
+                ch.overlays.append(Overlay(t0, t1, "tremble", {"amp": float(p.get("amp", 1.0))}))
+            elif a == "expression":
+                ex = style.expressions().get(p.get("expression", "neutral"))
+                if ex:
+                    ch.faces.key(t0, ex, min(d, 0.5))
+            elif a in ("draw_on", "prop_reveal"):
+                ch.tr.key("opacity", t0, 0.0, "linear")
+                ch.tr.key("opacity", t1, 1.0, "ease_out")
+            elif a in ("prop_hide", "text_hide"):
+                ch.tr.key("opacity", t0, ch.tr.track("opacity").value_at(t0), "linear")
+                ch.tr.key("opacity", t1, 0.0, "ease_in")
+            elif a == "idle":
+                pass
+            return
+
+        if pr is not None:
+            if a == "transform":
+                for k, scale in (("x", self.W), ("y", self.H), ("scale", 1.0), ("rotation", 1.0), ("opacity", 1.0)):
+                    if isinstance(p.get(k), (int, float)) and not isinstance(p.get(k), bool):
+                        pr.tr.hold_then_move(k, t0, t1, float(p[k]) * scale, ease)
+            elif a in ("prop_move",):
+                for k_src, k_dst, scale in (("x", "x", self.W), ("y", "y", self.H)):
+                    if k_src in p:
+                        pr.tr.hold_then_move(k_dst, t0, t1, float(p[k_src]) * scale, ease)
+                for k_src, k_dst, scale in (("dx", "x", self.W), ("dy", "y", self.H)):
+                    if k_src in p:
+                        cur = pr.tr.track(k_dst).value_at(t0)
+                        pr.tr.hold_then_move(k_dst, t0, t1, cur + float(p[k_src]) * scale, ease)
+                if "rotation" in p:
+                    pr.tr.hold_then_move("rotation", t0, t1, float(p["rotation"]), ease)
+                if "scale" in p:
+                    pr.tr.hold_then_move("scale", t0, t1, float(p["scale"]), ease)
+            elif a == "drag":
+                m0, m1 = drag_phases(t0, d)
+                x0, y0 = pr.tr.track("x").value_at(m0), pr.tr.track("y").value_at(m0)
+                tx, ty = _drag_target(p, x0, y0, self.W, self.H)
+                pr.tr.hold_then_move("x", m0, m1, tx, "ease_in_out")
+                pr.tr.hold_then_move("y", m0, m1, ty, "ease_in_out")
+            elif a == "prop_state":
+                for k, v in p.items():
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        trk = pr.state_tracks.setdefault(k, Track(float(pr.pdef.defaults.get(k, 0)) if pr.pdef else 0.0))
+                        cur = trk.value_at(t0)
+                        if not trk.keys:
+                            trk.add(0, cur, "linear")
+                        trk.add(t0, cur, "linear")
+                        trk.add(t1, float(v), ease)
+                    else:
+                        pr.static_state[k] = v
+            elif a in ("prop_reveal", "draw_on"):
+                pr.tr.key("opacity", t0, 0.0 if pr.tr.track("opacity").value_at(t0) < 0.01 else pr.tr.track("opacity").value_at(t0), "linear")
+                pop = self.style.traits.prop_reveal == "pop"
+                if a == "draw_on" and pop:
+                    pr.tr.key("opacity", t0 + 0.01, 1.0, "step")
+                    pr.tr.key("progress", t0, 0.0, "linear")
+                    pr.tr.key("progress", t1, 1.0, "ease_in_out")
+                else:
+                    pr.tr.key("progress", t0, 1.0, "step")
+                    pr.tr.key("opacity", t1, 1.0, ease)
+                    if pop:
+                        pr.tr.key("scale", t0, pr.tr.track("scale").value_at(t0) * 0.6, "step")
+                        pr.tr.key("scale", t1, pr.tr.track("scale").value_at(t0 - 1e-3) or 1.0, "overshoot")
+            elif a == "prop_hide":
+                pr.tr.key("opacity", t0, pr.tr.track("opacity").value_at(t0), "linear")
+                pr.tr.key("opacity", t1, 0.0, "ease_in")
+            elif a == "prop_bounce":
+                pr.overlays.append(Overlay(t0, t1, "bounce"))
+            elif a == "prop_shake":
+                pr.overlays.append(Overlay(t0, t1, "shake"))
+            elif a == "prop_fall":
+                ground = float(p.get("ground_y", self.ground)) * self.H
+                pr.tr.hold_then_move("y", t0, t1, ground, "bounce")
+                pr.tr.hold_then_move("rotation", t0, t1, float(p.get("rotation", 80)), "ease_out")
+                self.fx.append((t1 - 0.1, t1 + 0.3, "impact", pr.tr.track("x").value_at(t1), ground, self.char_unit * 12, 0))
+            elif a == "shadow_approach":
+                dx = float(p.get("dx", -0.05)) * self.W
+                pr.tr.hold_then_move("x", t0, t1, pr.tr.track("x").value_at(t0) + dx, "ease_in_out")
+                sc = pr.tr.track("scale").value_at(t0)
+                pr.tr.hold_then_move("scale", t0, t1, sc * float(p.get("grow", 1.05)), "ease_in_out")
+                if pr.pid == "shadow_figure":
+                    trk = pr.state_tracks.setdefault("reach", Track(0.0))
+                    cur = trk.value_at(t0)
+                    trk.add(t0, cur, "linear")
+                    trk.add(t1, min(1.0, cur + float(p.get("reach", 0.25))), "ease_in_out")
+                if pr.tr.track("opacity").value_at(t0) < 0.99:
+                    pr.tr.hold_then_move("opacity", t0, t1, 1.0, "ease_in")
+            elif a in ("light_on", "light_off"):
+                key = {"lamp": "on", "flashlight": "on", "candle": "lit", "tv": "on", "phone": "screen", "laptop": "screen",
+                       "streetlight": "on", "car": "lights", "bulb": "on"}.get(pr.pid)
+                if key:
+                    trk = pr.state_tracks.setdefault(key, Track(float(pr.pdef.defaults.get(key, 1))))
+                    cur = trk.value_at(t0)
+                    trk.add(t0, cur, "linear")
+                    trk.add(t0 + min(d, 0.12), 1.0 if a == "light_on" else 0.0, "step")
+            elif a == "text_reveal":
+                pr.tr.key("opacity", t0, 0.0, "linear")
+                pr.tr.key("opacity", t1, 1.0)
+            return
+
+        if tgt in self.texts:
+            ta = self.texts[tgt]
+            if a == "text_reveal" or a == "draw_on":
+                ta.start = t0
+            elif a == "text_hide":
+                ta.hide_at = t0
+            elif a == "drag":
+                m0, m1 = drag_phases(t0, d)
+                sp = ta.spec
+                x0 = float(sp.get("x", 0.5)) * self.W + sum(m[2] for m in ta.moves)
+                y0 = float(sp.get("y", 0.2)) * self.H + sum(m[3] for m in ta.moves)
+                tx, ty = _drag_target(p, x0, y0, self.W, self.H)
+                ta.moves.append((m0, m1, tx - x0, ty - y0))
+            elif a == "emphasis":
+                ta.underline_at = t0
+                if p.get("words"):
+                    ta.emph_extra = list(p["words"])
+            return
+
+        if tgt in self.lights:
+            la = self.lights[tgt]
+            if a == "light_on":
+                la.tr.hold_then_move("intensity", t0, t0 + min(d, 0.15), float(la.spec.get("intensity", 1.0)) or 1.0, "ease_out")
+            elif a == "light_off":
+                la.tr.hold_then_move("intensity", t0, t0 + min(d, 0.12), 0.0, "ease_in")
+            elif a == "light_flicker":
+                la.flicker.append((t0, t1))
+            elif a == "light_move":
+                if "x" in p:
+                    la.tr.hold_then_move("x", t0, t1, float(p["x"]) * self.W, ease)
+                if "dx" in p:
+                    la.tr.hold_then_move("x", t0, t1, la.tr.track("x").value_at(t0) + float(p["dx"]) * self.W, ease)
+                if "y" in p:
+                    la.tr.hold_then_move("y", t0, t1, float(p["y"]) * self.H, ease)
+                if "angle" in p:
+                    la.tr.hold_then_move("angle", t0, t1, float(p["angle"]), ease)
+                if "dangle" in p:
+                    la.tr.hold_then_move("angle", t0, t1, la.tr.track("angle").value_at(t0) + float(p["dangle"]), ease)
+                if "intensity" in p:
+                    la.tr.hold_then_move("intensity", t0, t1, float(p["intensity"]), ease)
+            return
+
+        if a == "ambient_change":
+            cur = self.ambient.value_at(t0)
+            self.ambient.add(t0, cur, "linear")
+            self.ambient.add(t1, float(p.get("level", 0.3)), ease)
+        elif a == "fx":
+            x = float(p.get("x", 0.5)) * self.W
+            y = float(p.get("y", 0.5)) * self.H
+            self.fx.append((t0, t1, p.get("kind", "sparkle"), x, y, float(p.get("size", 0.06)) * self.W, float(p.get("angle", 0))))
+        elif a in ("camera_push", "camera_pull"):
+            z0 = self.cam.track("zoom").value_at(t0)
+            amt = float(p.get("amount", 0.1))
+            self.cam.hold_then_move("zoom", t0, t1, max(1.0, z0 + (amt if a == "camera_push" else -amt)), ease)
+        elif a == "camera_pan":
+            self.cam.hold_then_move("dx", t0, t1, self.cam.track("dx").value_at(t0) + float(p.get("dx", 0.05)) * self.W, ease)
+            if self.cam.track("zoom").value_at(t0) < 1.05:
+                self.cam.hold_then_move("zoom", t0, t0 + 0.01, 1.08, "linear")
+        elif a == "camera_shake":
+            self.cam.key("shake", t0, float(p.get("amount", 0.5)), "step")
+            self.cam.key("shake", t1, 0.0, "ease_out")
+
+    # ---------------------------------------------------------------- evaluate
+    def camera_at(self, t: float) -> tuple[float, float, float, float, float]:
+        s = self.cam.sample(t)
+        zoom = max(1.0, s["zoom"])
+        fx, fy = self.W / 2, self.H / 2
+        if self.shots:
+            cur = self.shots[0]
+            for sh in self.shots:
+                if sh.get("start", 0) <= t + 1e-6:
+                    cur = sh
+            zoom = max(1.0, zoom * float(cur.get("zoom", 1.0)))
+            fx, fy = float(cur.get("focus_x", 0.5)) * self.W, float(cur.get("focus_y", 0.5)) * self.H
+        elif self.scene.get("camera"):
+            c = self.scene["camera"]
+            fx = lerp(self.W / 2, float(c.get("focus_x", 0.5)) * self.W, min(1.0, (zoom - 1) * 4))
+            fy = lerp(self.H / 2, float(c.get("focus_y", 0.5)) * self.H, min(1.0, (zoom - 1) * 4))
+        cx, cy = fx + s["dx"], fy + s["dy"]
+        hw, hh = self.W / (2 * zoom), self.H / (2 * zoom)
+        cx = min(max(cx, hw), self.W - hw)
+        cy = min(max(cy, hh), self.H - hh)
+        ox = oy = 0.0
+        if s["shake"] > 0.001:
+            k = s["shake"] * self.W * 0.008
+            ox = math.sin(t * 53.0) * k + math.sin(t * 31.0) * k * 0.5
+            oy = math.cos(t * 47.0) * k
+        return cx, cy, zoom, ox, oy
+
+    def max_zoom(self) -> float:
+        z = 1.0
+        n = max(2, int(self.dur * 10))
+        for i in range(n + 1):
+            z = max(z, self.camera_at(self.dur * i / n)[2])
+        return z + (0.02 if any(self.cam.track("shake").keys) else 0.0)
+
+    def frame(self, t: float, frame_index: int = 0) -> FrameState:
+        chars = sorted((c.state(t) for c in self.chars.values()), key=lambda c: c.layer)
+        props = [p.state(t) for p in self.props.values()]
+        texts = [s for s in (ta.state(t) for ta in self.texts.values()) if s is not None]
+        lights = [l.state(t) for l in self.lights.values()]
+        fx = []
+        for (t0, t1, kind, x, y, size, ang) in self.fx:
+            if t0 <= t <= t1:
+                fx.append(FxState(kind, x, y, size, (t - t0) / max(1e-3, t1 - t0), ang, int(t0 * 100)))
+        scrim = 0.0
+        op = self.scene.get("opening")
+        if op and self.style.traits.opening_scrim:
+            end = max([float(tx.get("end") or self.dur) for tx in self.scene.get("texts", []) if tx.get("ref", "").startswith("open_")] or [self.dur])
+            scrim = 1.0 - smoothstep(end - 0.1, end + 0.5, t)
+        return FrameState(t, self.scene_start + t, frame_index, chars, props, texts, lights, fx, self.camera_at(t),
+                          self.ambient.value_at(t), {}, scrim)
+
+    # ---------------------------------------------------------------- analysis
+    def local_motion_profile(self, step: float = 1 / 10) -> list[tuple[float, float]]:
+        """Measured local picture motion (characters' joints + prop transforms/states), camera excluded.
+
+        Used by the quality system to verify the static-window rules on the *compiled* animation,
+        not just on the plan."""
+        out = []
+        prev = None
+        t = 0.0
+        while t <= self.dur + 1e-6:
+            sig = []
+            for c in self.chars.values():
+                st = c.state(t)
+                if st.opacity < 0.05:
+                    sig.extend([0] * 8)
+                    continue
+                sk = solve_skeleton({k: v for k, v in st.pose.items()}, c.props, st.x, st.y, st.scale, st.facing)
+                for jn in ("head", "f_hand", "b_hand", "f_foot", "b_foot", "chest"):
+                    sig.extend(sk.joints[jn])
+                f = st.face
+                sig.extend([f.mouth_curve * 40, f.mouth_open * 40, f.eye_open * 30, f.brow_y * 30, f.brow_l, f.happy_eyes * 30])
+            for p in self.props.values():
+                st = p.state(t)
+                sig.extend([st.x, st.y, st.rotation * 2, st.scale * 50, st.opacity * 60, st.progress * 60])
+                sig.extend(float(v) * 40 for k, v in st.params.items() if k != "_t" and isinstance(v, (int, float)))
+            for l in self.lights.values():
+                s = l.tr.sample(t)
+                sig.extend([s["x"], s["y"], s["intensity"] * 60, s["angle"]])
+            sig.append(self.ambient.value_at(t) * 80)
+            if prev is not None and len(prev) == len(sig):
+                # remove the idle breathing contribution with a dead-band
+                mv = sum(abs(a - b) for a, b in zip(sig, prev))
+                out.append((round(t, 3), mv))
+            prev = sig
+            t += step
+        return out

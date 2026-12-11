@@ -1,0 +1,80 @@
+"""What the agency knows about short-form growth, and the niches it starts testing.
+
+The playbook is the agency's starting belief. The weekly review (strategist.review) adds measured lessons on top
+of it; when the numbers disagree with the playbook, the numbers win.
+"""
+from __future__ import annotations
+
+# Rules every script must follow. Injected into StickFrame's script prompt as creative instructions.
+SHORTS_RULES = """\
+VIRAL SHORT RULES (follow all):
+1. Hook in the first 1.5 seconds. Open mid-action or on the most surprising claim; never introduce yourself or the topic.
+   Good openers: a bold counter-intuitive statement, a "you" situation, a stakes line, or a question the viewer must answer.
+2. One idea only. A viewer must be able to repeat the point in one sentence.
+3. Open a curiosity loop in line 1 and close it only in the last 20% of the video. Tease the payoff mid-way.
+4. Every segment gets a NEW picture (new scene, prop or action every 2-3 seconds), written ONLY in its "visual" field.
+5. "text" is exactly what the narrator SAYS out loud to the viewer, like a friend telling a story: punchy, concrete,
+   short sentences, uses "you". It NEVER describes the screen or camera: no "appears", "shows", "flashes", "fades",
+   "glows", "zooms", "on screen", "in bold", no quoted UI labels. Bad: "A counter '1' appears on the heart icon."
+   Good: "Your brain just logged it. One play." Numbers and specific details beat vague words.
+6. LENGTH: 100-120 spoken words in total (40-50 seconds). Fewer than 90 words is a failure. Cut filler, not substance.
+7. End so the last line flows naturally back into the first line (loop), OR end on a sharp twist. Never a long goodbye.
+8. CTA: at most 5 words, tied to the topic (e.g. "Follow for part two." / "Comment your answer."). Never "like and subscribe".
+9. Write 8-12 segments of 6-14 words each. Every segment is a new shot, so short segments = a faster, more visual video.
+10. Must be TRUE or clearly framed as a story/rule-game. No fake statistics, no medical/financial advice, no real private people.
+"""
+
+# Direction for StickFrame's AI storyboard (what the viewer SEES). Built from the visual judge's findings.
+STORYBOARD_RULES = """\
+VERTICAL SHORT VISUAL RULES (viewers watch on a phone):
+1. Show literally what each line says: if the narration names an object or action, that prop/action is on screen, big.
+2. A new shot every line: change background, camera (zoom_in / push_in for close-ups), prop or character action.
+   Never keep the same room and pose for more than one segment.
+3. Scene 1 is the hook: one large, clear subject (prop scaled up 2-3x or a camera zoom on it) that matches the first line.
+4. Props that matter are scaled up (scale 1.8-3.0) and placed near the frame centre; tiny props on the floor are invisible.
+5. On-screen text: at most 4 words per scene, a keyword or number, never the full narration sentence (captions already show it).
+6. Only use characters and props that the narration mentions. No unexplained figures, shadows or objects.
+7. Every scene has at least two visible actions (gesture, reaction, prop reveal/move, camera move).
+"""
+
+TITLE_RULES = """\
+Title rules: under 50 characters, curiosity gap plus one searchable keyword, no ALL CAPS, no emojis spam,
+the video must deliver what the title promises."""
+
+PINNED_COMMENTS = {
+    "default": "What would you have done? Tell me below.",
+}
+
+# Starting niche portfolio. Each maps to a StickFrame style that exists today; the review kills losers and
+# boosts winners. `queries` drive the trend research (YouTube search for what is getting views right now).
+NICHES = [
+    {"id": "psych", "name": "Psychology quirks", "style": "B1", "pillar": "Psychology",
+     "audience": "curious adults 18-35", "topic": "surprising everyday psychology: why your brain does weird things",
+     "direction": "Explain one real, well-known psychology effect through a relatable everyday moment. "
+                  "Name the effect at the payoff. Make the viewer recognise themselves.",
+     "queries": ["psychology facts shorts", "why your brain does this", "psychology trick shorts"]},
+    {"id": "rules", "name": "Survival rule stories", "style": "B4", "pillar": "Survival rules",
+     "audience": "suspense and creepy-story fans 16-30", "topic": "eerie rule-based mini horror stories at night",
+     "direction": "A second-person mini horror story built around one strange rule ('If X happens, never do Y'). "
+                  "Escalate fast, end on a twist that re-frames the rule. Spooky, not gory.",
+     "queries": ["scary rules story shorts", "horror rules animation", "creepy story shorts animated"]},
+    {"id": "money", "name": "Money explained simply", "style": "B9", "pillar": "Money basics",
+     "audience": "young adults starting out", "topic": "money and economics ideas explained with drawings",
+     "direction": "Explain one money/economics idea (inflation, compound growth, opportunity cost, scarcity, "
+                  "how banks create money...) with a tiny story and a drawing. No investment advice, no products.",
+     "queries": ["money explained shorts", "economics explained simply", "how money works shorts"]},
+]
+
+# Owner's decision (2026-12-11): English only; audience mainly the US, then UK and worldwide.
+AUDIENCE_RULES = ("AUDIENCE: English only. Viewers are mainly in the United States (then the UK and worldwide). "
+                  "Use American English spelling, US everyday settings, dollars, miles, US school/work/holiday references. "
+                  "No Hindi or other languages, no region-specific slang from outside the US/UK.")
+# Slots in UTC, US prime time first (December = EST, UTC-5): 11:00 ET, 15:00 ET (= 20:00 UK), 19:30 ET / 16:30 PT.
+PUBLISH_SLOTS_UTC = ["16:00", "20:00", "00:30"]
+RESEARCH_REGION = "US"
+BACKLOG_TARGET = 3          # finished videos waiting to go out
+MAX_PRODUCE_PER_TICK = 1    # one render per hourly tick keeps the server light
+MAX_PRODUCE_PER_DAY = 6     # good videos per day
+MAX_ATTEMPTS_PER_DAY = 12   # every attempt incl. rejected/failed: caps free-API use
+CAP_COUNTS_FROM = 1796992000  # VPS go-live (2026-12-11 12:26 UTC): earlier rows were PC test runs
+MIN_SAMPLE_PER_NICHE = 12   # published videos before a niche can be judged

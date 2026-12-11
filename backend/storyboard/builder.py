@@ -1,0 +1,426 @@
+"""Storyboard creation and finishing.
+
+* `generate_ai` - asks the free-only router for a storyboard in the style's vocabulary, then
+  validates (pydantic + vocabulary) with one bounded repair pass.
+* `build_rule_based` - deterministic offline draft from the script (keyword -> background/props/
+  actions). Labeled "rule-based draft" so it is never mistaken for AI or hand-made work.
+* `finish` - applies the style's opening template, motion-density rules and shot planning, then
+  collects style validation issues and measured motion reports.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+from functools import lru_cache
+
+from pydantic import ValidationError
+
+from ..animation.motion_analysis import motion_report
+from ..audio.narration import estimate_duration, strip_tags
+from ..assets.prop_geometry import PROPS
+from ..config.settings import FORMATS
+from ..content.engine import _ask_json, load_prompt
+from ..styles.registry import get_style
+from .schema import ACTIONS, CAMERA_MOVES, EXPRESSIONS, SCHEMA_VERSION, STYLE_ONLY_ACTIONS, TEXT_ROLES, Storyboard
+
+# ------------------------------------------------------------------ vocabulary
+def vocabulary(style_id: str) -> dict:
+    st = get_style(style_id)
+    chars = st.characters()
+    actions = [a for a in ACTIONS if a not in STYLE_ONLY_ACTIONS or a in st.traits.extra_actions]
+    return {"characters": {cid: c.get("role", c.get("description", "")) for cid, c in chars.items()},
+            "backgrounds": st.background_templates(), "props": sorted(PROPS), "actions": actions,
+            "expressions": sorted(st.expressions()), "poses": sorted(st.poses()), "text_roles": TEXT_ROLES,
+            "camera_moves": CAMERA_MOVES}
+
+
+def sanitize(data: dict, style_id: str, fmt: str) -> tuple[dict, list[str]]:
+    """Coerce near-misses to valid vocabulary; report what was changed. Unknown ids that cannot be
+    mapped are left for validation to reject."""
+    voc = vocabulary(style_id)
+    notes = []
+    data = copy.deepcopy(data)
+    data["style"], data["format"] = style_id, fmt
+    data.setdefault("schema_version", SCHEMA_VERSION)
+    for i, sc in enumerate(data.get("scenes", []), start=1):
+        sc["sequence"] = i
+        sc["scene_id"] = f"scene_{i:03d}"
+        sc["visual_style"] = style_id
+        bg = sc.setdefault("background", {})
+        bg.pop("painting", None)  # set only by the studio at render time, never by a model
+        loc = re.sub(r"[^A-Za-z0-9 ,'&-]+", " ", str(bg.get("location") or ""))
+        bg["location"] = re.sub(r"\s+", " ", loc).strip()[:60]
+        if bg.get("template") not in voc["backgrounds"]:
+            notes.append(f"{sc['scene_id']}: background '{bg.get('template')}' -> 'blank'")
+            bg["template"] = "blank"
+        for c in sc.get("characters", []):
+            if c.get("character_id") not in voc["characters"]:
+                fallback = list(voc["characters"])[0]
+                notes.append(f"{sc['scene_id']}: character '{c.get('character_id')}' -> '{fallback}'")
+                c["character_id"] = fallback
+            if c.get("pose") and c["pose"] not in voc["poses"]:
+                notes.append(f"{sc['scene_id']}: pose '{c['pose']}' -> 'stand'")
+                c["pose"] = "stand"
+            if c.get("expression") and c["expression"] not in voc["expressions"]:
+                c["expression"] = "neutral"
+        sc["props"] = [p for p in sc.get("props", []) if p.get("prop_id") in PROPS or notes.append(
+            f"{sc['scene_id']}: dropped unknown prop '{p.get('prop_id')}'")]
+        refs = {x["ref"] for k in ("characters", "props", "texts", "lights") for x in sc.get(k, []) if "ref" in x}
+        evs = []
+        for j, ev in enumerate(sc.get("animation_events", [])):
+            if ev.get("action") not in voc["actions"]:
+                notes.append(f"{sc['scene_id']}: dropped unknown action '{ev.get('action')}'")
+                continue
+            if ev.get("target", "") not in refs | {"camera", "scene", ""}:
+                notes.append(f"{sc['scene_id']}: dropped event on unknown target '{ev.get('target')}'")
+                continue
+            ev.setdefault("id", f"e{j + 1}")
+            evs.append(ev)
+        sc["animation_events"] = evs
+        for t in sc.get("texts", []):
+            if t.get("role") not in TEXT_ROLES:
+                t["role"] = "headline"
+            t["text"] = str(t.get("text", ""))[:160]
+    return data, notes
+
+
+def validate(data: dict) -> Storyboard:
+    return Storyboard.model_validate(data)
+
+
+# ------------------------------------------------------------------ AI path
+def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
+    st = get_style(style_id)
+    voc = vocabulary(style_id)
+    segs = [{"id": s["id"], "beat": s.get("beat"), "text": strip_tags(s["text"]), "visual": s.get("visual"),
+             "approx_seconds": estimate_duration(s["text"])} for s in script["segments"]]
+    prompt = load_prompt("storyboard", style_name=st.info.name, style_id=style_id,
+                         format="YouTube Short" if fmt == "short" else "long-form", aspect=FORMATS[fmt].aspect,
+                         characters=json.dumps(voc["characters"], ensure_ascii=False), backgrounds=", ".join(voc["backgrounds"]),
+                         props=", ".join(voc["props"]), actions=", ".join(voc["actions"]), expressions=", ".join(voc["expressions"]),
+                         text_roles=", ".join(voc["text_roles"]), camera_moves=", ".join(voc["camera_moves"]),
+                         motion_rule=f"no more than {st.max_static_seconds:.1f}s without meaningful local motion",
+                         style_notes=st.storyboard_notes(), segments=json.dumps(segs, ensure_ascii=False))
+    if notes and str(notes).strip():
+        prompt += ("\n\nDirection notes (follow them unless they conflict with the rules and vocabulary above):\n"
+                   + str(notes).strip()[:3000])
+    notes_holder: list[str] = []
+
+    def _validate(d):
+        clean, notes = sanitize(d if isinstance(d, dict) else {"scenes": d}, style_id, fmt)
+        notes_holder[:] = notes
+        # A storyboard that drops narration renders a 5-second video that passes every other check.
+        # A few dropped segments are attached to the scene of the segment before them; most dropped -> invalid.
+        order = [s["id"] for s in segs]
+        scenes = clean.get("scenes") or []
+        covered = {sid for sc in scenes for sid in (sc.get("narration_segment_ids") or [])}
+        missing = [sid for sid in order if sid not in covered]
+        if missing and scenes and len(missing) <= max(1, len(order) * 0.4):
+            for sid in missing:
+                i = order.index(sid)
+                host = scenes[0]
+                for prev in reversed(order[:i]):
+                    hit = next((sc for sc in scenes if prev in (sc.get("narration_segment_ids") or [])), None)
+                    if hit is not None:
+                        host = hit
+                        break
+                ids = list(host.get("narration_segment_ids") or [])
+                ids.append(sid)
+                host["narration_segment_ids"] = sorted(ids, key=lambda x: order.index(x) if x in order else 999)
+            notes_holder.append(f"attached dropped narration segments {missing} to neighbouring scenes")
+            missing = []
+        if missing:
+            raise ValueError(f"every narration segment must be in a scene's narration_segment_ids; missing: {missing}")
+        return validate(clean)
+    # ~450 tokens per scene; a 3000 cap cut 8-scene Shorts mid-array and the JSON repair returned no scenes
+    sb, res = _ask_json(prompt, "storyboard", 12000 if fmt == "long" else 9000, validate=_validate, use_cache=False)
+    return {"storyboard": sb.model_dump(), "source": res.source, "sanitized": notes_holder, "attempts": res.attempts}
+
+
+# ------------------------------------------------------------------ rule-based path
+BG_KEYWORDS = {
+    "office": ["work", "boss", "office", "meeting", "email", "job", "desk"], "kitchen": ["cook", "food", "kitchen", "eat", "coffee"],
+    "bedroom": ["sleep", "bed", "night", "dream", "wake", "alarm"], "classroom": ["school", "class", "learn", "teacher", "exam", "study"],
+    "street": ["street", "walk", "outside", "city", "car", "road"], "forest": ["forest", "tree", "woods", "hike"],
+    "store": ["buy", "shop", "store", "money", "price"], "lab": ["science", "experiment", "brain", "test", "research"],
+    "space": ["space", "planet", "rocket", "star"], "beach": ["beach", "sea", "ocean", "sun"],
+    "alley": ["alley", "follow", "footsteps", "behind"], "hallway": ["hallway", "corridor", "door"],
+    "basement": ["basement", "stairs", "below", "downstairs"], "elevator": ["elevator", "lift", "floor"],
+    "parking": ["parking", "garage"], "road": ["highway", "drive", "road"], "rooftop": ["roof", "rooftop", "skyline"],
+    "room": ["home", "room", "house", "living"],
+}
+# Words that name a place outright. Only these move a story to a new place after its first scene; the cues above
+# ("footsteps", "door", "night") are too weak and would scatter one house story across an alley and a street.
+PLACE_NOUNS = {
+    "office": ["office"], "kitchen": ["kitchen"], "bedroom": ["bedroom"], "classroom": ["classroom", "school"],
+    "street": ["street"], "forest": ["forest", "woods"], "store": ["store", "shop", "supermarket"], "lab": ["lab", "laboratory"],
+    "space": ["space station", "spaceship"], "beach": ["beach"], "alley": ["alley", "alleyway"], "hallway": ["hallway", "corridor"],
+    "basement": ["basement", "cellar"], "elevator": ["elevator"], "parking": ["parking", "garage"], "road": ["highway", "road"],
+    "rooftop": ["rooftop"], "room": ["living room"], "stairwell": ["stairwell", "staircase"],
+}
+PROP_KEYWORDS = {
+    "phone": ["phone", "call", "text", "message", "app", "scroll", "notification"], "clock": ["clock", "late", "minute", "hour", "deadline", "o'clock"],
+    "door": ["door", "knock", "enter"], "lamp": ["lamp", "light"], "flashlight": ["flashlight", "torch"], "key": ["key", "lock"],
+    "book": ["book", "read", "study"], "cup": ["coffee", "tea", "cup", "drink"], "laptop": ["laptop", "computer", "email", "screen"],
+    "note": ["note", "list", "paper", "write"], "coin": ["money", "coin", "price", "cost", "pay"], "brain": ["brain", "think", "mind", "memory"],
+    "calendar": ["day", "week", "calendar", "habit", "routine"], "battery": ["energy", "tired", "battery", "charge"],
+    "heart": ["love", "heart", "care"], "chart": ["growth", "progress", "chart", "grow"], "hourglass": ["wait", "patience"],
+    "map": ["map", "lost", "direction"], "backpack": ["backpack", "pack", "supplies"], "radio": ["radio", "signal"],
+    "candle": ["candle", "power outage", "blackout"], "tv": ["tv", "television", "news"], "shadow_figure": ["someone", "stranger", "figure", "shadow"],
+    "footprints": ["footprints", "tracks"], "eye": ["watching", "eyes", "stare"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
+    "question_mark": ["why", "what", "?"], "exclamation": ["!"],
+}
+VERB_ACTIONS = [
+    (["walk", "went", "goes", "arrive", "leave", "head"], "walk_to"), (["run", "ran", "rush", "escape", "chase"], "run_to"),
+    (["look", "see", "saw", "watch", "notice", "stare"], "look"), (["think", "wonder", "remember", "realize", "idea"], "think"),
+    (["pick", "grab", "take", "took"], "pick_up"), (["point", "show"], "point"), (["shock", "scream", "gasp", "jump"], "react"),
+    (["celebrat", "win", "success", "happy"], "celebrate"), (["tired", "exhaust", "give up", "sad"], "slump"),
+    (["wave", "hello", "hi "], "wave"), (["shrug", "maybe", "not sure"], "shrug"), (["afraid", "scared", "fear"], "cower"),
+    (["freeze", "froze", "stop"], "freeze"), (["back away", "step back", "retreat"], "step_back"), (["turn"], "turn"),
+    (["fall", "trip", "drop"], "fall"), (["sit"], "sit"),
+]
+THREATS = ["shadow_figure", "footprints", "eye"]  # thriller profile
+
+
+@lru_cache(maxsize=512)
+def _word_re(word: str) -> re.Pattern:
+    # whole words only ("light" must not match "flashlight"); simple plurals allowed
+    return re.compile(r"(?<![a-z])" + re.escape(word) + r"(?:s|es)?(?![a-z])")
+
+
+def _pick(text: str, table: dict, default: str | None = None) -> str | None:
+    low = text.lower()
+    best, hits = default, 0.0
+    for key, words in table.items():
+        # longer (more specific) keywords weigh a little more, so "flashlight" beats "light"
+        h = sum(len(_word_re(w).findall(low)) * (1.0 + len(w) / 100.0) for w in words)
+        if h > hits:
+            best, hits = key, h
+    return best
+
+
+def _emphasis(text: str) -> list[str]:
+    words = [w.strip(".,!?\"'") for w in text.split()]
+    content = [w for w in words if len(w) > 4 and w.lower() not in {"about", "their", "there", "which", "would", "could", "every"}]
+    return [max(content, key=len)] if content else []
+
+
+def _headline(text: str, limit: int = 6) -> str:
+    clean = strip_tags(text)
+    first = re.split(r"[.!?]", clean)[0].strip()
+    words = first.split()
+    return " ".join(words[:limit]) + ("..." if len(words) > limit else "")
+
+
+def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
+    st = get_style(style_id)
+    cast = list(st.characters())
+    hero = cast[0]
+    friend = cast[1] if len(cast) > 1 else cast[0]
+    scenes = []
+    # "thriller": one lone hero, a threat in every shot, no headline text, night; "explainer": B1-like teaching shots
+    thriller = st.traits.rule_profile == "thriller"
+    prev_bg = "room"
+    for i, seg in enumerate(script["segments"], start=1):
+        text = strip_tags(seg["text"]) + " " + (seg.get("visual") or "")
+        dur = round(max(2.0, estimate_duration(seg["text"]) + 0.6), 2)
+        bg = _pick(text, PLACE_NOUNS, None)
+        if bg not in st.background_templates():
+            bg = None
+        if bg is None:
+            bg = (_pick(text, BG_KEYWORDS, None) or prev_bg) if i == 1 else prev_bg
+        if bg not in st.background_templates():
+            bg = "room" if "room" in st.background_templates() else st.background_templates()[0]
+        prev_bg = bg
+        chars = [{"ref": "hero", "character_id": hero, "x": 0.34 if not thriller else 0.4, "facing": "right", "pose": "stand",
+                  "expression": "neutral"}]
+        low = text.lower()
+        two = any(w in low for w in ("friend", "they", "someone", "other", "both", "we ")) and not thriller
+        if two:
+            chars.append({"ref": "pal", "character_id": friend, "x": 0.74, "facing": "left", "pose": "stand", "expression": "neutral"})
+        prop_id = _pick(text, PROP_KEYWORDS, None)
+        props = []
+        if thriller and not prop_id:
+            prop_id = THREATS[i % len(THREATS)]
+        if prop_id and prop_id in PROPS:
+            pd = PROPS[prop_id]
+            if pd.handheld and not thriller:
+                props.append({"ref": "p1", "prop_id": prop_id, "x": 0.56, "visible": True})
+            elif prop_id in THREATS:
+                props.append({"ref": "p1", "prop_id": prop_id, "x": 0.84, "visible": False, "scale": 1.0})
+            else:
+                props.append({"ref": "p1", "prop_id": prop_id, "x": 0.66 if not two else 0.55, "visible": True})
+        evs = []
+        action = next((a for words, a in VERB_ACTIONS if any(w in low for w in words)), None)
+        t = 0.35
+        if action in ("walk_to", "run_to"):
+            evs.append({"id": "e1", "action": action, "target": "hero", "start": t, "duration": min(1.6, dur * 0.4),
+                        "params": {"x": 0.5}, "intent": "rule: verb in narration"})
+        elif action == "pick_up" and props and PROPS[props[0]["prop_id"]].handheld:
+            evs.append({"id": "e1", "action": "pick_up", "target": "hero", "start": t, "duration": 1.2, "params": {"prop": "p1"},
+                        "intent": "rule: verb in narration"})
+        elif action in ("look",) and props:
+            evs.append({"id": "e1", "action": "look", "target": "hero", "start": t, "duration": 0.6, "params": {"at": "p1"},
+                        "intent": "rule: verb in narration"})
+        elif action in ("point",) and props:
+            evs.append({"id": "e1", "action": "point", "target": "hero", "start": t, "duration": 1.2, "params": {"at": "p1"},
+                        "intent": "rule: verb in narration"})
+        elif action:
+            evs.append({"id": "e1", "action": action, "target": "hero", "start": t, "duration": 0.9, "intent": "rule: verb in narration"})
+        if props and not props[0].get("visible", True):
+            evs.append({"id": "e2", "action": "prop_reveal", "target": "p1", "start": min(dur - 0.8, 1.2), "duration": 0.4,
+                        "intent": "rule: threat reveal"})
+            evs.append({"id": "e3", "action": "react", "target": "hero", "start": min(dur - 0.5, 1.6), "duration": 0.6,
+                        "params": {"expression": "afraid"}, "intent": "rule: reaction to the reveal"})
+        elif props and not thriller and seg.get("beat") in ("build", "setup"):
+            evs.append({"id": "e2", "action": "draw_on", "target": "p1", "start": 0.15, "duration": 0.8, "intent": "rule: introduce object"})
+        if seg.get("beat") == "payoff":
+            evs.append({"id": "e4", "action": "celebrate" if not thriller else "freeze", "target": "hero", "start": max(0.4, dur - 1.6),
+                        "duration": 1.0, "intent": "rule: payoff beat"})
+        texts = []
+        if not thriller and i > 1 and seg.get("beat") in ("build", "turn", "payoff", "setup"):
+            texts.append({"ref": "t1", "text": _headline(seg["text"]), "role": "headline", "x": 0.5,
+                          "y": 0.14 if fmt == "short" else 0.15, "start": 0.2, "emphasis": _emphasis(_headline(seg["text"])),
+                          "underline": seg.get("beat") == "payoff"})
+        lights = []
+        tod = st.traits.default_time_of_day
+        if st.traits.lit:
+            lights.append({"ref": "key", "kind": "point", "x": 0.2, "y": 0.25, "radius": 0.45, "intensity": 0.85, "color": "#ffd28a"})
+        scenes.append({"scene_id": f"scene_{i:03d}", "sequence": i, "duration": dur, "narration_segment_ids": [seg["id"]],
+                       "visual_style": style_id, "summary": strip_tags(seg["text"])[:140], "main_action": action or "idle",
+                       "background": {"template": bg, "time_of_day": tod}, "characters": chars, "props": props, "lights": lights,
+                       "texts": texts, "animation_events": [e for e in evs if e["start"] < dur],
+                       "camera": {"move": "push_in" if i % 2 else "drift", "intensity": 0.04},
+                       "transition": {"type": "cut"}})
+    st.rule_draft(scenes, script, fmt)  # the style's own composition rules for an offline draft
+    data = {"schema_version": SCHEMA_VERSION, "style": style_id, "format": fmt, "scenes": scenes}
+    data, notes = sanitize(data, style_id, fmt)
+    sb = validate(data)
+    return {"storyboard": sb.model_dump(), "source": "rule-based draft", "sanitized": notes}
+
+
+# ------------------------------------------------------------------ finishing
+# Vertical Shorts layout (every style). Burned captions at the top are the one text system: storyboard texts that
+# restate narration are dropped (they stacked into unreadable piles), short keywords stay below the caption band.
+# The stage is framed closer so figures fill the phone screen and the ground sits just above the platform UI.
+SHORTS_ZOOM = 1.4
+SHORTS_GROUND_ON_SCREEN = 0.80
+SHORTS_MAX_TEXT_WORDS = 4
+SHORTS_TEXT_MIN_Y = 0.3
+SHORTS_PROP_CLEAR = 0.12   # a prop this close to a figure's x overlaps the body
+SHORTS_PROP_OFFSET = 0.24
+SHORTS_CLOSE_ZOOM = 2.0     # punch-in on the figure halfway through every other scene
+SHORTS_CLOSE_MIN_DUR = 2.2
+SHORTS_FIGURE_H = 0.26      # standing figure height in stage units at scale 1 (measured on B1 frames)
+SHORTS_POSES = {
+    "neutral": ["talk", "think", "point"], "curious": ["lean_in", "think"], "happy": ["celebrate", "wave", "talk"],
+    "excited": ["celebrate", "wave"], "sad": ["slump"], "exhausted": ["slump"], "tired": ["slump"],
+    "shocked": ["react", "step_back"], "surprised": ["react", "step_back"], "afraid": ["cower", "freeze"],
+    "scared": ["cower", "freeze"], "worried": ["freeze", "think"], "angry": ["determined", "point"],
+    "determined": ["determined", "point"], "confused": ["shrug", "think"], "thinking": ["think"],
+    "embarrassed": ["slump", "shrug"], "proud": ["celebrate", "determined"], "smug": ["shrug", "point"],
+}
+SHORTS_PROP_FIXTURES = {"chair", "table", "bed", "door", "window", "tree", "house", "car", "lamp", "sofa", "couch",
+                        "desk", "bench", "stool", "bus"}  # furniture/scenery a figure may stand at or sit on
+
+
+def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev_pose: str | None = None) -> dict:
+    keep = []
+    for t in scene.get("texts", []) or []:
+        if len(str(t.get("text", "")).split()) > SHORTS_MAX_TEXT_WORDS:
+            continue
+        if float(t.get("y", 0.5)) < SHORTS_TEXT_MIN_Y:
+            t["y"] = SHORTS_TEXT_MIN_Y
+        keep.append(t)
+    scene["texts"] = keep
+    # Props parked on a figure (a badge on the face, a heart at the feet) read as clutter: move them beside it.
+    figs = [float(c.get("x", 0.5)) for c in scene.get("characters", []) if c.get("visible", True)]
+    side = 0
+    for q in scene.get("props", []) or []:
+        if q.get("held_by") or q.get("layer") == "background" or not figs or q.get("prop_id") in SHORTS_PROP_FIXTURES:
+            continue
+        qx = float(q.get("x", 0.5))
+        near = min(figs, key=lambda fx: abs(fx - qx))
+        if abs(near - qx) < SHORTS_PROP_CLEAR:
+            right = (near <= 0.5) if side % 2 == 0 else (near > 0.5)
+            q["x"] = round(near + SHORTS_PROP_OFFSET if right else near - SHORTS_PROP_OFFSET, 3)
+            side += 1
+    # Body language: models leave everyone in "stand"; give each scene a pose that matches the feeling, never the
+    # same pose twice in a row, so frames do not look identical.
+    if poses is not None:
+        for c in scene.get("characters", []) or []:
+            if c.get("visible", True) and c.get("pose", "stand") in ("stand", "idle"):
+                options = [p for p in SHORTS_POSES.get(str(c.get("expression", "neutral")), SHORTS_POSES["neutral"]) if p in poses]
+                options = [p for p in options if p != prev_pose] or options
+                if options:
+                    c["pose"] = options[index % len(options)]
+                    prev_pose = c["pose"]
+                break
+    focus_y = round(min(0.6, max(0.36, ground_y - (SHORTS_GROUND_ON_SCREEN - 0.5) / SHORTS_ZOOM)), 3)
+    shots = scene.get("shots") or []
+    if shots:
+        for sh in shots:
+            z = float(sh.get("zoom", 1.0))
+            if z < SHORTS_ZOOM:
+                if z <= 1.05:
+                    sh["focus_y"] = focus_y
+                sh["zoom"] = SHORTS_ZOOM
+        return scene
+    # Framing lives in shots, not camera.zoom: the runtime keys camera.zoom at t=0, which turned push-ins into pull-outs.
+    cam = scene.setdefault("camera", {})
+    cam.pop("zoom", None)
+    vis = [c for c in scene.get("characters", []) if c.get("visible", True)]
+    xs = [float(c.get("x", 0.5)) for c in vis]
+    xs += [float(q.get("x", 0.5)) for q in scene.get("props", []) if q.get("visible", True) and q.get("layer") != "background"]
+    mid = (min(xs) + max(xs)) / 2 if xs else 0.5
+    shots = [{"start": 0.0, "zoom": SHORTS_ZOOM, "focus_x": round(min(0.62, max(0.38, mid)), 3), "focus_y": focus_y, "label": "wide"}]
+    dur = float(scene.get("duration") or 0)
+    if vis and index % 2 == 1 and dur >= SHORTS_CLOSE_MIN_DUR:
+        c = vis[0]
+        gy = float(c["y"]) if c.get("y") is not None else ground_y
+        cut = round(dur * 0.5, 2)
+        shots.append({"start": cut, "zoom": SHORTS_CLOSE_ZOOM, "label": "close",
+                      "focus_x": round(min(0.85, max(0.15, float(c.get("x", 0.5)))), 3),
+                      "focus_y": round(gy - SHORTS_FIGURE_H * float(c.get("scale", 1.0)) * 0.75, 3)})
+        # keywords belong to the wide shot; in the close-up they would sit on the face
+        late = []
+        for t in scene.get("texts", []):
+            if float(t.get("start", 0)) >= cut - 0.4:
+                late.append(t)
+            elif t.get("end") is None or float(t["end"]) > cut:
+                t["end"] = cut
+        scene["texts"] = [t for t in scene.get("texts", []) if t not in late]
+    scene["shots"] = shots
+    return scene
+
+
+def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, payoff: str | None = None) -> dict:
+    """Apply opening + motion density + shot planning; validate; measure motion. Returns new dict + report."""
+    st = get_style(style_id)
+    sb = copy.deepcopy(storyboard)
+    scenes = sb["scenes"]
+    if scenes and (setup or payoff):
+        st.build_opening(scenes[0], fmt, setup or "", payoff or "")
+    st.link_scenes(scenes, fmt)
+    poses = getattr(st, "poses", None)
+    poses = poses() if callable(poses) else poses
+    poses = set(poses) if isinstance(poses, (dict, list, set)) else None
+    prev_pose = None
+    for i, sc in enumerate(scenes):
+        if fmt == "short":
+            # layout first: dropped texts open still windows that motion density must then fill
+            shorts_layout(sc, st.ground_y(fmt), index=i, poses=poses, prev_pose=prev_pose)
+            first = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
+            prev_pose = first.get("pose") if first else prev_pose
+        st.ensure_motion_density(sc, fmt)
+    st.finish_film(scenes, fmt)
+    model = validate(sb)
+    sb = model.model_dump()
+    report = {"scenes": []}
+    for sc in sb["scenes"]:
+        issues = st.validate_scene(sc, fmt)
+        mr = motion_report(sc, st.count_text_as_motion, st.max_static_seconds)
+        report["scenes"].append({"scene_id": sc["scene_id"], "issues": issues, "motion": mr})
+    report["ok"] = all(not any(i["level"] == "error" for i in s["issues"]) for s in report["scenes"])
+    return {"storyboard": sb, "report": report}

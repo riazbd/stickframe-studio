@@ -1,0 +1,21 @@
+# /opt/projects/stickframe on the VPS. Joins the riaznur_proxy network as stickframe-web; Caddy serves
+# studio.riaznur.com with a login in front. No ports are published on the host.
+services:
+  web:
+    build: { context: ./app, dockerfile: deploy/Dockerfile }
+    image: stickframe:latest
+    container_name: stickframe-web
+    restart: unless-stopped
+    env_file: ./secrets.env
+    volumes:
+      - ./work:/work
+      - ./models:/app/models:ro
+    # Shares the host with other sites: capped so a render never starves them.
+    cpus: 2.0
+    mem_limit: 3g
+    pids_limit: 512
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+    networks: [riaznur_proxy]
+networks:
+  riaznur_proxy:
+    external: true

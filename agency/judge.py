@@ -1,0 +1,175 @@
+"""Visual judge: a free vision model watches the finished Short (as a frame grid) before it may be published.
+
+StickFrame's QC checks the technical side (audio, sync, black frames). This checks what a viewer feels:
+does the picture show what the voice says, does it change often, is anything broken or confusing.
+The model's answer is untrusted data: parsed as JSON and clamped. If the judge is unavailable the video is
+not blocked (the channel keeps publishing), but the verdict is recorded as "unjudged".
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+import httpx
+from PIL import Image
+
+from backend.core import secrets
+from backend.rendering.encoder import ffmpeg
+
+MODELS = ["gemini-3.5-flash", "gemini-3.1-flash-lite", "gemma-4-31b-it"]  # Gemini API free tier, tried in order
+# OpenRouter models priced at exactly 0 that take images (checked against /models before each use: never paid)
+OPENROUTER_MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free", "meta/muse-ember-1.1:free"]
+PASS_SCORE = 5.0  # 10 = top 1% of Shorts; below 5 the video is weak enough to hurt the channel
+N_FRAMES = 12
+
+PROMPT = """You are a strict YouTube Shorts editor. Above is a 3x4 grid of frames sampled evenly from a {dur:.0f}-second
+vertical Short (read left-to-right, top-to-bottom). Narration:
+\"\"\"{script}\"\"\"
+
+Judge as a viewer scrolling on a phone. Score each 1-10 (10 = top 1% of Shorts):
+- hook: does frame 1 make you stop scrolling?
+- match: do the pictures show what the narration talks about (key objects/actions visible)?
+- variety: does the picture change enough across frames (new scenes, props, actions), or is it the same shot?
+- clarity: is everything readable on a phone, nothing broken, no random/confusing shapes, no overlapping text?
+- overall: would this get watched to the end?
+Return JSON only: {{"hook":n,"match":n,"variety":n,"clarity":n,"overall":n,
+"problems":["short concrete problems, max 5"],"fixes":["concrete storyboard/script changes that would fix them, max 5"]}}"""
+
+
+def _frames(video: Path, duration: float) -> bytes:
+    with tempfile.TemporaryDirectory() as td:
+        tiles = []
+        for i in range(N_FRAMES):
+            t = max(0.05, duration * (i + 0.5) / N_FRAMES)
+            out = Path(td) / f"f{i:02d}.jpg"
+            subprocess.run([ffmpeg(), "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
+                            "-vf", "scale=270:-2", "-y", str(out)], capture_output=True, timeout=60)
+            if out.exists():
+                tiles.append(Image.open(out).convert("RGB"))
+        if not tiles:
+            raise RuntimeError("no frames extracted")
+        w, h = tiles[0].size
+        grid = Image.new("RGB", (w * 4, h * 3), "white")
+        for i, im in enumerate(tiles):
+            grid.paste(im.resize((w, h)), ((i % 4) * w, (i // 4) * h))
+        buf = io.BytesIO()
+        grid.save(buf, "JPEG", quality=82)
+        return buf.getvalue()
+
+
+def _clamp(d: dict) -> dict:
+    out = {}
+    for k in ("hook", "match", "variety", "clarity", "overall"):
+        try:
+            out[k] = max(1.0, min(10.0, float(d.get(k, 0))))
+        except (TypeError, ValueError):
+            out[k] = 1.0
+    out["problems"] = [str(p)[:200] for p in (d.get("problems") or [])][:5]
+    out["fixes"] = [str(p)[:200] for p in (d.get("fixes") or [])][:5]
+    return out
+
+
+def _score(d: dict, model: str) -> dict:
+    s = _clamp(d)
+    score = round(0.15 * s["hook"] + 0.3 * s["match"] + 0.2 * s["variety"] + 0.15 * s["clarity"] + 0.2 * s["overall"], 2)
+    low = min(s["match"], s["clarity"])
+    s.update(score=score, model=model, verdict="pass" if score >= PASS_SCORE and low >= 4 else "fail")
+    return s
+
+
+def _json(text: str) -> dict | None:
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(0))
+        return d if isinstance(d, dict) and "overall" in d else None
+    except ValueError:
+        return None
+
+
+def _gemini(img: bytes, prompt: str) -> tuple[dict | None, str]:
+    key = secrets.get_secret("GEMINI_API_KEY")
+    if not key:
+        return None, "no GEMINI_API_KEY | "
+    from google import genai
+    from google.genai import types
+    client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=150_000, retry_options=types.HttpRetryOptions(attempts=1)))
+    last = ""
+    for model in MODELS:
+        try:
+            r = client.models.generate_content(
+                model=model, contents=[types.Part.from_bytes(data=img, mime_type="image/jpeg"), prompt],
+                config=types.GenerateContentConfig(temperature=0.2, response_mime_type="application/json", max_output_tokens=4096))
+            d = _json(r.text)
+            if d:
+                return _score(d, model), ""
+            last += f"{model}: no JSON | "
+        except Exception as e:  # quota, overload, network: next model
+            last += f"{model}: {type(e).__name__} {str(e)[:80]} | "
+    return None, last
+
+
+def _free_openrouter_ids() -> set[str]:
+    try:
+        data = httpx.get("https://openrouter.ai/api/v1/models", timeout=30).json()["data"]
+    except Exception:
+        return set()
+    return {m["id"] for m in data if str((m.get("pricing") or {}).get("prompt")) == "0"
+            and str((m.get("pricing") or {}).get("completion")) == "0"}
+
+
+def _openrouter(img: bytes, prompt: str) -> tuple[dict | None, str]:
+    key = secrets.get_secret("OPENROUTER_API_KEY")
+    if not key:
+        return None, "no OPENROUTER_API_KEY | "
+    free = _free_openrouter_ids()
+    url = "data:image/jpeg;base64," + base64.b64encode(img).decode()
+    last = ""
+    for model in OPENROUTER_MODELS:
+        if model not in free:  # FREE_ONLY: skip anything that is not priced at zero right now
+            last += f"{model}: not free/listed | "
+            continue
+        try:
+            r = httpx.post("https://openrouter.ai/api/v1/chat/completions", timeout=180,
+                           headers={"Authorization": f"Bearer {key}"},
+                           json={"model": model, "temperature": 0.2, "max_tokens": 3000,
+                                 "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}},
+                                                                           {"type": "text", "text": prompt}]}]})
+            if r.status_code != 200:
+                last += f"{model}: HTTP {r.status_code} | "
+                continue
+            d = _json(r.json()["choices"][0]["message"].get("content") or "")
+            if d:
+                return _score(d, model), ""
+            last += f"{model}: no JSON | "
+        except Exception as e:
+            last += f"{model}: {type(e).__name__} | "
+    return None, last
+
+
+def judge(video: Path, script_text: str, duration: float, keep_sheet: Path | None = None) -> dict:
+    """{"verdict": "pass"|"fail"|"unjudged", "score": float, ...scores, problems, fixes}
+    keep_sheet: also save the frame grid there (for the owner's Telegram report and later review)."""
+    try:
+        img = _frames(video, duration or 40)
+    except Exception as e:
+        return {"verdict": "unjudged", "reason": f"frames: {str(e)[:120]}"}
+    if keep_sheet is not None:
+        try:
+            keep_sheet.write_bytes(img)
+        except OSError:
+            pass
+    prompt = PROMPT.format(dur=duration or 40, script=script_text[:2500])
+    reasons = ""
+    for fn in (_gemini, _openrouter):
+        out, why = fn(img, prompt)
+        if out:
+            return out
+        reasons += why
+    return {"verdict": "unjudged", "reason": reasons[:600]}

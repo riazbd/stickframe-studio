@@ -1,0 +1,239 @@
+"""Agency logic without the network: slots, scoring, niche exploration, notes."""
+import importlib
+import time
+
+import pytest
+
+
+@pytest.fixture()
+def agency(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENCY_DB", str(tmp_path / "agency.db"))
+    from agency import db
+    importlib.reload(db)
+    from agency import playbook, research, runner, strategist
+    for m in (research, strategist, runner):
+        importlib.reload(m)
+    strategist.ensure_niches()
+    return db, playbook, strategist, runner
+
+
+def test_niches_seeded_and_explored_evenly(agency):
+    db, playbook, strategist, _ = agency
+    ids = {n["id"] for n in strategist.niches()}
+    assert ids == {n["id"] for n in playbook.NICHES}
+    picks = []
+    for i in range(6):
+        n = strategist.pick_niche()
+        picks.append(n["id"])
+        db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", (f"v{i}", n["id"], "published", time.time()))
+    assert sorted(picks) == sorted([n["id"] for n in playbook.NICHES] * 2)
+
+
+def test_score_orders_sensibly(agency):
+    _, _, strategist, _ = agency
+    low = strategist.score({"views": 50, "avg_pct": 40, "subs": 0})
+    high = strategist.score({"views": 20000, "avg_pct": 90, "subs": 40})
+    assert strategist.score(None) is None and high > low
+
+
+def test_slots_skip_taken_and_past(agency):
+    db, playbook, _, runner = agency
+    now = time.time()
+    s = runner._slots(now)
+    assert s and all(t > now for t in s) and s == sorted(s)
+    db.execute("INSERT INTO videos (id,niche,status,publish_at,created_at) VALUES ('x','psych','scheduled',?,?)", (s[0], now))
+    assert runner._slots(now)[0] == s[1]
+
+
+def test_notes_include_rules_lessons_and_cap(agency):
+    db, playbook, strategist, _ = agency
+    db.kv_set("lessons", ["Open with a question about the viewer"])
+    n = strategist.niches()[0]
+    notes = strategist.notes_for(n)
+    assert "VIRAL SHORT RULES" in notes and "Open with a question" in notes
+
+
+def test_packaging_cleans_untrusted_llm_output():
+    from agency import packaging
+    junk = {"title": "#viral THE UNFINISHED THREAD OF YOUR BRAIN THAT NEVER ENDS AT ALL EVER AGAIN", "description": "x",
+            "keywords": ["All", "zeigarnik effect", "video", "Zeigarnik Effect", "psychology facts", "a" * 60],
+            "hashtags": ["#psychology", "psychology", "fyp", "brain facts!"], "pinned_comment": "What's yours?"}
+    out = packaging.build(lambda p, n: junk, {"name": "Psych", "pillar": "Psychology", "audience": "adults"},
+                          {"title": "T", "premise": "Why unfinished tasks stick in your head all day long."},
+                          {"segments": [{"text": "[calm] hello"}]}, [], {})
+    assert len(out["title"]) <= 60 and "#" not in out["title"] and not out["title"].isupper()
+    assert out["tags"] == ["zeigarnik effect", "psychology facts"]
+    assert out["hashtags"] == ["psychology", "brainfacts"]
+    assert "#shorts" in out["description"] and len(out["description"]) > 30
+    fallback = packaging.build(lambda p, n: (_ for _ in ()).throw(RuntimeError("down")),
+                               {"name": "n", "pillar": "Money"}, {"title": "Idea title"}, {}, [], {"titles": ["Meta title"]})
+    assert fallback["title"] == "Meta title" and fallback["llm"] is False
+
+
+def test_storage_never_deletes_outside_workdir(tmp_path, monkeypatch):
+    from agency import storage
+    work = tmp_path / "work"
+    (work / "renders" / "prj_abc" / "job_1" / "stems").mkdir(parents=True)
+    (work / "renders" / "prj_abc" / "job_1" / "final.mp4").write_bytes(b"v")
+    (work / "renders" / "prj_abc" / "job_1" / "mix.wav").write_bytes(b"w" * 10)
+    (work / "renders" / "prj_abc" / "job_0").mkdir()
+    (work / "renders" / "prj_abc" / "_segments").mkdir()
+    outside = tmp_path / "keep.txt"
+    outside.write_text("x")
+    monkeypatch.setattr(storage, "WORK", work.resolve())
+    assert storage._rm(tmp_path, "keep.txt") == 0 and outside.exists()
+    assert storage._rm(work, "..", "keep.txt") == 0 and outside.exists()
+    assert storage.purge_project("../..") == 0
+    storage.slim_render("prj_abc", work / "renders" / "prj_abc" / "job_1" / "final.mp4")
+    left = sorted(p.name for p in (work / "renders" / "prj_abc").rglob("*"))
+    assert left == ["final.mp4", "job_1"]
+    storage.purge_project("prj_abc")
+    assert not (work / "renders" / "prj_abc").exists() and outside.exists()
+
+
+def test_frame_sheets_are_validated_and_capped(tmp_path, monkeypatch):
+    import os
+    from agency import storage
+    work = (tmp_path / "work").resolve()
+    monkeypatch.setattr(storage, "WORK", work)
+    monkeypatch.setattr(storage, "SHEETS", work / "data" / "sheets")
+    for bad in ("../x", "v1/../../a", "prj_1", ""):
+        with pytest.raises(ValueError):
+            storage.sheet_path(bad)
+    for i in range(storage.SHEETS_KEEP + 3):
+        f = storage.sheet_path(f"v17969{i:05d}")
+        f.write_bytes(b"jpg")
+        os.utime(f, (1000 + i, 1000 + i))
+    storage._trim_sheets()
+    left = sorted(x.name for x in storage.SHEETS.glob("*.jpg"))
+    assert len(left) == storage.SHEETS_KEEP and "v1796900000.jpg" not in left and "v1796900032.jpg" in left
+
+
+@pytest.mark.parametrize("lights", [[], [{"ref": "l1", "kind": "point", "x": 0.5, "y": 0.3, "on": True}]])
+def test_b4_density_fills_scenes_without_characters(lights):
+    from backend.animation.motion_analysis import motion_report, static_gaps
+    from backend.styles.b4 import motion_rules
+    sc = {"scene_id": "scene_002", "duration": 4.0, "characters": [], "lights": lights,
+          "props": [{"ref": "p1", "prop_id": "streetlight", "x": 0.5, "visible": True}],
+          "animation_events": [{"id": "e1", "action": "light_flicker", "target": "p1", "start": 0.0, "duration": 4.0}]}
+    motion_rules.ensure_motion_density(sc)
+    assert max((b - a for a, b in static_gaps(sc, False)), default=0) <= motion_rules.MAX_STATIC
+    assert not motion_report(sc, False, 3.0)["only_camera_or_decorative"]
+
+
+def test_stage_direction_narration_is_detected():
+    from agency.factory import stage_lines
+    bad = {"segments": [{"text": 'A tiny counter "1" appears on the heart icon.'},
+                        {"text": "Screen flashes your top track in bold."},
+                        {"text": "You skipped this song twice."}]}
+    good = {"segments": [{"text": "You skipped this song twice. Now it's on repeat."},
+                         {"text": "Your brain just logged it. One play."}]}
+    assert stage_lines(bad) == 2
+    assert stage_lines(good) == 0
+
+
+def test_stage_repair_rewrites_only_bad_lines_and_keeps_the_picture():
+    from agency.factory import Factory
+
+    class Fake(Factory):
+        def __init__(self, rewrite):
+            self.rewrite, self.calls, self.saved = rewrite, [], None
+
+        def post(self, path, body=None):
+            self.calls.append(path)
+            if path.endswith("revise-segment"):
+                return {"text": self.rewrite}
+            self.saved = body["doc"]
+            return {"id": "scr_2", "doc": body["doc"], "checks": {"passed": True}}
+
+    cand = {"doc": {"segments": [{"text": "They cut you off.", "visual": "car swerves"},
+                                 {"text": "A thought bubble reads total jerk.", "visual": "driver fumes"},
+                                 {"text": "Cut to the other driver showing a hospital badge."}]}}
+    f = Fake("Your brain has already decided they are a jerk.")
+    out = f._repair_stage("prj_x", cand, lambda m: None)
+    segs = out["doc"]["segments"]
+    assert segs[0] == {"text": "They cut you off.", "visual": "car swerves"}
+    assert segs[1]["text"].startswith("Your brain") and segs[1]["visual"] == "driver fumes; A thought bubble reads total jerk."
+    assert segs[2]["visual"].startswith("Cut to the other driver")
+    assert f.calls.count("/projects/prj_x/script/revise-segment") == 2
+    assert cand["doc"]["segments"][1]["text"].startswith("A thought bubble")   # original untouched
+    assert Fake('Then a badge appears.')._repair_stage("prj_x", cand, lambda m: None) is None
+
+
+def test_shorts_layout_moves_props_off_figures_but_not_furniture():
+    from backend.storyboard.builder import shorts_layout
+    sc = {"characters": [{"ref": "a", "x": 0.5}],
+          "props": [{"ref": "h", "prop_id": "heart", "x": 0.52}, {"ref": "c", "prop_id": "chair", "x": 0.5},
+                    {"ref": "p", "prop_id": "phone", "x": 0.5, "held_by": "a.f"}],
+          "texts": [{"text": "one two three four five", "y": 0.1}, {"text": "Key idea", "y": 0.1}]}
+    shorts_layout(sc, 0.78)
+    props = {p["ref"]: p for p in sc["props"]}
+    assert abs(props["h"]["x"] - 0.5) >= 0.2
+    assert props["c"]["x"] == 0.5 and props["p"]["x"] == 0.5
+    assert [t["text"] for t in sc["texts"]] == ["Key idea"] and sc["texts"][0]["y"] == 0.3
+    assert sc["shots"][0]["zoom"] == 1.4 and "zoom" not in sc.get("camera", {})
+
+
+def test_shorts_layout_varies_pose_and_adds_close_up():
+    from backend.storyboard.builder import shorts_layout
+    poses = {"stand", "talk", "think", "point", "slump", "react"}
+    a = {"duration": 3.0, "characters": [{"ref": "a", "x": 0.5, "expression": "neutral"}], "props": [], "texts": []}
+    b = {"duration": 3.0, "characters": [{"ref": "a", "x": 0.5, "expression": "neutral"}], "props": [], "texts": []}
+    shorts_layout(a, 0.78, index=0, poses=poses)
+    shorts_layout(b, 0.78, index=1, poses=poses, prev_pose=a["characters"][0]["pose"])
+    assert a["characters"][0]["pose"] in poses - {"stand"}
+    assert b["characters"][0]["pose"] != a["characters"][0]["pose"]
+    assert len(a["shots"]) == 1 and len(b["shots"]) == 2 and b["shots"][1]["zoom"] == 2.0
+
+
+def test_close_up_ends_keywords_at_the_cut():
+    from backend.storyboard.builder import shorts_layout
+    sc = {"duration": 4.0, "characters": [{"ref": "a", "x": 0.5}], "props": [],
+          "texts": [{"text": "Key idea", "start": 0.2, "y": 0.4}, {"text": "Late", "start": 2.5, "y": 0.4}]}
+    shorts_layout(sc, 0.78, index=1)
+    assert [t["text"] for t in sc["texts"]] == ["Key idea"] and sc["texts"][0]["end"] == 2.0
+
+
+def test_painting_step_never_blocks_a_video():
+    from agency.factory import Factory, FactoryError
+
+    class Fake(Factory):
+        def __init__(self, places, fail):
+            self.places, self.fail, self.posted = places, fail, []
+
+        def get(self, path, **kw):
+            return {"paintable": True, "places": self.places}
+
+        def post(self, path, body=None):
+            self.posted.append(path)
+            if self.fail:
+                raise FactoryError("POST paint -> 500")
+            return {"id": "job1"}
+
+        def wait(self, job, label, limit_s=3600):
+            return {"result": {"painted": [{"id": "p1"}], "unpainted": ["b@night"], "notes": ["Modal painted 1"]}}
+
+    logs = []
+    Fake([{"key": "a@day"}], fail=False)._paint("prj_x", logs.append)
+    assert logs and logs[0].startswith("painted 1 place(s), 1 hand-built")
+    logs.clear()
+    Fake([{"key": "a@day"}], fail=True)._paint("prj_x", logs.append)
+    assert logs[0].startswith("painting skipped")
+    f = Fake([], fail=False)
+    f._paint("prj_x", logs.append)
+    assert f.posted == []  # nothing to paint: no job
+
+
+def test_stale_tick_lock_is_cleared(monkeypatch, tmp_path):
+    """A deploy restarted the container mid-tick; the old lock blocked every tick for 3 hours."""
+    from agency import runner
+    monkeypatch.setattr(runner, "LOCK", tmp_path / "tick.lock")
+    runner.LOCK.write_text("999999:12345")
+    monkeypatch.setattr(runner, "_owner_alive", lambda text: False)
+    runner._lock()                      # dead owner: taken over
+    assert runner.LOCK.read_text().startswith(str(__import__("os").getpid()))
+    monkeypatch.setattr(runner, "_owner_alive", lambda text: True)
+    import pytest
+    with pytest.raises(runner.Busy):
+        runner._lock()                  # live owner: still busy
+    runner._unlock()

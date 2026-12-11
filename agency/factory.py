@@ -1,0 +1,257 @@
+"""Drives StickFrame Studio (the factory) through its local API: idea -> script -> storyboard -> voice -> render.
+
+The agency never edits StickFrame's data directly; everything goes through the same API and job queue the UI uses.
+A video only leaves the factory when StickFrame's automatic QC passed and the narration is real (not a placeholder).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+from backend.core.paths import resolve_inside
+
+ROOT = Path(__file__).resolve().parents[1]
+WORK = Path(os.environ.get("STICKFRAME_WORKDIR") or ROOT)  # where StickFrame writes renders (relative paths resolve here)
+BASE = os.environ.get("AGENCY_API", "http://127.0.0.1:8765/api")
+H = {"X-StickFrame": "1"}
+
+
+MIN_SECONDS = 20.0  # floor only; narration coverage is checked from the render's timeline
+MIN_WORDS = 60     # ~24 s of narration; free models keep landing at 57-65 words
+
+
+class FactoryError(RuntimeError):
+    pass
+
+
+# Narration that describes the picture ("a counter appears on screen") is read aloud by the voice: reject it.
+_STAGE = re.compile(r"\b(appears?|appearing|shows|flash(es)?|fades?|fading|glows?|zooms?|pans?|cuts? to|dissolves?|"
+                    r"on[- ]screen|in bold|text overlay|banner|badge|icon|thought bubble)\b", re.I)
+
+
+def is_stage(text: str) -> bool:
+    return bool(_STAGE.search(text or "")) or '"' in (text or "")
+
+
+def stage_lines(doc: dict) -> int:
+    return sum(1 for s in (doc.get("segments") or []) if is_stage(s.get("text", "")))
+
+
+REPAIR_INSTRUCTION = ("This line describes what is on screen instead of being said. Rewrite it as ONE short sentence the "
+                      "narrator SAYS to the viewer, same meaning, about the same length. No quotes and no screen words "
+                      "(appears, shows, bubble, badge, icon, banner, cut to, zoom, in bold, on screen).")
+
+
+def script_words(doc: dict) -> int:
+    return sum(len(re.sub(r"\[[^\]]*\]", " ", s.get("text", "")).split()) for s in (doc.get("segments") or []))
+
+
+class Factory:
+    def __init__(self, base: str = BASE):
+        self.c = httpx.Client(base_url=base, headers=H, timeout=180)
+
+    # ------------------------------------------------------------ plumbing
+    def _ok(self, r: httpx.Response):
+        if r.status_code >= 400:
+            raise FactoryError(f"{r.request.method} {r.request.url.path} -> {r.status_code}: {r.text[:300]}")
+        return r.json()
+
+    def get(self, path, **kw):
+        return self._ok(self.c.get(path, **kw))
+
+    def post(self, path, body=None):
+        return self._ok(self.c.post(path, json=body if body is not None else {}))
+
+    def _repair_stage(self, pid: str, cand: dict, log) -> dict | None:
+        """Rewrites only the lines that describe the screen; the original wording becomes that segment's visual cue."""
+        doc = json.loads(json.dumps(cand["doc"]))
+        for seg in doc.get("segments") or []:
+            text = seg.get("text", "")
+            if not is_stage(text):
+                continue
+            try:
+                new = self.post(f"/projects/{pid}/script/revise-segment",
+                                {"text": text[:2000], "instruction": REPAIR_INSTRUCTION})["text"].strip()
+            except FactoryError as e:
+                log(f"stage repair failed: {e}")
+                return None
+            if not new or is_stage(new):
+                log("stage repair produced another stage line")
+                return None
+            seg["visual"] = "; ".join(x for x in (seg.get("visual"), text) if x)[:400]
+            seg["text"] = new
+        saved = self.post(f"/projects/{pid}/script", {"doc": doc, "note": "agency: stage directions rewritten as narration"})
+        if not (saved.get("checks") or {}).get("passed", True):
+            log("stage repair failed StickFrame checks")
+            return None
+        return saved
+
+    def up(self) -> bool:
+        try:
+            return self.c.get("/health", timeout=5).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    def ensure_up(self, wait_s: int = 90) -> None:
+        if self.up():
+            return
+        if os.name == "nt":
+            subprocess.Popen(["cmd.exe", "/c", "start", "StickFrame Studio server", "/min",
+                              str(ROOT / ".venv" / "Scripts" / "python.exe"), "-m", "backend"], cwd=str(ROOT))
+        else:  # server container: the launcher normally keeps it up; this only revives a crashed server
+            subprocess.Popen([sys.executable, "-m", "backend"], cwd=str(ROOT), start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        t0 = time.time()
+        while time.time() - t0 < wait_s:
+            if self.up():
+                return
+            time.sleep(2)
+        raise FactoryError("StickFrame server did not start")
+
+    def wait(self, job: dict, label: str, limit_s: int = 3600) -> dict:
+        jid, t0 = job["id"], time.time()
+        while time.time() - t0 < limit_s:
+            j = self.get(f"/jobs/{jid}")
+            if j["state"] in ("COMPLETED", "FAILED", "CANCELLED"):
+                if j["state"] != "COMPLETED":
+                    raise FactoryError(f"{label} {j['state']}: {(j.get('error') or '')[:300]}")
+                return j
+            time.sleep(2)
+        self.post(f"/jobs/{jid}/cancel")
+        raise FactoryError(f"{label} timed out")
+
+    def _paint(self, pid: str, log) -> None:
+        """Paint the project's places (GPU painters, budget-guarded). Never blocks a video: without paintings the
+        style's hand-built backgrounds render as before."""
+        try:
+            info = self.get(f"/projects/{pid}/paintings")
+            if not info.get("paintable") or not info.get("places"):
+                return
+            j = self.wait(self.post(f"/projects/{pid}/paintings/paint", {}), "painting", 1800)
+            res = j.get("result") or {}
+            n, left = len(res.get("painted") or []), len(res.get("unpainted") or [])
+            log(f"painted {n} place(s)" + (f", {left} hand-built" if left else "")
+                + (f" ({'; '.join(res.get('notes') or [])[:200]})" if res.get("notes") else ""))
+        except Exception as e:  # noqa: BLE001 - painting is an upgrade, never a reason to lose the video
+            log(f"painting skipped ({str(e)[:160]})")
+
+    # ------------------------------------------------------------ helpers
+    def styles_ready(self) -> list[dict]:
+        return [{"id": s["id"], "name": s.get("name"), "summary": (s.get("summary") or s.get("description") or "")[:160]}
+                for s in self.get("/styles") if s.get("available", True) and s.get("status", "ready") != "planned"]
+
+    def ask_json(self, prompt: str, max_tokens: int = 1200) -> dict:
+        """Free-only LLM through StickFrame's router. Output is untrusted: parsed as JSON, never executed."""
+        r = self.post("/ai/complete", {"prompt": prompt, "max_tokens": max_tokens, "json_mode": True, "temperature": 0.6})
+        txt = r["text"].strip()
+        m = re.search(r"\{.*\}", txt, re.S)
+        if not m:
+            raise FactoryError("model returned no JSON")
+        return json.loads(m.group(0))
+
+    # ------------------------------------------------------------ production
+    def produce(self, name: str, niche: dict, notes: str, fmt: str = "short", log=print, storyboard_notes: str = "") -> dict:
+        settings = {"topic": niche["topic"], "pillar": niche["pillar"], "audience": niche["audience"], "language": "en",
+                    # models write ~20% under the asked length: asking for 46-56 s lands at the 40-50 s we want
+                    "min_s": 46, "max_s": 56,
+                    "notes": notes[:4000], "storyboard_notes": storyboard_notes[:3000]}
+        p = self.post("/projects", {"name": name[:190], "format": fmt, "style_id": niche["style"], "settings": settings})
+        pid = p["id"]
+        log(f"project {pid} ({niche['style']})")
+        try:
+            return self._run(pid, niche, notes, log)
+        except Exception as e:
+            raise FactoryError(f"[{pid}] {e}") from e
+
+    def _run(self, pid: str, niche: dict, notes: str, log) -> dict:
+        self.wait(self.post(f"/projects/{pid}/ideas/generate", {"topic": niche["topic"], "pillar": niche["pillar"],
+                                                                 "audience": niche["audience"], "notes": notes[:4000]}), "ideas", 900)
+        cands = (self.get(f"/projects/{pid}").get("episode") or {}).get("candidates") or []
+        if not cands:
+            raise FactoryError("no ideas")
+        cands.sort(key=lambda i: (i.get("score") or {}).get("total", 0) if isinstance(i.get("score"), dict) else (i.get("score") or 0),
+                   reverse=True)
+        idea = {k: v for k, v in cands[0].items() if k not in ("score", "source")}
+        self.post(f"/projects/{pid}/ideas/choose", idea)
+        # The project name is what StickFrame's originality check compares new ideas against.
+        self._ok(self.c.patch(f"/projects/{pid}", json={"name": str(idea.get("title") or "")[:190] or pid}))
+        log(f"idea: {idea.get('title')}")
+
+        sc, fallback = None, None
+        for attempt in range(4):
+            self.wait(self.post(f"/projects/{pid}/script/generate"), "script", 900)
+            cand = self.get(f"/projects/{pid}/script")["latest"]
+            words = script_words(cand["doc"])
+            if not (cand.get("checks") or {}).get("passed", True):
+                log(f"script attempt {attempt + 1} failed StickFrame checks")
+                continue
+            stage = stage_lines(cand["doc"])
+            if stage >= 2:
+                log(f"script attempt {attempt + 1} narrates stage directions ({stage} lines): rewriting them")
+                cand = self._repair_stage(pid, cand, log)
+                if cand is None:
+                    continue
+                words = script_words(cand["doc"])
+            if words < MIN_WORDS:
+                log(f"script attempt {attempt + 1} too short ({words} words)")
+                if fallback is None or words > script_words(fallback["doc"]):
+                    fallback = cand
+                continue
+            sc = cand
+            break
+        sc = sc or fallback
+        if sc is None:
+            raise FactoryError("no usable script after 4 attempts")
+        self.post(f"/projects/{pid}/script/{sc['id']}/approve")
+        log(f"script: {script_words(sc['doc'])} words")
+
+        try:
+            self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "ai"}), "storyboard", 900)
+            sb = self.get(f"/projects/{pid}/storyboard")["latest"]
+            self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
+        except FactoryError as e:
+            log(f"AI storyboard failed ({str(e)[:120]}); using the rule-based storyboard")
+            self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "rule"}), "storyboard", 900)
+            sb = self.get(f"/projects/{pid}/storyboard")["latest"]
+            self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
+
+        self._paint(pid, log)
+
+        self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 3600)
+        segs = self.get(f"/projects/{pid}/segments")
+        bad = [s["id"] for s in segs if s["source"] not in ("gemini", "kokoro", "imported")]
+        if bad:
+            raise FactoryError(f"narration missing for {bad}")
+
+        j = self.wait(self.post(f"/projects/{pid}/render", {"mode": "final"}), "render", 3600)
+        r = j["result"]
+        if not r.get("qc_passed"):
+            raise FactoryError("final render failed QC")
+        if (r.get("flags") or {}).get("not_for_publishing"):
+            raise FactoryError("render flagged not for publishing")
+        if float(r.get("duration") or 0) < MIN_SECONDS:
+            raise FactoryError(f"render is only {float(r.get('duration') or 0):.1f}s (narration missing from the storyboard?)")
+        video = resolve_inside(WORK, r["video"])
+        try:
+            tl = json.loads((video.parent / "timeline.json").read_text(encoding="utf-8"))
+            placed = {sid for s in tl.get("scenes", []) for sid in s.get("segments", [])}
+        except (OSError, ValueError):
+            placed = set()
+        missing = [s["id"] for s in (sc["doc"].get("segments") or []) if s.get("id") not in placed]
+        if missing:
+            raise FactoryError(f"storyboard dropped narration {missing}")
+        thumb = None
+        try:
+            thumb = resolve_inside(WORK, self.post(f"/projects/{pid}/publish/thumbnail")["path"])
+        except FactoryError:
+            pass
+        meta = self.get(f"/projects/{pid}/publish")["metadata"]
+        return {"project_id": pid, "idea": idea, "script": sc["doc"], "video": str(video), "thumb": str(thumb) if thumb else None,
+                "meta": meta, "duration": r.get("duration")}

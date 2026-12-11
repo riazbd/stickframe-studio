@@ -1,0 +1,273 @@
+"""The hourly heartbeat. Each tick is idempotent and safe to interrupt:
+
+1. research what is hot (once a day)
+2. measure every published video (YouTube stats + Analytics)
+3. mark scheduled videos that went live, and pin their engagement comment
+4. keep a backlog of finished videos (produce one per tick at most)
+5. upload finished videos into the next free publishing slot (YouTube publishes them at that time)
+6. daily Telegram report; weekly review that re-weights niches and learns lessons
+"""
+from __future__ import annotations
+
+import calendar
+import json
+import os
+import time
+from pathlib import Path
+
+from . import backup, db, judge, packaging, playbook, research, strategist, storage, telegram, youtube
+from .factory import Factory, FactoryError
+
+LOCK = db.DB_PATH.parent / "agency.lock"
+
+
+class Busy(Exception):
+    pass
+
+
+def _proc_start(pid: int) -> str | None:
+    """Start time of a live process (Linux /proc), or None if it is gone or this is not Linux."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def _owner_alive(text: str) -> bool | None:
+    """True/False when the lock's owner can be checked (Linux), None when it cannot (then age decides)."""
+    try:
+        pid_s, _, start = text.strip().partition(":")
+        pid = int(pid_s)
+    except ValueError:
+        return False
+    if not os.path.isdir("/proc"):
+        return None
+    now = _proc_start(pid)
+    return now is not None and (not start or now == start)
+
+
+def _lock():
+    if LOCK.exists():
+        alive = _owner_alive(LOCK.read_text(errors="ignore"))
+        fresh = time.time() - LOCK.stat().st_mtime < 3 * 3600
+        if alive or (alive is None and fresh):
+            raise Busy("another tick is running")
+        db.log("tick", "removed a stale tick lock (its process is gone)")
+    LOCK.write_text(f"{os.getpid()}:{_proc_start(os.getpid()) or ''}")
+
+
+def _unlock():
+    try:
+        LOCK.unlink()
+    except FileNotFoundError:
+        pass
+
+
+# ---------------------------------------------------------------- measuring
+def measure() -> None:
+    vids = db.rows("SELECT * FROM videos WHERE status IN ('scheduled','published') AND yt_id IS NOT NULL")
+    if not vids:
+        return
+    ids = [v["yt_id"] for v in vids]
+    try:
+        stats = youtube.video_stats(ids)
+        first = min(v["publish_at"] or time.time() for v in vids)
+        ana = youtube.analytics(ids, time.strftime("%Y-%m-%d", time.gmtime(first - 86400)))
+    except youtube.YouTubeError as e:
+        db.log("measure", f"skipped: {e}")
+        return
+    now = time.time()
+    for v in vids:
+        s, a = stats.get(v["yt_id"]), ana.get(v["yt_id"], {})
+        if not s:
+            if v["status"] == "published":
+                db.log("measure", f"{v['title']}: not found on YouTube (removed?)")
+                db.update_video(v["id"], status="removed")
+            continue
+        if v["status"] == "scheduled" and (v["publish_at"] or 0) <= now and s["privacy"] == "public":
+            db.update_video(v["id"], status="published")
+            v["status"] = "published"
+            _pin(v)
+        if v["status"] != "published":
+            continue
+        age_h = (now - (v["publish_at"] or now)) / 3600
+        db.execute("INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (v["id"], now, round(age_h, 1), s["views"], s["likes"], s["comments"], a.get("avg_pct"), a.get("avg_sec"),
+                    a.get("subs"), a.get("engaged")))
+
+
+def _pin(v: dict) -> None:
+    idea = json.loads(v["idea"] or "{}")
+    text = idea.get("comment") or playbook.PINNED_COMMENTS["default"]
+    try:
+        youtube.comment(v["yt_id"], text)
+    except youtube.YouTubeError as e:
+        db.log("publish", f"comment failed on {v['yt_id']}: {e}")
+
+
+# ---------------------------------------------------------------- producing
+def backlog() -> int:
+    return db.rows("SELECT COUNT(*) n FROM videos WHERE status IN ('ready','scheduled') AND "
+                   "(publish_at IS NULL OR publish_at > ?)", (time.time(),))[0]["n"]
+
+
+def produce_one(f: Factory) -> dict | None:
+    niche = strategist.pick_niche()
+    vid = f"v{int(time.time())}"
+    now = time.time()
+    db.execute("INSERT INTO videos (id,niche,status,created_at,updated_at,attempts) VALUES (?,?,?,?,?,1)",
+               (vid, niche["id"], "producing", now, now))
+    db.log("produce", f"{vid}: making a {niche['name']} short")
+    try:
+        out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche),
+                        log=lambda m: db.log("produce", f"{vid}: {m}"), storyboard_notes=strategist.storyboard_notes_for(niche))
+    except (FactoryError, Exception) as e:  # one failed video never stops the channel
+        db.update_video(vid, status="failed", error=str(e)[:1000])
+        db.log("produce", f"{vid} failed: {str(e)[:300]}")
+        return None
+    meta = packaging.build(f.ask_json, niche, out["idea"], out["script"], research.inspiration(niche["id"]), out["meta"])
+    title = meta["title"]
+    out["idea"]["comment"] = meta["pinned_comment"]
+    db.update_video(vid, status="ready", project_id=out["project_id"], title=title, idea=out["idea"],
+                    video_path=out["video"], thumb_path=out["thumb"], meta=meta,
+                    experiment={"niche": niche["id"], "style": niche["style"], "duration": out.get("duration"),
+                                "lessons": len(db.kv_get("lessons", []) or [])})
+    storage.slim_render(out["project_id"], Path(out["video"]))
+    script_text = " ".join(s.get("text", "") for s in out["script"].get("segments") or [])
+    verdict = judge.judge(Path(out["video"]), script_text, float(out.get("duration") or 0), keep_sheet=storage.sheet_path(vid))
+    db.update_video(vid, experiment={"niche": niche["id"], "style": niche["style"], "duration": out.get("duration"),
+                                     "lessons": len(db.kv_get("lessons", []) or []), "judge": verdict})
+    if verdict.get("verdict") == "fail":
+        db.update_video(vid, status="rejected", error="judge: " + "; ".join(verdict.get("problems") or [])[:900])
+        fixes = (db.kv_get("judge_fixes", []) or []) + [f"[{niche['id']}] {x}" for x in verdict.get("fixes") or []]
+        db.kv_set("judge_fixes", fixes[-10:])
+        db.log("produce", f"{vid} rejected by the visual judge ({verdict.get('score')}): {title}")
+        return None
+    db.log("produce", f"{vid} ready: {title} ({out.get('duration', 0):.0f}s, judge {verdict.get('verdict')} "
+                      f"{verdict.get('score', '-')})")
+    return out
+
+
+# ---------------------------------------------------------------- publishing
+def _slots(after: float, n: int = 40) -> list[float]:
+    taken = {round(r["publish_at"]) for r in db.rows("SELECT publish_at FROM videos WHERE publish_at IS NOT NULL")}
+    out, day = [], time.gmtime(after)
+    base = calendar.timegm((day.tm_year, day.tm_mon, day.tm_mday, 0, 0, 0))
+    for d in range(14):
+        for hhmm in playbook.PUBLISH_SLOTS_UTC:
+            h, m = map(int, hhmm.split(":"))
+            t = base + d * 86400 + h * 3600 + m * 60
+            if t > after and round(t) not in taken:
+                out.append(t)
+    return sorted(out)[:n]
+
+
+def publish_ready() -> int:
+    n = 0
+    for v in db.rows("SELECT * FROM videos WHERE status='ready' ORDER BY created_at"):
+        slot = _slots(time.time() + 45 * 60)[0]
+        meta = json.loads(v["meta"] or "{}")
+        tags = [t for t in (meta.get("tags") or []) if t][:15]
+        desc = (meta.get("description") or "").strip()
+        if "#shorts" not in desc.lower():
+            desc = f"{desc}\n\n#shorts".strip()
+        try:
+            yt = youtube.upload(Path(v["video_path"]), v["title"], desc, tags, slot)
+        except (youtube.YouTubeError, OSError) as e:
+            db.log("publish", f"{v['id']} upload failed: {e}")
+            db.update_video(v["id"], error=str(e)[:500])
+            continue
+        if v["thumb_path"] and Path(v["thumb_path"]).exists():
+            youtube.set_thumbnail(yt, Path(v["thumb_path"]))
+        db.update_video(v["id"], status="scheduled", yt_id=yt, publish_at=slot, error=None)
+        when = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(slot))
+        db.log("publish", f"{v['id']} uploaded as {yt}, goes public {when}: {v['title']}")
+        score = (json.loads(v["experiment"] or "{}").get("judge") or {}).get("score", "-")
+        telegram.send_photo(storage.sheet_path(v["id"]), f"New short scheduled ({when}), judge {score}\n{v['title']}\n"
+                                                         f"https://youtube.com/shorts/{yt}")
+        n += 1
+    return n
+
+
+# ---------------------------------------------------------------- reports
+def daily_report() -> str:
+    since = time.time() - 86400
+    made = db.rows("SELECT * FROM videos WHERE created_at > ?", (since,))
+    live = db.rows("SELECT * FROM videos WHERE status='published'")
+    good = [v for v in made if v["status"] in ("ready", "scheduled", "published")]
+    dropped = sum(1 for v in made if v["status"] in ("failed", "rejected"))
+    lines = [f"StickFrame Agency - {time.strftime('%Y-%m-%d')}",
+             f"New videos today: {len(good)}. Live videos: {len(live)}. Waiting to go out: {backlog()}."]
+    for v in good:
+        when = time.strftime("%d %b %H:%M UTC", time.gmtime(v["publish_at"])) if v["publish_at"] else "soon"
+        lines.append(f"- {v['title'][:60]} ({when})" + (f" https://youtube.com/shorts/{v['yt_id']}" if v["yt_id"] else ""))
+    if dropped:
+        lines.append(f"Quality filter: {dropped} drafts did not meet the bar and were discarded. Only videos that pass go out.")
+    top = []
+    for v in live:
+        s = strategist.latest_snapshot(v["id"])
+        if s:
+            top.append((s["views"], v["title"], s))
+    top.sort(reverse=True)
+    if top:
+        lines.append("Top videos:")
+        for views, title, s in top[:5]:
+            pct = f", {s['avg_pct']:.0f}% watched" if s.get("avg_pct") else ""
+            lines.append(f"- {title[:60]}: {views:,} views{pct}")
+    total = sum(t[0] for t in top)
+    lines.append(f"Total views: {total:,}")
+    try:
+        ch = youtube.channel()["statistics"]
+        lines.append(f"Channel: {int(ch.get('subscriberCount', 0)):,} subscribers, {int(ch.get('viewCount', 0)):,} views")
+    except Exception:
+        pass
+    return "\n".join(lines)
+
+
+def tick(produce: bool = True) -> None:
+    _lock()
+    try:
+        strategist.ensure_niches()
+        # The tick holds the lock, so a row still marked "producing" was cut off (restart, deploy): close it.
+        db.execute("UPDATE videos SET status='failed', error='interrupted (server restart)' WHERE status='producing'")
+        f = Factory()
+        f.ensure_up()
+        try:
+            research.run_daily(strategist.niches())
+        except Exception as e:
+            db.log("research", f"skipped: {e}")
+        measure()
+        if db.kv_get("paused"):
+            db.log("tick", "paused: measuring only")
+            storage.sweep()
+            return
+        if produce and storage.over_budget():
+            produce = False
+            if db.kv_get("budget_alert_day") != time.strftime("%Y-%m-%d"):
+                telegram.send(f"Agency paused production: work folder is over {storage.BUDGET_MB} MB.")
+                db.kv_set("budget_alert_day", time.strftime("%Y-%m-%d"))
+        if produce:
+            for _ in range(playbook.MAX_PRODUCE_PER_TICK):
+                if backlog() >= playbook.BACKLOG_TARGET:
+                    break
+                day = db.rows("SELECT COUNT(*) n, SUM(status NOT IN ('failed','rejected')) good "
+                              "FROM videos WHERE created_at > ?", (max(time.time() - 86400, playbook.CAP_COUNTS_FROM),))[0]
+                if (day["good"] or 0) >= playbook.MAX_PRODUCE_PER_DAY or day["n"] >= playbook.MAX_ATTEMPTS_PER_DAY:
+                    db.log("tick", f"daily cap reached ({day['good'] or 0} good, {day['n']} attempts in 24h): not producing")
+                    break
+                produce_one(f)
+        publish_ready()
+        storage.sweep()
+        backup.weekly([db.DB_PATH, storage.WORK / "data" / "stickframe.db"])
+        today = time.strftime("%Y-%m-%d")
+        if time.gmtime().tm_hour >= 15 and db.kv_get("report_day") != today:
+            telegram.send(daily_report())
+            db.kv_set("report_day", today)
+        week = time.strftime("%G-W%V")
+        if time.gmtime().tm_wday == 6 and db.kv_get("review_week") != week:
+            rep = strategist.review(f)
+            telegram.send("Weekly review\n" + rep)
+            db.kv_set("review_week", week)
+    finally:
+        _unlock()

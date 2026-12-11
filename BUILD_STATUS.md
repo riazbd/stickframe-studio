@@ -1,0 +1,340 @@
+# Build status
+
+Last updated: 2026-12-09. A session that resumes work starts here.
+
+## Phases
+
+| Phase | State | Notes |
+|---|---|---|
+| 0 Audit | done | Python 3.12, FFmpeg 9.0.1 (winget), Node 24; reference repo studied (`docs/REFERENCE_RESEARCH.md`) |
+| 1 Foundation | done | FastAPI + SQLite (2 migrations), local guard, keyring secrets, path confinement, logging with redaction, daily DB backup |
+| 2 Providers | done, **live-tested** | OpenRouter, Cloudflare and Gemini verified with real calls; NVIDIA authenticated but its models are unverified by design |
+| 3 Story engine | done | Ideas and scoring, scripts with local checks and per-segment rewrite, rule and AI storyboards, versions, export/import |
+| 4 B1 style | done, reviewed on a sample render | See "Visual review" |
+| 5 B4 style | done, reviewed on a sample render | See "Visual review" |
+| 6 Animation engine | done | Rigs with IK, keyframes, retiming, transform keyframes, deterministic renderer, scene checkpoints |
+| 7 Audio and captions | done | Narration processing, procedural SFX/ambience/music, mixer (−14 LUFS, ≤ −1 dBTP), burned captions, SRT/VTT |
+| 8 Editors | done | 12 pages; Animation Studio with timeline, keyframes, undo/redo, autosave |
+| 9 Production engine | done | Persistent queue, pause/cancel/retry/resume, restart recovery, QC, preview/opening/final/scene renders |
+| 10 Analytics and publishing | done | Human review gate, SHA-checked package export, thumbnail, manual and CSV analytics |
+| 11 Testing | done | 55 fast + 2 slow render tests + 4 live tests passing |
+| 12 Release | done | install/start/stop/doctor/build scripts, docs, release folder, sample projects |
+
+## 1. Implemented and verified
+
+Verified by automated tests, real runs or looking at rendered output.
+
+- **Tests:** `pytest -m "not slow and not live"` gives **55 passed**. `pytest -m slow` gives **2 passed**: B1 and B4 final renders, each checked with ffprobe:
+  - 1080×1920, h264, yuv420p, 30/1 fps;
+  - AAC 48 kHz, and duration matching the timeline;
+  - approval refused for synthetic narration, package export refused without approval;
+  - a second render reusing every scene checkpoint.
+- **Security tests:**
+  - path traversal blocked;
+  - secrets never returned by the API, and masked and redacted in logs;
+  - Host and header guards;
+  - FREE_ONLY_MODE cannot be changed;
+  - limit caps enforced;
+  - `/files` confinement;
+  - style mixing rejected in storyboard edits and studio draft frames.
+- **Router, against a mocked network:**
+  - first eligible free provider used, with the key never in the URL;
+  - 429 falls back to Cloudflare;
+  - 402 demotes the model and nothing is paid;
+  - a cache hit makes no request;
+  - local quota stops requests;
+  - UNKNOWN models are never called;
+  - an honest error when nothing is eligible.
+- **Gemini TTS, with a fake client:**
+  - consent gate and model allow-list;
+  - WAV conversion and request shape;
+  - quota.
+- **API end-to-end** (B1 and B4), through:
+  1. project, idea, script and approval;
+  2. rule storyboard and approval;
+  3. placeholder narration and timeline;
+  4. studio frames, including a draft with a transform keyframe;
+  5. export, then import with audio.
+- **Restart recovery:**
+  - RUNNING and paused jobs become FAILED with a retry note;
+  - auto-resume re-queues them;
+  - retry works;
+  - the database backup is readable.
+- **Launchers, run on this machine:**
+  - `python -m backend` serves the UI at 127.0.0.1:8765;
+  - `stop-studio.bat` stops it gracefully (exit 0, PID file removed);
+  - shutdown without the header is refused (403);
+  - `doctor.bat` passes every check;
+  - `build.bat release` builds the UI, runs the tests and creates `release\StickFrameStudio`.
+- **UI:** a production build (`tsc -b && vite build`, strict). Headless-Chrome screenshots of Dashboard, Studio, Storyboard, Audio, Settings, Publishing and Assets were reviewed.
+- **Sample projects:** `prj_sample_b1` and `prj_sample_b4` were built with `scripts/make_samples.py`, and their final videos are in `renders\prj_sample_b1\…\final.mp4` and `renders\prj_sample_b4\…\final.mp4`.
+  - Technical QC passes everything except `narration_real`. That is expected: no Gemini key was available, so they use the synthetic placeholder voice and are flagged *not for publishing*.
+  - Measured render speed on this machine: B1 about 2.2× real time, B4 about 3.1× real time (final sample renders).
+
+### Visual review (contact sheets at 1 fps, plus full-size frames)
+
+The first sample renders showed four defects, all fixed and re-rendered:
+
+1. **B4:** close shots framing a light put the lead's face on the caption band. The planner used a wrong head height and never checked captions. It now uses the rig's real head height and keeps the face centre at or above 62% of the frame height on Shorts, with a regression test.
+2. **Storyboard keywords** matched substrings: "flashlight" became a lamp, and "three times" became a clock. They now match whole words, with a regression test.
+3. **B1/B4 brain prop** read as a red spiky blob. It was redrawn as a recognisable brain, using a new `flesh` fill.
+4. **Captions** could end with one orphan word. Two-line captions are now balanced, with a test.
+
+Infrastructure fixes found along the way:
+
+- Preview caches were not keyed on the renderer version, so drawing changes never showed. `RENDERER_VERSION` now keys the previews and the checkpoints.
+- Aborted renders now delete their partial segment.
+
+Both samples were reviewed again after the fixes.
+- **B1:** the paper, ink, marker accents and hand-lettered type match the style.
+- **B4:** the half-shadow poster opening, the practical lights, the gloved hands on the flashlight and the captions clear of faces match the style.
+
+This is a style-fidelity check by the developer, **not** the human publishing approval. Each episode still needs its own review in Publishing Studio.
+
+## 2. Live provider tests (run 2026-12-09 with the user's keys)
+
+Connection tests in the app all pass, and `pytest tests/live -m live` (with `STICKFRAME_LIVE_TTS=1`) gives **4 passed**.
+
+| Provider | Result |
+|---|---|
+| OpenRouter | Connection ok (0/1000 free requests used). Real JSON reply from `openrouter/free` in 3.4 s. Sync imported 13 free text models. |
+| Cloudflare Workers AI | Connection ok with the scoped token. Real JSON reply in 1.4 s, 3.2 neurons. Sync priced 12 models as FREE_WITH_LIMITS from Cloudflare's catalog. |
+| Gemini TTS | Connection ok. Real synthesis: 2.78 s of 24 kHz audio with the Kore voice. Voice list returns 50 voices. |
+| NVIDIA | Connection ok, 33 models listed. **Not used for generation**: its models stay UNKNOWN until the user verifies them (no published free terms). |
+
+The live run found five bugs that the mocked tests could not catch. All are fixed and covered by new tests (53 fast tests now):
+1. **Gemini:** the SDK called API version `v1`, where TTS models are not listed (404). It is now pinned to `v1beta`.
+2. **Gemini:** a temporary SDK client was garbage-collected mid-request ("client has been closed"). The client is now held for the whole call.
+3. **Cloudflare test:** it read account details, which a correctly scoped Workers-AI-only token may not do (403). It now checks Workers AI access instead.
+4. **Cloudflare model:** the seeded model `@cf/meta/llama-3.2-1b-instruct` was retired on 2026-11-20 (410). It was replaced by `@cf/google/gemma-4-26b-a4b-it`, verified by a live call. Gone models (404/410) are now taken out of routing automatically, and sync reads prices from the catalog.
+5. **Cloudflare replies and OpenRouter sync:**
+   - newer Cloudflare models reply in an OpenAI-style `choices` shape that was read as empty; both shapes are now parsed, and Cloudflare's own neuron count is used;
+   - OpenRouter sync treated a missing `request` price as paid and imported nothing; the free rule is now "prompt and completion listed and zero, every other listed price zero, text output".
+
+### Model ranking (2026-12-09)
+
+The free OpenRouter and Cloudflare models were each asked for the real B4 Short script prompt (1600-token answer budget). Replies were checked with `ScriptDoc` and `check_script`. Then the narration of the top replies was read and compared. Provider order is now OpenRouter → Cloudflare → NVIDIA.
+
+| Provider | Order | Model | Result |
+|---|---|---|---|
+| OpenRouter | 0 | particle-ai/particle-1:free | 8/8 checks, strongest twist; 9–48 s. Often 429 upstream, which fails fast to the next model. |
+| OpenRouter | 1 | nvidia/nemotron-3-ultra-550b-a55b:free | 8/8 checks, best-written script; slow (33–109 s). |
+| OpenRouter | 2 | nvidia/nemotron-3.5-super-vl:free | 8/8 checks, 12–14 s. |
+| OpenRouter | 3 | nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free | 8/8 checks, 13–21 s, more generic. |
+| OpenRouter | 5–8 | openrouter/free, gemma-4-31b, gemma-4-26b, nemotron-3.5-lightning | Fallbacks. The gemma models were rate-limited in every attempt and are untested. |
+| OpenRouter | off | muse-ember-1.1, lfm-3-1.7b, flint-v1.1, flint-latest | Spend the whole budget thinking even with the allowance. |
+| OpenRouter | off | scaledown/toolcall | Tool-call-only model that rejects JSON replies. |
+| Cloudflare | 0 | @cf/mistralai/mistral-small-3.1-24b-instruct | 8/8 checks twice, 11–15 s, 42–53 neurons. |
+| Cloudflare | 1 | @cf/openai/gpt-oss-120b | 8/8 checks, 28–31 s, about 110 neurons. |
+| Cloudflare | 2–4 | llama-3.3-70b, gpt-oss-20b, llama-4-scout | llama models write short choppy scripts (duration warning); gpt-oss-20b ran out of budget once. |
+| Cloudflare | 6–9 | gemma-4-26b, gemma-sea-lion, glm-4.7-flash, qwen3.8-27b, qwen2.5-coder | Ran out of budget thinking, truncated replies, or not meant for scripts. |
+| Cloudflare | off | llama-guard-3-8b | Safety classifier, not a chat model. |
+| Cloudflare | off | llama-3.2-11b-vision | 403: needs Meta's licence accepted on the account. |
+
+Fix from this run: OpenRouter reasoning models returned nothing because their thinking used the whole budget (`reasoning_tokens` equal to `max_tokens`). Requests now carry a capped thinking allowance on top of the answer budget, and an empty `finish_reason: length` reply now reports a clear error. A real router call answered through the new order (particle-1 hit 429, then nemotron-ultra answered). There are now 55 fast tests.
+
+Still not exercised live: AI generation of a full script and storyboard, and full-episode Gemini narration (`Generate all`). The code paths are the ones tested above.
+
+## 3. Known limitations
+
+- **No real voice in the samples:** the sample videos use the synthetic placeholder voice, so they cannot be approved or published until real narration replaces it.
+- **Rule-built storyboards** are serviceable but plain:
+  - headlines are truncated narration lines;
+  - one character per scene;
+  - B4 threats appear only when the script names one.
+
+  The AI storyboard path (needs a key) or manual edits give better results.
+- **Speed not measured on the target:** render speed has not been measured on the 6 GB i3. It will be slower than the 2.2–3.8× real time measured here.
+- **NVIDIA models stay UNKNOWN** until the user verifies them, because NVIDIA publishes no per-model free-tier terms.
+- **No automatic upload:** publishing produces a package for manual upload in YouTube Studio, by design.
+- **Captions:** Latin-script fonts only. Text in other scripts is flagged by QC (`caption_glyphs`).
+- **B4 close shots** that frame a light can leave a lot of dark wall above the character. The face is now always clear of captions, but such shots are framed lower than a human would frame them.
+- **The Studio** edits one scene at a time. There is no multi-scene timeline view.
+
+## 3b. All-styles programme (started 2026-12-09)
+
+The owner asked for all 18 reference styles (A1–A9, B1–B9). The plan, the architecture decision and the per-style definition of done are in `docs/STYLE_ROADMAP.md`.
+
+**Phase 0a, scene painter: backend done and live-tested.**
+
+- **What was built.** `backend/painting/` covers:
+  - a Modal worker (FLUX.2 [klein] 4B, Apache-2.0, L40S);
+  - the Cloudflare flux-1-schnell fallback;
+  - the money guard: StickFrame's own monthly cap of $12, plus a workspace ceiling of $28 read from Modal billing;
+  - per-place paintings shared by every scene at that place;
+  - attach-at-render, so a new painting invalidates that scene's checkpoint.
+- **API and settings.** API: `/api/painter/status`, `/api/projects/{pid}/paintings`, `/paint` and `/image`. Settings key `painter`. Optional keyring names `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`; without them the PC's Modal login is used. Neither is ever returned.
+- **Tests.** Tests never reach the real Modal login. There are 4 new tests, and **59 fast tests pass**.
+- **Live run.** On the B4 sample: the first deploy, then 2 places painted in one batch (203 s wall with a cold container, model load 12 s, about $0.13 by the conservative wall-clock estimate). Frames were rendered side by side with the hand-built backgrounds and reviewed.
+  - The painted hallway and alley are far richer.
+  - Night stays legible.
+  - The B4 cast reads clearly on top.
+- **Issues seen in that review, now fixed (2026-12-10).** Details are in `docs/PAINTER.md`, "How a painting fits the scene".
+  1. *Set props clashing with painted architecture.* A static set piece (a door nobody opens, a lamp nobody switches) is no longer drawn on a painted scene. Instead it is named in the painting prompt; the repainted hallway now has its own floor lamps.
+  2. *Painted lamps ignoring light events.* At night and dusk, painted lamps are detected. The scene's main light moves onto the strongest one, and the lamps dim with it when it flickers or goes off. This was checked on rendered frames: the lamp is lit, goes dark at the flicker dip, then comes back.
+  3. *Scale against deep perspective.* Prompts now fix a level camera at standing eye level, the horizon slightly above the middle, an open floor in the lower third, and human scale.
+  - **Legibility.** The first paintings had heavy black line work that swallowed B4's thin black limbs. The prompt now asks for calm, lower-contrast scenery with soft, coloured contours. B4 also grades paintings slightly (less contrast, small night lift, slight softening) and gives each character a soft actor light. The light-map floor on paintings is 0.5.
+- **Live re-run.** Both places were repainted with the new prompt in one warm batch: 34 s, about $0.03. Frames were reviewed: the cast reads clearly, the horizon sits mid-frame, and the night is moody but legible.
+- **Cloudflare painter bug, found by a live call.** The endpoint rejects `seed` with HTTP 400, so the fallback would have failed every time. The field was removed. A live call returned 1024×1024 for 249.6 neurons, and a test now pins the request body.
+- **Painter UI.**
+  - **Settings → Scene painter:** painter order, Modal spend against both limits, "Read Modal's bill", Cloudflare pictures today, and the limits.
+  - **Storyboard → Places:** a thumbnail per place, Paint / Repaint, and a version picker (`POST …/paintings/{id}/activate`).
+  - **Scene editor:** Place name and Painted background.
+  - **API keys:** help text for the optional Modal token fields.
+  - **Previews:** Studio and Storyboard previews now show paintings; before, only the final render did.
+- **Storyboards.**
+  - The AI storyboard prompt asks for a `location` and for reusing it while the story stays in one place.
+  - The sanitiser cleans `location` and removes any model-supplied `painting`.
+  - The rule builder changes place only on an explicit place noun ("bedroom", "alley"). Weak cues like "footsteps" no longer send a house story into an alley.
+- **Hardening.** A painting reference is only honoured when the studio attached it, and only for a `.png` inside `projects/<id>/paintings/`.
+- **Tests.** 6 new tests (10 painting tests in total). `RENDERER_VERSION` is now 1.0.4.
+- **B1 is never painted.** Its grammar is near-white paper.
+
+**Known gap.** A prop that an event touches stays code-drawn wherever the storyboard put it, so a door opening in the middle of an alley still floats. Good storyboards (place names, the right template) avoid this. A later step could snap touched doors and windows to painted walls.
+
+**Phase 0b, platform: done (2026-12-10).** The guide for new styles is `docs/ADDING_A_STYLE.md`.
+
+- **Style traits.** Styles declare `StyleTraits`: engine, look colours, character height, lit or flat, default time of day, preview background and lights, prop reveal, opening scrim, rule-builder profile, idea keywords, publish category, and variants. The platform reads these instead of checking ids.
+  - This covers the scene runtime, previews, the rule builder, idea scoring and publishing. The thumbnail title moved into each style (`thumbnail.py`).
+  - The storyboard schema accepts any registered style, and still never mixes styles.
+- **Variants.** Variants are stored as `settings.style_variant`, validated against the style. They reach rendering via `style_for(project)` and `RenderRequest.style_variant`, and are part of the scene render hash.
+- **UI.**
+  - Create Episode has a style gallery grouped by engine, with a thumbnail per style (`GET /api/styles/{id}/thumb`) and a variant picker.
+  - Badges take their colours from the style card.
+  - The Asset Library and Analytics list styles from `/api/styles`.
+  - Fixed: the Asset Library opened on B1 even inside a B4 project.
+- **Guard.** `tests/test_platform.py` fails on any quoted style id outside `backend/styles/` or in the UI. **69 fast tests pass; the slow B1/B4 render tests pass.**
+- **Not done here, on purpose.** The shared `backend/styles/kit/` package will be created with the first helper two styles actually share (expected with B9), rather than as an empty shell.
+
+**Phase 1, B9 Whiteboard Animation: implemented (2026-12-10).** Package: `backend/styles/b9/`. The shared pen kit is `backend/styles/kit/`.
+
+- **One pen per canvas.** Figures, objects, handwritten labels, underlines and arrows are owners in one serial writing queue (`kit/pen_schedule.py`).
+  - Pacing is set beat by beat. Each group of nearly simultaneous onsets runs at the slowest speed that keeps it from lagging the next beat by more than 1.4 s. Catching up is capped at 2×; editor operations and the cut allow up to 3.2×.
+  - The canvas holds the finished drawing for 1 s before every cut and at the end.
+  - Each scene has a stroke ledger (`style.stroke_ledger`). The plan check verifies that concurrency is 1.
+  - The style draws everything in `draw_background_dynamic`; its per-element hooks are no-ops.
+- **Figures and objects.** Round-headed figures are a fixed, ordered list of paths, rebuilt from the skeleton every frame, so they keep acting while drawn. Objects are the shared prop geometry drawn as outline paths, red only for accent roles.
+- **Lettering.** Single-stroke hand printing from a Hershey-derived pen alphabet. Its notice ships in every B9 export: `licenses/HERSHEY_NOTICE.txt`, plus a credit line.
+  - Big letters are written faster per unit.
+  - Wrapping is balanced, so there is no orphan word.
+- **Captions.** Gray, handwritten with the same alphabet, one static line, no panel or outline (new hook `draw_caption`). Text the alphabet cannot write falls back to the gray Caveat caption style, and the plan check reports it.
+- **Editor drag.** New style-only action `drag`, enabled by `traits.extra_actions`; it is not offered to B1 or B4.
+  - Sequence: select (dashed box with handles, pointer), continuous move of the same owner, land, release. The UI exists only during the operation, and the pen pauses for it.
+  - Every film gets at least one drag. If none is planned, a finished label is written on clear canvas off its place and then dragged home.
+- **Canvases across scenes.** With `background.continue_canvas`, a scene keeps the previous scene's finished ink as `predrawn` elements at their end positions. An element with the same ref and identity continues instead of being redrawn. Linking runs in `finish`, at render time and in previews. Otherwise the scene is a clean cut to a fresh canvas.
+  - UI: "Continue the previous shot's canvas" checkbox in the scene editor.
+- **Offline draft (`rule_draft`).** Scenes are paired into canvases: first the figure and object with a label, then an arrow, the result and its label. The layout uses the real ink bounds, vertical in portrait and lateral in landscape.
+- **Sound.** New original procedural music profile `tiptoe`. Cues are only restrained clicks for select and release plus a few state cues; there is no pencil bed.
+- **Platform hooks added.** `extra_actions`, `canvas_continuation`, `draw_caption`, `motion_profile` (pen activity counts as motion in QC), `storyboard_notes`, `rule_draft`, `link_scenes`, `finish_film`, `license_files`. All are documented in `docs/ADDING_A_STYLE.md`.
+- **Tests.** `tests/test_b9.py` has 10 tests: one pen, pacing, drag movement and UI lifetime, action gating, glyph coverage, balanced wrap, pen captions, motion density, continued canvases, white canvas and music. `RENDERER_VERSION` is 1.0.5.
+- **Sample (2026-12-10).** `prj_sample_b9`: 26.1 s, 1080×1920, rendered in 76 s (2.9× real time), QC passed. Narrated by Kokoro (am_michael), because the Gemini free daily quota was spent. Reviewed at 1 fps: one pen at a time, drag UI visible, canvases carry across scenes, every scene finished before its cut.
+- **Gemini TTS hardening.** The free tier allows only 10 requests a day for gemini-3.8-flash-tts. The SDK silently retried the 429s for minutes, which looked like a hang. Retries are now off (`HttpRetryOptions(attempts=1)`), so the 429 surfaces as `QuotaExhausted`. Each call also has a wall-clock deadline on a daemon thread (test `test_hung_call_times_out`). `make_samples.py --placeholder` skips Gemini.
+
+**Kokoro local narration fallback (2026-12-10, owner's decision; overrides prompt.txt's Gemini-only line).**
+- `backend/providers/kokoro_tts.py`: Kokoro-82M v1.0 through kokoro-onnx on CPU, offline and free. Model files are in `models/kokoro`, downloaded by `scripts/get_kokoro.py` and checked against pinned hashes. A Gemini voice maps to a Kokoro voice of the same gender (af_heart or am_michael by default, settable). Gemini audio tags become punctuation.
+- When Gemini raises `QuotaExhausted` during **Generate all**, the whole project is re-voiced with Kokoro, including segments Gemini already made; locked and imported segments are kept. After that the project stays on Kokoro (`segments_service.project_engine`). Setting `tts_fallback_kokoro` (default on) controls this.
+- QC counts Kokoro as real narration. Publishing credits name Kokoro-82M, and the synthetic-voice disclosure covers it. The UI has a Settings → Voice panel and a "Kokoro voice (local)" segment badge, and `/doctor` has a `kokoro` check.
+- Licenses are in `docs/REFERENCE_RESEARCH.md`: the model is Apache-2.0; phonemizer and espeak-ng are GPL-3.0, fine for local use.
+- Tests: `tests/test_kokoro.py` (4): whole-video switch, the fallback-off path, text and voice mapping, and a real synthesis when the model is installed. On this machine Kokoro runs at about 2.5× real time.
+
+## 4. Remaining work
+
+- Generate one full episode with AI script, AI storyboard and Gemini narration, then review it.
+- Replace the sample narration with Gemini voices, re-render, and do the human review in Publishing Studio.
+- Measure render time and memory on the 6 GB i3 target. If needed, lower the default preview scale or CRF preset for that machine.
+- Optional improvements:
+  - richer rule-based headlines (short noun phrases);
+  - B4 threat insertion when danger is implied;
+  - a multi-scene overview in the Studio.
+
+## Agency (autonomous channel manager), started 2026-12-11
+Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `agency/` (`python -m agency status|check|tick|produce|review|report|import-keys`).
+- It drives StickFrame through its local API: ideas, script, storyboard, voice (Gemini, then Kokoro), final render with QC, thumbnail and metadata.
+- It uploads to YouTube scheduled into UTC slots (`playbook.PUBLISH_SLOTS_UTC`) with `containsSyntheticMedia` set, and pins a comment once the video is live.
+- It measures views, retention and subscribers (YouTube Analytics), runs daily research on outlier videos per niche, and sends a daily Telegram report.
+- The weekly review re-weights niches, kills losers, writes LLM lessons into every later script, and can open a new niche.
+- Credentials were imported from the retired studio project into the keyring as YOUTUBE_OAUTH, TELEGRAM_*, YOUTUBE_API_KEY, KAGGLE_*, HF, GROQ, MISTRAL, FREESOUND and PIXABAY.
+- New `POST /api/ai/complete` (free-only router) serves the agency's analysis steps.
+- Scheduler: `scripts\install_agency_task.bat` registers the hourly `agency-tick.bat`.
+- Tests: `tests/test_agency.py`.
+
+### Agency quality gates and server deploy (2026-12-11, later)
+- `agency/packaging.py` uses the LLM to write the title (60 chars or fewer), description, search tags, 3 hashtags, the pinned comment and the thumbnail text. It cleans and clamps all of it and falls back to StickFrame's own metadata when the LLM fails.
+- Length:
+  - Projects ask for `min_s` 46 / `max_s` 56, because models write about 20% short.
+  - The factory retries scripts under 98 words up to 4 times.
+  - It rejects renders under 30 s.
+- Storyboard fixes:
+  - AI storyboards must cover every narration segment (`builder.generate_ai`). A storyboard missing segments once rendered a 4.6 s video that still passed QC.
+  - The prop `state` field now accepts words like "screen_on" or "hidden" (`PropPlacement._coerce_state`).
+- `agency/judge.py` is the visual judge. A free Gemini/Gemma vision model scores a 12-frame grid.
+  - A failing video is `rejected`, and its suggested fixes go into the next script's notes.
+  - If the judge is down, the video is marked "unjudged" and publishing is not blocked.
+- `agency/storage.py` handles disk:
+  - After a render it keeps only `final.mp4`.
+  - After upload it purges the project's media. Failed or rejected media goes after 2 days.
+  - Previews go after 7 days, and logs are capped at 2 MB.
+  - Production stops at the `AGENCY_DISK_BUDGET_MB` budget (default 3000).
+- `agency/backup.py` writes a weekly gzipped SQL dump of both databases (about 55 KB) to one Drive file, updated in place. It uses the `drive.file` scope, credential `DRIVE_OAUTH`.
+- New CLI commands: `pause`, `resume`, `reject <id>`, `storage`.
+- Server (VPS `timeline-vps`, /opt/projects/stickframe):
+  - Built from `deploy/Dockerfile` with `deploy/compose.yml` (2 CPUs, 3 GB, no host ports, on the riaznur_proxy network).
+  - `deploy/run.sh` keeps the server up and ticks hourly.
+  - Secrets live in `secrets.env` (mode 600), built from the local keyring by `scripts/deploy_vps.py --secrets`.
+  - `STICKFRAME_HOST`/`AGENCY_API` env overrides were added for the container.
+  - Caddy serves `studio.riaznur.com` behind basic auth and rewrites Host to 127.0.0.1.
+
+### Shorts quality pass and VPS go-live (2026-12-11, evening)
+- Motion QC: `pipeline.episode_timeline()` retimes scenes to measured narration, then re-runs the style's
+  `ensure_motion_density`; the QC handler measures those same rendered scenes (it measured the un-retimed storyboard
+  before). B1 density fills gaps over 2.2 s (`SAFETY` 0.3) because compiled motion counts gesture easing as still.
+- `shorts_layout` (every style, fmt short) now runs *before* motion density and: drops >4-word texts; moves props
+  parked on a figure 0.24 to the side (furniture exempt); gives each scene an expression-matched pose (never the same
+  twice in a row); frames with shots instead of `camera.zoom` (the runtime keyed camera.zoom at t=0, turning push-ins
+  into pull-outs): wide 1.4 for every scene, plus a 2.0 close-up halfway through every other scene, with scene keywords
+  ended at the cut.
+- B1 Shorts captions 84 px (was 64). RENDERER_VERSION 1.0.9.
+- Agency: playbook rule 5 says "text" is spoken words only; `factory.stage_lines` rejects scripts that narrate stage
+  directions (2+ lines with appears/flashes/on screen/quoted UI text). MIN_WORDS 70; render floor 20 s plus a
+  narration-coverage check from timeline.json.
+- Judge on the "Sunk Cost at the Gym" re-render: 6.1 pass (match 9, clarity 8, variety 3); before: 3.25.
+- VPS: `deploy_vps.py --state` drops the `paused` flag and Windows media paths from the agency.db snapshot. The PC is
+  paused (`python -m agency pause`); the server is the only publisher.
+
+### VPS first day fixes (2026-12-11, night)
+- First VPS upload: v1796993418 "Zeigarnik Effect: Why You Can't Stop Checking" (B1, 31 s, judge 6.8) -> YouTube I918KPdcmsY, public 17:30 UTC.
+- Daily cap split: `MAX_PRODUCE_PER_DAY` (6 good) and `MAX_ATTEMPTS_PER_DAY` (12 incl. failed/rejected); skips are logged ("daily cap reached").
+- Stage-direction repair: factory rewrites only the flagged lines via `/script/revise-segment`, moves the original wording into the segment's `visual`, saves a new revision (`Factory._repair_stage`).
+- `MIN_WORDS` 60 (free models land at 57-65 words).
+- Frame sheets: judge saves its 3x4 grid to `work/data/sheets/<vid>.jpg` (last 30 kept); each upload sends it to Telegram (`telegram.send_photo`).
+- B4 density bug: a scene with no threat prop and no character stopped filling gaps (loop broke on the first empty choice). Now rotates through all choices, falls back to `prop_shake`. RENDERER_VERSION 1.0.10. Verified on rendered frames (lit and unlit empty street scenes).
+- Known: B4 medium-shot plan can crop the top of a tall prop (streetlight head) in empty scenes.
+- Measured-gap fill: `pipeline.fill_measured_gaps()` runs after `ensure_motion_density` and adds react/step_back/shrug,
+  prop_shake/prop_bounce or light_move inside any window the compiled-motion QC still measures as still (planned
+  prop_state/glow events do not register). RENDERER_VERSION 1.0.10. Verified on the 3 failed B4 projects.
+- Audience: English only, mainly US (`playbook.AUDIENCE_RULES`, research `regionCode=US` + `research.is_english`,
+  US prime-time slots 16:00/20:00/00:30 UTC). Cap counts from `CAP_COUNTS_FROM` (VPS go-live). Daily Telegram report
+  shows results only (no raw error lists).
+
+### Agency-first plan and model upgrade (2026-12-11, late)
+- `docs/AGENCY_PLAN.md` replaces the fixed style-phase order: work is chosen by income impact; styles are a catalogue.
+- Agency now paints: `Factory._paint()` runs the painter after the storyboard for paintable styles (B4 today); any
+  failure only logs "painting skipped" and the hand-built background renders. Modal token moved to keyring and
+  pushed to the VPS; Modal cap $26 (studio project retired). Test: `test_painting_step_never_blocks_a_video`.
+- `backend/painting/kaggle_painter.py`: free Kaggle T4 batch painter (push private kernel with base64 JSON jobs, poll,
+  download PNGs, pause until Saturday when the weekly quota is used). Kaggle auth is Bearer (KGAT token), live-checked.
+  Not in the painter order yet: model template pending the bake-off; this week's 30 h quota was already used.
+- Image bake-off on Modal (same 6 prompts, seed 7): FLUX.2 klein (baseline) vs FLUX.3 image klein vs Qwen-Image-2.1
+  Lightning (4 step) vs MiniMax-H3-Image (H200). Result: see decisions log in AGENCY_PLAN.md.
+- Bake-off result (frames in the scratchpad, decisions in AGENCY_PLAN.md): MiniMax-H3-Image first (own monthly share
+  `painter.h3_cap_usd_month` $18), Qwen-Image-2.1 Lightning second, Cloudflare third. Painter app v4 on Modal has two
+  classes (`PainterH3` on H200, `Painter` Qwen on L40S, tiled VAE for 1152x2048); `modal_client.paint(model=...)`;
+  `budget.best_model()`; per-model ledger keys `YYYY-MM:<model>`. Modal rates refreshed (L40S 1.99, H200 4.99).
+- Paint prompts never name people (kit `scrub()` + positive "deserted" wording); `painting/picture_check.py` asks free
+  Gemini vision "person/text?" per painting; rejected ones get one repaint on a new seed, then the next painter.
+- Viewpoints: `service.views_for()` gives a place up to 3 views (`key~1`, `key~2`, painted from the main view);
+  `attach()` alternates them over the place's scenes.
+- B4 Shorts captions 88 px with a 7 px outline (was 60/4), headline 100 px; B4 `head_min` 0.27 keeps faces below the
+  caption band. RENDERER_VERSION 1.0.11.
+- Prop states are numbers: `PropPlacement._numeric_state` turns model words into 1.0/0.0 (a phone "glowing_coral"
+  screen crashed a B4 render). Ticks close rows left in "producing" by a restart.

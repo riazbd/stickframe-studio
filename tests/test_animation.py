@@ -1,0 +1,47 @@
+"""Animation runtime: an explicit transform keyframe moves a character and a prop."""
+import pytest
+
+from backend.animation.scene_runtime import SceneRuntime
+from backend.storyboard.builder import build_rule_based
+from backend.styles.registry import get_style
+from tests.test_content import DOC
+
+W, H = 1080, 1920
+
+
+@pytest.mark.parametrize("style", ["B1", "B4"])
+def test_transform_keyframe(style):
+    sc = build_rule_based(DOC, style, "short")["storyboard"]["scenes"][1]
+    ref = sc["characters"][0]["ref"]
+    sc["animation_events"] = [e for e in sc.get("animation_events", []) if e.get("target") != ref]
+    sc["animation_events"].append({"action": "transform", "target": ref, "start": 0.5, "end": 1.5, "params": {"x": 0.7, "opacity": 0.5}})
+    rt = SceneRuntime(sc, get_style(style), "short", W, H)
+    end = next(c for c in rt.frame(min(sc["duration"] - 0.05, 2.0)).characters if c.ref == ref)
+    start = next(c for c in rt.frame(0.1).characters if c.ref == ref)
+    assert abs(end.x / W - 0.7) < 0.01
+    assert abs(end.opacity - 0.5) < 0.01 and start.opacity > 0.9
+
+
+@pytest.mark.parametrize("fmt", ["short", "long"])
+def test_b4_shots_keep_face_above_captions(fmt):
+    """Regression: close shots that framed a light pushed the lead's face into the caption band."""
+    from backend.styles.b4.camera_rules import GEOMETRY, _head_of, _screen_y, plan_shots
+    g = GEOMETRY[fmt]
+    sc = {"duration": 8.0, "camera": {"move": "static"},
+          "characters": [{"ref": "hero", "character_id": "b4_rowan", "x": 0.4, "scale": 1.0}],
+          "props": [{"ref": "p1", "prop_id": "door", "x": 0.66}],
+          "lights": [{"ref": "key", "x": 0.2, "y": 0.25}],
+          "animation_events": [{"action": "prop_state", "target": "p1", "start": 2.2},
+                               {"action": "light_move", "target": "key", "start": 4.6},
+                               {"action": "look", "target": "hero", "start": 6.4}]}
+    hy = _head_of(sc["characters"][0], g)[1]
+    for sh in plan_shots(sc, fmt)["shots"]:
+        y = _screen_y(hy, sh["focus_y"], sh["zoom"])
+        assert g["head_min"] - 1e-3 <= y <= g["head_max"] + 1e-3, (sh, y)
+
+
+def test_storyboard_keywords_match_whole_words():
+    from backend.storyboard.builder import PROP_KEYWORDS, _pick
+    assert _pick("Grab the flashlight, but do not turn it on.", PROP_KEYWORDS) == "flashlight"
+    assert _pick("It happened three times.", PROP_KEYWORDS) is None
+    assert _pick("The lights went out.", PROP_KEYWORDS) == "lamp"

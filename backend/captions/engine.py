@@ -1,0 +1,259 @@
+"""Caption engine: word timing, phrase grouping, SRT/VTT export and burned-in rendering.
+
+Word timing uses the measured narration audio when available: detected silences are skipped
+and words are distributed over the remaining speech time by syllable weight (with pause
+weight for punctuation). Without audio it falls back to the segment's estimated duration and
+says so in the cue's `timing` field.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from ..audio import audio_io
+from ..audio.narration import strip_tags, syllables
+from ..rendering.canvas import rgb
+from ..rendering.text import get_font, missing_glyphs, paste_scaled, render_text_block, wrap_balanced
+
+PUNCT_W = {",": 0.9, ";": 1.1, ":": 1.1, ".": 1.6, "!": 1.6, "?": 1.7}
+
+
+@dataclass
+class Word:
+    text: str
+    start: float
+    end: float
+
+
+@dataclass
+class Cue:
+    start: float
+    end: float
+    text: str
+    words: list[Word] = field(default_factory=list)
+    segment_id: str | None = None
+    timing: str = "audio"  # audio | estimate | manual
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["start"], d["end"] = round(self.start, 3), round(self.end, 3)
+        return d
+
+
+def word_timings(text: str, duration: float, audio: np.ndarray | None = None, offset: float = 0.0) -> tuple[list[Word], str]:
+    words = strip_tags(text).split()
+    if not words or duration <= 0:
+        return [], "estimate"
+    weights = []
+    for w in words:
+        weights.append(max(1, syllables(w)) + 0.35)
+    pause_after = [PUNCT_W.get(w[-1], 0.0) for w in words]
+    # speech intervals (seconds within the segment)
+    speech: list[tuple[float, float]]
+    mode = "estimate"
+    if audio is not None and len(audio) > 0:
+        mode = "audio"
+        sil = audio_io.find_silences(audio, audio_io.SR, -40.0, 0.16, 0.01)
+        a, b = audio_io.speech_bounds(audio, audio_io.SR, -42.0)
+        speech, cur = [], a
+        for s0, s1 in sil:
+            if s1 <= a or s0 >= b:
+                continue
+            if s0 > cur:
+                speech.append((cur, s0))
+            cur = max(cur, s1)
+        if b > cur:
+            speech.append((cur, b))
+        if not speech:
+            speech = [(0.0, duration)]
+            mode = "estimate"
+        # pauses are carried by real silences here
+        pause_after = [0.0] * len(words)
+    else:
+        speech = [(0.0, duration)]
+    total_speech = sum(e - s for s, e in speech)
+    total_w = sum(weights) + sum(pause_after)
+
+    def warp(u: float) -> float:
+        """speech-time fraction -> real segment time (skipping silences)."""
+        target = u * total_speech
+        acc = 0.0
+        for s, e in speech:
+            if acc + (e - s) >= target:
+                return s + (target - acc)
+            acc += e - s
+        return speech[-1][1]
+
+    out = []
+    cum = 0.0
+    for w, wt, pa in zip(words, weights, pause_after):
+        s = warp(cum / total_w)
+        cum += wt
+        e = warp(cum / total_w)
+        cum += pa
+        out.append(Word(w, round(offset + s, 3), round(offset + max(e, s + 0.06), 3)))
+    return out, mode
+
+
+def phrase_cues(words: list[Word], max_chars: int, max_words: int, segment_id: str | None = None, timing: str = "audio",
+                min_dur: float = 0.7, max_dur: float = 3.4) -> list[Cue]:
+    cues: list[Cue] = []
+    cur: list[Word] = []
+
+    def flush():
+        if cur:
+            cues.append(Cue(cur[0].start, cur[-1].end, " ".join(w.text for w in cur), list(cur), segment_id, timing))
+            cur.clear()
+
+    for i, w in enumerate(words):
+        if cur:
+            text_len = len(" ".join(x.text for x in cur)) + 1 + len(w.text)
+            gap = w.start - cur[-1].end
+            if text_len > max_chars or len(cur) >= max_words or gap > 0.35 or (w.end - cur[0].start) > max_dur:
+                flush()
+        cur.append(w)
+        if w.text[-1] in ".!?;:" or (w.text[-1] == "," and len(cur) >= 3):
+            flush()
+    flush()
+    # avoid one-word orphans by merging tiny trailing cues
+    merged: list[Cue] = []
+    for c in cues:
+        if merged and len(c.words) == 1 and len(merged[-1].text) + len(c.text) + 1 <= max_chars and c.start - merged[-1].end < 0.3:
+            m = merged[-1]
+            merged[-1] = Cue(m.start, c.end, m.text + " " + c.text, m.words + c.words, m.segment_id, m.timing)
+        else:
+            merged.append(c)
+    # minimum on-screen time without overlapping the next cue
+    for i, c in enumerate(merged):
+        nxt = merged[i + 1].start if i + 1 < len(merged) else None
+        end = max(c.end + 0.15, c.start + min_dur)
+        if nxt is not None:
+            end = min(end, nxt - 0.02)
+        c.end = round(max(c.end, end), 3)
+    return merged
+
+
+def limits_for(fmt: str) -> tuple[int, int]:
+    return (30, 6) if fmt == "short" else (48, 9)
+
+
+_PUNCT = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-",
+                        "\u2212": "-", "\u00a0": " ", "\u202f": " ", "\u2009": " ", "\u200b": "", "\u2018": "'",
+                        "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2026": "..."})
+
+
+def plain_punctuation(text: str) -> str:
+    """Model-written scripts carry typographic dashes/spaces that caption fonts may lack (QC fails on a missing glyph)."""
+    return str(text or "").translate(_PUNCT)
+
+
+def build_captions(placements, segments: dict[str, dict], fmt: str, disabled_ranges: list[tuple[float, float]] | None = None) -> list[Cue]:
+    """placements: timeline placements; segments: id -> {"text", "path"(processed WAV or None)}."""
+    max_chars, max_words = limits_for(fmt)
+    cues: list[Cue] = []
+    for p in placements:
+        seg = segments.get(p.segment_id) or {}
+        text = plain_punctuation(seg.get("text", ""))
+        audio = None
+        if seg.get("path") and Path(seg["path"]).exists():
+            try:
+                audio = audio_io.load_any(Path(seg["path"]))
+            except Exception:  # noqa: BLE001 - fall back to estimated timing
+                audio = None
+        words, mode = word_timings(text, p.duration, audio, p.start)
+        cues.extend(phrase_cues(words, max_chars, max_words, p.segment_id, mode))
+    if disabled_ranges:
+        cues = [c for c in cues if not any(a <= (c.start + c.end) / 2 < b for a, b in disabled_ranges)]
+    return cues
+
+
+def _ts(t: float, sep: str) -> str:
+    t = max(0.0, t)
+    h, rem = divmod(int(round(t * 1000)), 3600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
+
+
+def to_srt(cues: list[Cue]) -> str:
+    return "\n".join(f"{i}\n{_ts(c.start, ',')} --> {_ts(c.end, ',')}\n{c.text}\n" for i, c in enumerate(cues, 1))
+
+
+def to_vtt(cues: list[Cue]) -> str:
+    return "WEBVTT\n\n" + "\n".join(f"{_ts(c.start, '.')} --> {_ts(c.end, '.')}\n{c.text}\n" for c in cues)
+
+
+def parse_srt(text: str) -> list[Cue]:
+    cues = []
+    for block in re.split(r"\n\s*\n", text.strip()):
+        lines = [ln for ln in block.strip().splitlines() if ln.strip()]
+        if len(lines) < 2:
+            continue
+        tl = next((ln for ln in lines if "-->" in ln), None)
+        if not tl:
+            continue
+        a, _, b = tl.partition("-->")
+
+        def sec(s: str) -> float:
+            s = s.strip().replace(",", ".")
+            parts = s.split(":")
+            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
+        body = " ".join(lines[lines.index(tl) + 1:])
+        cues.append(Cue(sec(a), sec(b), body, [], None, "manual"))
+    return cues
+
+
+def glyph_report(cues: list[Cue], font: str) -> list[str]:
+    missing: set[str] = set()
+    for c in cues:
+        missing.update(missing_glyphs(font, c.text))
+    return sorted(missing)
+
+
+@lru_cache(maxsize=256)
+def _cue_image(text: str, font: str, weight: int | None, px: int, fill: str, outline: str | None, outline_px: int,
+               shadow: tuple[int, int] | None, shadow_rgba: tuple[int, int, int, int], max_w: int, blur: int) -> Image.Image:
+    f = get_font(font, px, weight)
+    lines = wrap_balanced(text, f, max_w, outline_px)[:3]
+    return render_text_block([(ln, f, rgb(fill) + (255,)) for ln in lines], align="center", stroke=outline_px,
+                             stroke_color=rgb(outline) if outline else (0, 0, 0), shadow=shadow, shadow_color=shadow_rgba,
+                             shadow_blur=blur, line_gap=max(2, px // 8))
+
+
+class CaptionDrawer:
+    """Burns cues into frames using the style's caption grammar."""
+
+    def __init__(self, cues: list[Cue], style, fmt: str, design_w: int, design_h: int):
+        self.cues = sorted(cues, key=lambda c: c.start)
+        self.cs = style.caption_style(fmt, design_w, design_h)
+        self.style = style
+        self.dw = design_w
+        self._starts = [c.start for c in self.cues]
+
+    def active(self, t: float) -> Cue | None:
+        import bisect
+        i = bisect.bisect_right(self._starts, t) - 1
+        if 0 <= i < len(self.cues) and self.cues[i].start <= t < self.cues[i].end:
+            return self.cues[i]
+        return None
+
+    def __call__(self, img: Image.Image, t: float, ctx) -> None:
+        cue = self.active(t)
+        if cue is None:
+            return
+        if self.style.draw_caption(img, cue.text, t, ctx):
+            return
+        s = img.width / self.dw
+        cs = self.cs
+        px = max(8, int(cs.size * s))
+        sh = (int(round(cs.shadow[0] * s)), int(round(cs.shadow[1] * s))) if cs.shadow else None
+        im = _cue_image(cue.text, cs.font, cs.weight, px, cs.fill, cs.outline, max(0, int(round(cs.outline_w * s))), sh,
+                        tuple(cs.shadow_color), int(cs.max_width * s), int(round(cs.shadow_blur * s)))
+        fade_in = min(1.0, (t - cue.start) / 0.08)
+        fade_out = min(1.0, (cue.end - t) / 0.08)
+        paste_scaled(img, im, img.width / 2, cs.y * s, 1.0, max(0.0, min(fade_in, fade_out)), 1.0)

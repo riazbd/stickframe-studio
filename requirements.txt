@@ -1,0 +1,15 @@
+# StickFrame Studio runtime dependencies (Python 3.11+, tested on 3.12, Windows CPU)
+fastapi==0.166.0
+uvicorn==0.56.0
+python-multipart==0.0.34
+pydantic==2.14.4
+SQLAlchemy==2.1.10
+httpx==0.29.0
+keyring==25.7.0
+google-genai==3.8.0
+kokoro-onnx==0.6.1  # local narration fallback; model files via scripts/get_kokoro.py (phonemizer/espeak-ng are GPL-3.0)
+numpy==2.5.5
+pillow==13.0.0
+aggdraw==1.5.0
+opencv-python-headless==5.1.0.95
+modal==1.6.3

@@ -1,0 +1,196 @@
+"""Decides what to make next and learns from the numbers.
+
+- pick_niche: explore every testing niche until it has a fair sample, then exploit by weight.
+- score: one number per video from views, retention and subscribers, measured at a comparable age.
+- review (weekly): re-weights niches, kills clear losers, asks the free LLM for concrete lessons from the best and
+  worst videos, and may open a new niche to test. Lessons go into every future script.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+import time
+
+from . import db, playbook, research
+from .factory import Factory
+
+
+def ensure_niches() -> None:
+    if db.rows("SELECT id FROM niches LIMIT 1"):
+        return
+    for n in playbook.NICHES:
+        db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (n["id"], n["name"], n["style"], n["pillar"], n["audience"], n["topic"],
+                                                     n["direction"], json.dumps(n["queries"]), "testing", 1.0, time.time()))
+    db.log("strategy", f"Started niche portfolio: {', '.join(n['name'] for n in playbook.NICHES)}")
+
+
+def niches(active_only: bool = True) -> list[dict]:
+    out = []
+    for n in db.rows("SELECT * FROM niches"):
+        n["queries"] = json.loads(n["queries"] or "[]")
+        if not active_only or n["status"] != "killed":
+            out.append(n)
+    return out
+
+
+def _count(niche_id: str, statuses: tuple) -> int:
+    q = ",".join("?" * len(statuses))
+    return db.rows(f"SELECT COUNT(*) n FROM videos WHERE niche=? AND status IN ({q})", (niche_id, *statuses))[0]["n"]
+
+
+def pick_niche() -> dict:
+    act = niches()
+    # Exploration: any niche without a fair sample yet gets the slot, least-sampled first.
+    under = [(n, _count(n["id"], ("published", "scheduled", "ready", "producing"))) for n in act if n["status"] == "testing"]
+    under = [(n, c) for n, c in under if c < playbook.MIN_SAMPLE_PER_NICHE]
+    if under:
+        return min(under, key=lambda t: t[1])[0]
+    total = sum(max(n["weight"], 0.05) for n in act)
+    r = random.uniform(0, total)
+    for n in act:
+        r -= max(n["weight"], 0.05)
+        if r <= 0:
+            return n
+    return act[-1]
+
+
+def notes_for(niche: dict) -> str:
+    lessons = db.kv_get("lessons", []) or []
+    hot = research.inspiration(niche["id"])
+    parts = [playbook.SHORTS_RULES, playbook.AUDIENCE_RULES, f"NICHE DIRECTION: {niche['direction']}"]
+    if lessons:
+        parts.append("LESSONS FROM OUR OWN ANALYTICS (highest priority):\n- " + "\n- ".join(lessons[:8]))
+    fixes = [f.split("] ", 1)[-1] for f in (db.kv_get("judge_fixes", []) or []) if f.startswith(f"[{niche['id']}]")]
+    if fixes:
+        parts.append("VISUAL EDITOR FEEDBACK ON OUR LAST VIDEOS (fix these):\n- " + "\n- ".join(fixes[-5:]))
+    made = [r["title"] for r in db.rows("SELECT title FROM videos WHERE niche=? AND title IS NOT NULL "
+                                        "ORDER BY created_at DESC LIMIT 25", (niche["id"],))]
+    if made:
+        parts.append("ALREADY MADE - pick a clearly different topic and effect:\n- " + "\n- ".join(t[:80] for t in made))
+    if hot:
+        parts.append("Titles getting views in this niche right now (for angle inspiration only, never copy):\n- " +
+                     "\n- ".join(t[:90] for t in hot))
+    return "\n\n".join(parts)
+
+
+def storyboard_notes_for(niche: dict) -> str:
+    parts = [playbook.STORYBOARD_RULES]
+    fixes = [f.split("] ", 1)[-1] for f in (db.kv_get("judge_fixes", []) or []) if f.startswith(f"[{niche['id']}]")]
+    if fixes:
+        parts.append("EDITOR FEEDBACK ON OUR LAST VIDEOS (fix these):\n- " + "\n- ".join(fixes[-5:]))
+    return "\n\n".join(parts)
+
+
+def latest_snapshot(vid: str) -> dict | None:
+    r = db.rows("SELECT * FROM snapshots WHERE video_id=? ORDER BY taken_at DESC LIMIT 1", (vid,))
+    return r[0] if r else None
+
+
+def score(snap: dict | None) -> float | None:
+    """~0-10. Views dominate (log scale), retention and subscribers break ties."""
+    if not snap:
+        return None
+    v = math.log10(max(snap["views"] or 0, 1) + 1) * 2.5            # 100 views ~5, 10k ~10
+    ret = min((snap["avg_pct"] or 0) / 100.0, 1.5) * 2.0            # 75% watched -> 1.5, loops > 100%
+    subs = min((snap["subs"] or 0) / max(snap["views"] or 1, 1) * 1000, 3.0)
+    return round(v + ret + subs, 2)
+
+
+def performance(min_age_h: float = 48) -> list[dict]:
+    cutoff = time.time() - min_age_h * 3600
+    out = []
+    for v in db.rows("SELECT * FROM videos WHERE status='published' AND publish_at < ?", (cutoff,)):
+        s = latest_snapshot(v["id"])
+        sc = score(s)
+        if sc is not None:
+            out.append({**v, "snap": s, "score": sc})
+    return out
+
+
+def review(factory: Factory) -> str:
+    """Weekly: re-weight niches, kill losers, learn lessons, maybe open a new niche. Returns a report."""
+    perf = performance()
+    lines = []
+    by_niche: dict[str, list[float]] = {}
+    for p in perf:
+        by_niche.setdefault(p["niche"], []).append(p["score"])
+    act = niches()
+    if by_niche:
+        best = max(sum(s) / len(s) for s in by_niche.values())
+        for n in act:
+            s = by_niche.get(n["id"])
+            if not s:
+                continue
+            avg = sum(s) / len(s)
+            w = round(math.exp((avg - best) / 1.5), 3)           # best niche 1.0; 3 points behind ~0.14
+            status = n["status"]
+            if len(s) >= playbook.MIN_SAMPLE_PER_NICHE:
+                status = "killed" if avg < best - 2.5 else ("winner" if avg >= best - 0.01 else "testing")
+            db.execute("UPDATE niches SET weight=?, status=? WHERE id=?", (w, status, n["id"]))
+            lines.append(f"{n['name']}: {len(s)} videos, score {avg:.1f} -> weight {w}, {status}")
+    lessons = _learn(factory, perf)
+    if lessons:
+        lines.append("New lessons:\n- " + "\n- ".join(lessons))
+    if any(n["status"] == "killed" for n in niches(False)) and len(niches()) < 3:
+        new = _new_niche(factory)
+        if new:
+            lines.append(f"Opened a new niche to test: {new}")
+    rep = "\n".join(lines) or "Not enough data yet (videos need ~48 h before they are judged)."
+    db.log("review", rep)
+    return rep
+
+
+def _learn(factory: Factory, perf: list[dict]) -> list[str]:
+    if len(perf) < 6:
+        return []
+    perf.sort(key=lambda p: p["score"], reverse=True)
+
+    def row(p):
+        idea = json.loads(p["idea"] or "{}")
+        s = p["snap"]
+        return {"niche": p["niche"], "title": p["title"], "hook": idea.get("hook"), "views": s["views"],
+                "avg_view_pct": s["avg_pct"], "subs": s["subs"]}
+    prompt = ("You are the growth analyst of a faceless animated YouTube Shorts channel. Below are our best and worst "
+              "videos with real analytics. Find the patterns that explain the difference (hook type, topic, title, "
+              "emotion, length). Return ONLY JSON: {\"lessons\": [\"5 short, concrete, actionable rules for the next "
+              "scripts and titles, each under 25 words\"]}\n\nBEST:\n" + json.dumps([row(p) for p in perf[:5]], ensure_ascii=False) +
+              "\n\nWORST:\n" + json.dumps([row(p) for p in perf[-5:]], ensure_ascii=False) +
+              "\n\nPrevious lessons (keep the ones still supported):\n" + json.dumps(db.kv_get("lessons", []), ensure_ascii=False))
+    try:
+        data = factory.ask_json(prompt, 900)
+        lessons = [str(x)[:200] for x in data.get("lessons", []) if str(x).strip()][:8]
+    except Exception as e:  # untrusted model output or provider outage: keep the old lessons
+        db.log("review", f"lesson step skipped: {e}")
+        return []
+    if lessons:
+        db.kv_set("lessons", lessons)
+    return lessons
+
+
+def _new_niche(factory: Factory) -> str | None:
+    styles = factory.styles_ready()
+    tried = [n["name"] for n in niches(False)]
+    prompt = ("Propose ONE new niche for a faceless animated English YouTube Shorts channel with high RPM and proven "
+              f"demand, that one of these animation styles can show well: {json.dumps(styles)}. Already tried: {tried}. "
+              "Return ONLY JSON: {\"id\": \"short_slug\", \"name\": \"...\", \"style\": \"style id from the list\", "
+              "\"pillar\": \"...\", \"audience\": \"...\", \"topic\": \"...\", \"direction\": \"2 sentences on what each "
+              "video does\", \"queries\": [\"3 YouTube search queries for this niche\"]}")
+    try:
+        d = factory.ask_json(prompt, 600)
+        ids = {s["id"] for s in styles}
+        if d.get("style") not in ids or not d.get("id"):
+            return None
+        nid = "".join(ch for ch in str(d["id"]).lower() if ch.isalnum() or ch == "_")[:24]
+        if not nid or db.rows("SELECT id FROM niches WHERE id=?", (nid,)):
+            return None
+        db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   (nid, str(d["name"])[:60], d["style"], str(d.get("pillar", ""))[:60], str(d.get("audience", ""))[:80],
+                    str(d.get("topic", ""))[:200], str(d.get("direction", ""))[:600],
+                    json.dumps([str(q)[:80] for q in d.get("queries", [])][:4]), "testing", 1.0, time.time()))
+        return str(d["name"])[:60]
+    except Exception as e:
+        db.log("review", f"new-niche step skipped: {e}")
+        return None
