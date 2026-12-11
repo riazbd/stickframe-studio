@@ -49,7 +49,7 @@ Don't run `scripts/deploy_vps.py`. That's the old PC route. Shipping is always a
 
 Useful commands:
 - `docker logs --tail 300 stickframe-web 2>&1`: server + agency tick log (ticks run hourly at about :02).
-- In the dev box: `pdb "select id,status,title,score,error from videos order by rowid desc limit 20"`. Via **vps**: `docker exec stickframe-web sqlite3 /work/data/agency.db "select id,status,title,score,error from videos order by id desc limit 20"`
+- In the dev box: `pdb "select id,status,fmt,title,error from videos order by rowid desc limit 20"`. Via **vps**: `docker exec stickframe-web sqlite3 /work/data/agency.db "select id,status,fmt,title,error from videos order by rowid desc limit 20"`
   (if sqlite3 isn't installed, use `python -c` with the sqlite3 module).
 - `cat /opt/projects/stickframe/app/BUILD_STATUS.md | tail -50`
 

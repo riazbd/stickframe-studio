@@ -14,6 +14,14 @@ git clean -qfdx -e frontend/node_modules
 SHA=$(git rev-parse --short HEAD)
 PREV=$(cat $D/.shipped 2>/dev/null || echo none)
 echo "== shipping $SHA ($(git log -1 --format=%s)); live before: $PREV"
+# Docs-only pushes (BUILD_STATUS.md, docs/...) don't restart production (a restart kills a running agency tick).
+if [ "$PREV" != none ] && git cat-file -e "$PREV" 2>/dev/null \
+   && [ -z "$(git diff --name-only "$PREV" HEAD | grep -vE '(\.md$|^docs/)' || true)" ]; then
+    rsync -a --exclude .git --exclude frontend/node_modules --exclude tests --include '*/' --include '*.md' --exclude '*' $D/build/ $D/app/
+    echo "$SHA" > $D/.shipped
+    echo "== docs only - production not restarted. LIVE: $SHA"
+    exit 0
+fi
 
 echo "-- UI build"
 docker run --rm --cpus 1 -v $D/build/frontend:/f -w /f node:22-alpine \

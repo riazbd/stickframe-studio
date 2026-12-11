@@ -10,7 +10,7 @@ alias pdb='sqlite3 -readonly /prod/data/agency.db'
 cat <<'TXT'
 StickFrame dev box. /src = your git clone (branch main). /work = scratch data. /prod = production data (live! read, don't write).
   t                fast tests (~30 s)          tslow   render tests (slow)
-  pdb              production agency DB (read-only), e.g.  pdb "select id,status,score,title from videos order by rowid desc limit 10"
+  pdb              production agency DB (read-only), e.g.  pdb "select id,status,fmt,title,error from videos order by rowid desc limit 10"
   git pull; ...edit...; t; git commit -am "msg"; git push   -> GitHub tests+ships it to production (watch Actions)
 Read /src/DUET.md first.
 TXT
