@@ -271,3 +271,17 @@ def test_deploys_dont_cost_attempts(agency, monkeypatch, tmp_path):
     old = time.time() - runner.HOLD_MAX_AGE - 60
     __import__("os").utime(runner.HOLD, (old, old))
     assert not runner.deploy_hold()     # a hold left behind by a crashed deploy expires
+
+
+def test_second_acting_beat_changes_the_held_pose():
+    """Judge: 'minimal pose variation'. A long Short scene gets a second held pose half way, never the same pose."""
+    from backend.storyboard.builder import second_beat
+    poses = {"stand", "talk", "think", "lean_in", "shrug", "point", "slump", "cower", "freeze"}
+    sc = {"duration": 5.0, "characters": [{"ref": "a", "pose": "think", "expression": "neutral"}], "animation_events": []}
+    second_beat(sc, poses, index=0)
+    beat = [e for e in sc["animation_events"] if e["id"].startswith("beat_")]
+    assert len(beat) == 1 and beat[0]["action"] != "think" and beat[0]["params"]["hold"] and 2.0 < beat[0]["start"] < 3.0
+    second_beat(sc, poses, index=1)          # the scene already acts in its second half: nothing added
+    assert len(sc["animation_events"]) == 1
+    short = {"duration": 2.0, "characters": [{"ref": "a"}], "animation_events": []}
+    assert not second_beat(short, poses)["animation_events"]

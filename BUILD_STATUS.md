@@ -397,3 +397,12 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   line shrinks the lettering instead of running off the frame.
 - B1 lettering has a thin paper halo, so ink stays readable over painted scenery and drawn lines behind it.
 - RENDERER_VERSION 1.0.13. Test `test_scene_text_near_the_edge_stays_in_frame` (B1, B4). Fast 113 passed, slow 2 passed.
+
+### Second acting beat (2026-12-11, Claude Duet)
+- Judge complaint: "minimal pose variation". A Short scene of 3 s or more whose lead has no body action in its
+  second half now gets `builder.second_beat()`: half way through, the lead moves into a second held pose that fits the
+  expression (BEAT_POSES), never the pose it started in.
+- Scene runtime: a pose action with `hold` becomes the character's rest pose, so later gestures return to it instead of
+  snapping back to the first pose.
+- RENDERER_VERSION 1.0.14. Test `test_second_acting_beat_changes_the_held_pose`. Fast 114 passed, slow 2 passed; motion
+  QC re-run on 126 retimed B1 and B4 scenes: 0 failures. Checked on B1 and B4 contact sheets.

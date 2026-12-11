@@ -409,6 +409,45 @@ SHORTS_POSES = {
     "determined": ["determined", "point"], "confused": ["shrug", "think"], "thinking": ["think"],
     "embarrassed": ["slump", "shrug"], "proud": ["celebrate", "determined"], "smug": ["shrug", "point"],
 }
+# Second acting beat: a Short's scene that holds one pose for its whole length reads as a still picture in the
+# judge's frame grid. Half way through, the lead moves into a second held pose that fits the feeling.
+BEAT_POSES = {
+    "neutral": ["think", "lean_in", "shrug", "point", "talk"], "curious": ["think", "lean_in", "point"],
+    "happy": ["celebrate", "talk", "point"], "excited": ["celebrate", "point", "talk"], "sad": ["slump", "think"],
+    "exhausted": ["slump"], "tired": ["slump", "think"], "shocked": ["freeze", "cower"], "surprised": ["freeze", "lean_in"],
+    "afraid": ["cower", "freeze"], "scared": ["cower", "freeze"], "worried": ["think", "freeze", "cower"],
+    "angry": ["determined", "point"], "determined": ["determined", "point"], "confused": ["shrug", "think"],
+    "thinking": ["think", "lean_in"], "embarrassed": ["shrug", "slump"], "proud": ["celebrate", "determined"],
+    "smug": ["shrug", "lean_in"],
+}
+BEAT_MIN_SCENE = 3.0
+_BODY_ACTIONS = {"sit", "stand", "think", "shrug", "cower", "slump", "lean_in", "freeze", "determined", "talk", "point",
+                 "celebrate", "embrace", "jump", "fall", "walk_to", "run_to", "enter", "exit", "step_back"}
+
+
+def second_beat(scene: dict, poses: set | None, index: int = 0) -> dict:
+    """Give the lead a second held pose half way through a scene that has no body action of its own there."""
+    if poses is None:
+        return scene
+    dur = float(scene.get("duration") or 0)
+    lead = next((c for c in scene.get("characters", []) if c.get("visible", True)), None)
+    if lead is None or dur < BEAT_MIN_SCENE:
+        return scene
+    evs = scene.setdefault("animation_events", [])
+    if any(e.get("target") == lead.get("ref") and e.get("action") in _BODY_ACTIONS and float(e.get("start", 0)) >= dur * 0.35
+           for e in evs):
+        return scene
+    cur = lead.get("pose", "stand")
+    options = [p for p in BEAT_POSES.get(str(lead.get("expression", "neutral")), BEAT_POSES["neutral"]) if p in poses and p != cur]
+    if not options:
+        return scene
+    evs.append({"id": f"beat_{len(evs)}", "action": options[index % len(options)], "target": lead["ref"],
+                "start": round(dur * 0.52, 2), "duration": 0.6, "params": {"hold": True}, "ease": "ease_in_out",
+                "intent": "auto: second acting beat"})
+    evs.sort(key=lambda e: e.get("start", 0))
+    return scene
+
+
 SHORTS_PROP_FIXTURES = {"chair", "table", "bed", "door", "window", "tree", "house", "car", "lamp", "sofa", "couch",
                         "desk", "bench", "stool", "bus"}  # furniture/scenery a figure may stand at or sit on
 
@@ -520,6 +559,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
             shorts_layout(sc, st.ground_y(fmt), index=i, poses=poses, prev_pose=prev_pose)
             first = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
             prev_pose = first.get("pose") if first else prev_pose
+            second_beat(sc, poses, index=i)
         st.ensure_motion_density(sc, fmt)
     st.finish_film(scenes, fmt)
     model = validate(sb)

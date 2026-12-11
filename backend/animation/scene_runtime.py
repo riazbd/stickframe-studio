@@ -590,6 +590,8 @@ class SceneRuntime:
                     other.poses.move(t0 + d * 0.2, t0 + d * 0.5, pose("embrace"), "ease_out")
                 if a in ("think", "shrug", "lean_in", "point", "talk", "determined") and not p.get("hold", False) and d < self.dur - t0 - 0.5:
                     ch.poses.move(t1, min(self.dur, t1 + 0.4), stand, "ease_in_out")
+                elif p.get("hold") and name in poses and a != "embrace":
+                    ch.base_pose_name = name  # a held pose is the new rest pose: later gestures return to it
                 if a == "talk":
                     ch.overlays.append(Overlay(t0, t1, "talk"))
             elif a == "turn":
