@@ -47,7 +47,12 @@ jobs:
           printf 'Host timeline-vps\n  HostName %s\n  User root\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n' "${{ secrets.VPS_HOST }}" > ~/.ssh/config
       - name: deploy (code only; secrets stay on the VPS)
         run: python scripts/deploy_vps.py
-      - name: health
+      - name: health (fails the run if the server doesn't answer within 2 minutes)
         run: |
-          sleep 25
-          ssh timeline-vps "docker ps --filter name=stickframe-web --format '{{.Names}} {{.Status}}'; docker logs --tail 30 stickframe-web 2>&1"
+          for i in $(seq 1 24); do
+            sleep 5
+            if ssh timeline-vps "docker exec stickframe-web python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/api/health',timeout=5)\"" 2>/dev/null; then
+              echo "server healthy"; ssh timeline-vps "docker logs --tail 15 stickframe-web 2>&1"; exit 0
+            fi
+          done
+          echo "SERVER NOT HEALTHY"; ssh timeline-vps "docker ps -a --filter name=stickframe-web; docker logs --tail 80 stickframe-web 2>&1"; exit 1
