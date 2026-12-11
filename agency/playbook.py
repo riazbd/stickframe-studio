@@ -77,4 +77,5 @@ MAX_PRODUCE_PER_TICK = 1    # one render per hourly tick keeps the server light
 MAX_PRODUCE_PER_DAY = 6     # good videos per day
 MAX_ATTEMPTS_PER_DAY = 12   # every attempt incl. rejected/failed: caps free-API use
 CAP_COUNTS_FROM = 1796992000  # VPS go-live (2026-12-11 12:26 UTC): earlier rows were PC test runs
+LIMITS_RESET_AT = 1797020216  # owner asked to reset the daily limits (2026-12-11 20:17 UTC): earlier attempts don't count
 MIN_SAMPLE_PER_NICHE = 12   # published videos before a niche can be judged

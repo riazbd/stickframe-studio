@@ -127,7 +127,7 @@ def attempts_today() -> dict:
     not the idea's, so it doesn't use up one of the day's attempts."""
     return db.rows("SELECT COUNT(*) n, SUM(status NOT IN ('failed','rejected')) good FROM videos WHERE created_at > ? "
                    "AND NOT (status='failed' AND COALESCE(error,'') LIKE 'interrupted%')",
-                   (max(time.time() - 86400, playbook.CAP_COUNTS_FROM),))[0]
+                   (max(time.time() - 86400, playbook.CAP_COUNTS_FROM, getattr(playbook, "LIMITS_RESET_AT", 0)),))[0]
 
 
 def produce_one(f: Factory) -> dict | None:

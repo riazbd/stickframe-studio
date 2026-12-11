@@ -443,3 +443,7 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - The check now flags only screen language ("appears", "cut to", "zoom in", "on screen", "thought bubble", "screen
   shows", a line in brackets). "Research shows", "the feeling fades" and a quoted rule are speech again.
 - Agency code only. Test `test_stage_direction_narration_is_detected` extended. Fast 124 passed.
+
+### Daily limits reset on the owner's request (2026-12-11 20:17 UTC, Claude Duet)
+- `playbook.LIMITS_RESET_AT`: attempts and good videos made before it don't count toward the 12-attempt / 6-good
+  daily caps. The caps themselves are unchanged; publishing still uses the fixed slots. Revert this commit to undo.
