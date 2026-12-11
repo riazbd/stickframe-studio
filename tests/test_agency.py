@@ -252,3 +252,22 @@ def test_niche_failing_the_judge_gets_only_a_small_share(agency, monkeypatch):
     # one pass among the last three ends the failing state
     db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", ("p1", "rules", "ready", t + 10))
     assert not strategist.judge_failing("rules")
+
+
+def test_deploys_dont_cost_attempts(agency, monkeypatch, tmp_path):
+    """Deploys cut off videos mid-render; those must not use the day's attempts, and a waiting deploy stops new ones."""
+    db, _, _, runner = agency
+    t = time.time()
+    db.execute("INSERT INTO videos (id,niche,status,error,created_at) VALUES (?,?,?,?,?)",
+               ("a", "psych", "failed", "interrupted (server restart)", t))
+    db.execute("INSERT INTO videos (id,niche,status,error,created_at) VALUES (?,?,?,?,?)", ("b", "psych", "failed", "final render failed QC", t))
+    db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", ("c", "psych", "ready", t))
+    day = runner.attempts_today()
+    assert day["n"] == 2 and day["good"] == 1
+    monkeypatch.setattr(runner, "HOLD", tmp_path / "agency.hold")
+    assert not runner.deploy_hold()
+    runner.HOLD.touch()
+    assert runner.deploy_hold()
+    old = time.time() - runner.HOLD_MAX_AGE - 60
+    __import__("os").utime(runner.HOLD, (old, old))
+    assert not runner.deploy_hold()     # a hold left behind by a crashed deploy expires

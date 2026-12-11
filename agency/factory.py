@@ -233,7 +233,7 @@ class Factory:
         j = self.wait(self.post(f"/projects/{pid}/render", {"mode": "final"}), "render", 3600)
         r = j["result"]
         if not r.get("qc_passed"):
-            raise FactoryError("final render failed QC")
+            raise FactoryError("final render failed QC: " + "; ".join(r.get("qc_failed") or ["see the quality report"]))
         if (r.get("flags") or {}).get("not_for_publishing"):
             raise FactoryError("render flagged not for publishing")
         if float(r.get("duration") or 0) < MIN_SECONDS:

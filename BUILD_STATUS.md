@@ -380,3 +380,13 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - B1 face: features moved toward the centre and enlarged (eyes, brows, mouth); glasses follow.
 - RENDERER_VERSION 1.0.12. Test `test_far_arm_hidden_only_when_it_hangs_behind_the_body`. Fast suite 110 passed,
   slow renders 2 passed. Checked on contact sheets of B1 and B4 frames before and after.
+
+### Fewer wasted attempts (2026-12-11, Claude Duet)
+- On 11 December the agency used its 12 daily attempts for 2 good videos. Three were cut off by deploys (two
+  "interrupted", one missing file during the image swap); five failed motion QC (re-checked: the same storyboards pass
+  with today's code).
+- `deploy/ship.sh` now writes `work/data/agency.hold` after the tests pass and waits up to 25 min for a running tick
+  (agency.lock) before the swap. A tick that sees a fresh hold (< 2 h) measures and publishes but starts no video.
+- `runner.attempts_today()`: videos cut off by a restart or deploy no longer count toward the daily attempt cap.
+- A failed QC now names the failed checks in the video's error (render result `qc_failed`).
+- Test `test_deploys_dont_cost_attempts`. Fast suite 111 passed.

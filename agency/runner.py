@@ -19,6 +19,16 @@ from . import backup, db, judge, packaging, playbook, research, strategist, stor
 from .factory import Factory, FactoryError
 
 LOCK = db.DB_PATH.parent / "agency.lock"
+HOLD = db.DB_PATH.parent / "agency.hold"  # deploy/ship.sh puts it here while it waits to swap the server
+HOLD_MAX_AGE = 2 * 3600
+
+
+def deploy_hold() -> bool:
+    """A deploy is waiting for this tick: don't start a video it would cut off."""
+    try:
+        return time.time() - HOLD.stat().st_mtime < HOLD_MAX_AGE
+    except OSError:
+        return False
 
 
 class Busy(Exception):
@@ -110,6 +120,14 @@ def _pin(v: dict) -> None:
 def backlog() -> int:
     return db.rows("SELECT COUNT(*) n FROM videos WHERE status IN ('ready','scheduled') AND "
                    "(publish_at IS NULL OR publish_at > ?)", (time.time(),))[0]["n"]
+
+
+def attempts_today() -> dict:
+    """Attempts and good videos in the last 24 h. A video cut off by a restart or deploy is the server's fault,
+    not the idea's, so it doesn't use up one of the day's attempts."""
+    return db.rows("SELECT COUNT(*) n, SUM(status NOT IN ('failed','rejected')) good FROM videos WHERE created_at > ? "
+                   "AND NOT (status='failed' AND COALESCE(error,'') LIKE 'interrupted%')",
+                   (max(time.time() - 86400, playbook.CAP_COUNTS_FROM),))[0]
 
 
 def produce_one(f: Factory) -> dict | None:
@@ -242,6 +260,9 @@ def tick(produce: bool = True) -> None:
             db.log("tick", "paused: measuring only")
             storage.sweep()
             return
+        if produce and deploy_hold():
+            produce = False
+            db.log("tick", "a deploy is waiting: not producing this hour")
         if produce and storage.over_budget():
             produce = False
             if db.kv_get("budget_alert_day") != time.strftime("%Y-%m-%d"):
@@ -251,8 +272,7 @@ def tick(produce: bool = True) -> None:
             for _ in range(playbook.MAX_PRODUCE_PER_TICK):
                 if backlog() >= playbook.BACKLOG_TARGET:
                     break
-                day = db.rows("SELECT COUNT(*) n, SUM(status NOT IN ('failed','rejected')) good "
-                              "FROM videos WHERE created_at > ?", (max(time.time() - 86400, playbook.CAP_COUNTS_FROM),))[0]
+                day = attempts_today()
                 if (day["good"] or 0) >= playbook.MAX_PRODUCE_PER_DAY or day["n"] >= playbook.MAX_ATTEMPTS_PER_DAY:
                     db.log("tick", f"daily cap reached ({day['good'] or 0} good, {day['n']} attempts in 24h): not producing")
                     break
