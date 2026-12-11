@@ -109,7 +109,8 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
 
     def _validate(d):
         clean, notes = sanitize(d if isinstance(d, dict) else {"scenes": d}, style_id, fmt)
-        notes_holder[:] = notes
+        clean, placed = ground_places(clean, script, style_id)
+        notes_holder[:] = notes + placed
         # A storyboard that drops narration renders a 5-second video that passes every other check.
         # A few dropped segments are attached to the scene of the segment before them; most dropped -> invalid.
         order = [s["id"] for s in segs]
@@ -159,6 +160,92 @@ PLACE_NOUNS = {
     "basement": ["basement", "cellar"], "elevator": ["elevator"], "parking": ["parking", "garage"], "road": ["highway", "road"],
     "rooftop": ["rooftop"], "room": ["living room"], "stairwell": ["stairwell", "staircase"],
 }
+
+
+# ------------------------------------------------------------------ places from the narration
+# The painter paints what background.location says. Models often keep a generic template ("alley") while the narration
+# names another place ("a basement with no windows"); the judge then sees a picture that contradicts the voice.
+_DETERMINERS = r"(?:an?|the|this|that|my|his|her|their|our|your|its)"
+_QUALIFIER = (r"(?:\s+(?:with|without|that has|that had|full of)\s+[a-z0-9' -]{1,40}?"
+              r"(?=[.,;:!?]|\s+(?:and|but|where|when|as|while|until)\b|$))?")
+_STOP_BEFORE_NOUN = {"to", "into", "in", "at", "on", "of", "from", "through", "down", "up", "out", "and", "but", "was", "is",
+                     "were", "are", "had", "has", "be", "been"}
+
+
+def place_phrase(text: str, noun: str) -> str:
+    """The narration's own words for a place: 'the old basement with no windows' for noun 'basement' (at most 60
+    characters). Falls back to the noun alone."""
+    low = re.sub(r"\s+", " ", strip_tags(text or "").lower())
+    m = re.search(rf"\b({_DETERMINERS}\s+)?((?:[a-z'-]+\s+){{0,3}}?){re.escape(noun)}(?:s|es)?\b({_QUALIFIER})", low)
+    if not m:
+        return noun
+    adj = [w for w in (m.group(2) or "").split() if w]
+    while adj and adj[0] in _STOP_BEFORE_NOUN:
+        adj.pop(0)
+    if any(w in _STOP_BEFORE_NOUN for w in adj) or not m.group(1):
+        adj = []  # "the basement" stays as is; "went down basement" is not a description
+    phrase = " ".join(adj + [noun]) + (m.group(3) or "")
+    phrase = re.sub(r"[^a-z0-9 ,'&-]+", " ", phrase)
+    return re.sub(r"\s+", " ", phrase).strip()[:60].strip()
+
+
+def narration_place(text: str, templates: list[str]) -> tuple[str, str] | None:
+    """(template, location) when the narration names a place this style can show, else None."""
+    low = strip_tags(text or "").lower()
+    best = None
+    for key, words in PLACE_NOUNS.items():
+        if key not in templates:
+            continue
+        for w in words:
+            m = _word_re(w).search(low)
+            if m and (best is None or m.start() < best[0]):
+                best = (m.start(), key, w)
+    if best is None:
+        return None
+    _, key, word = best
+    return key, place_phrase(text, word)
+
+
+def ground_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str]]:
+    """Make each scene's background match the place its narration names. A scene whose narration names no place
+    keeps the model's choice. Returns (data, notes)."""
+    templates = get_style(style_id).background_templates()
+    seg_text = {s.get("id"): strip_tags(s.get("text", "")) for s in (script or {}).get("segments") or []}
+    notes = []
+    for sc in data.get("scenes") or []:
+        text = " ".join(seg_text.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        hit = narration_place(text, templates)
+        if not hit:
+            continue
+        tmpl, loc = hit
+        bg = sc.setdefault("background", {})
+        cur_loc = str(bg.get("location") or "").lower()
+        if bg.get("template") != tmpl or tmpl not in cur_loc and not any(_word_re(w).search(cur_loc) for w in PLACE_NOUNS[tmpl]):
+            notes.append(f"{sc.get('scene_id')}: place from narration -> {tmpl} ('{loc}')")
+            bg["template"] = tmpl
+            bg["location"] = loc
+        elif len(loc) > len(cur_loc) and " " in loc:
+            bg["location"] = loc  # the narration describes it better ("with no windows")
+    return data, notes
+
+
+_FILLER = {"the", "a", "an", "and", "but", "or", "of", "to", "in", "on", "at", "is", "it", "its", "was", "you", "your", "i",
+           "my", "me", "we", "they", "he", "she", "that", "this", "for", "with", "be", "are", "not", "no", "so", "just"}
+
+
+def _content_words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9']+", strip_tags(text or "").lower()) if w not in _FILLER and len(w) > 1]
+
+
+def repeats_narration(text: str, narration: str, share: float = 0.6) -> bool:
+    """True when most of an on-screen text's words are spoken in the scene (the burned captions already show them)."""
+    words = _content_words(text)
+    if not words:
+        return False
+    spoken = set(_content_words(narration))
+    return sum(1 for w in words if w in spoken) / len(words) >= share
+
+
 PROP_KEYWORDS = {
     "phone": ["phone", "call", "text", "message", "app", "scroll", "notification"], "clock": ["clock", "late", "minute", "hour", "deadline", "o'clock"],
     "door": ["door", "knock", "enter"], "lamp": ["lamp", "light"], "flashlight": ["flashlight", "torch"], "key": ["key", "lock"],
@@ -295,6 +382,7 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
                        "transition": {"type": "cut"}})
     st.rule_draft(scenes, script, fmt)  # the style's own composition rules for an offline draft
     data = {"schema_version": SCHEMA_VERSION, "style": style_id, "format": fmt, "scenes": scenes}
+    data, _ = ground_places(data, script, style_id)
     data, notes = sanitize(data, style_id, fmt)
     sb = validate(data)
     return {"storyboard": sb.model_dump(), "source": "rule-based draft", "sanitized": notes}
@@ -395,13 +483,32 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
     return scene
 
 
-def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, payoff: str | None = None) -> dict:
-    """Apply opening + motion density + shot planning; validate; measure motion. Returns new dict + report."""
+def drop_spoken_texts(scene: dict, narration: dict[str, str]) -> list[str]:
+    """Remove the scene's on-screen texts that repeat its own narration. Returns the dropped texts."""
+    spoken = " ".join(narration.get(sid, "") for sid in scene.get("narration_segment_ids") or [])
+    if not spoken.strip():
+        return []
+    keep, dropped = [], []
+    for t in scene.get("texts", []) or []:
+        (dropped if repeats_narration(str(t.get("text", "")), spoken) else keep).append(t)
+    scene["texts"] = keep
+    if scene.get("opening") and dropped and not any(str(t.get("ref", "")).startswith("open_") for t in keep):
+        scene.pop("opening")  # the poster title is gone: no scrim darkening an empty title area
+    return [str(t.get("text", "")) for t in dropped]
+
+
+def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, payoff: str | None = None,
+           narration: dict[str, str] | None = None) -> dict:
+    """Apply opening + motion density + shot planning; validate; measure motion. Returns new dict + report.
+    `narration` (segment id -> text) lets styles with `drop_spoken_text` remove texts the captions already show."""
     st = get_style(style_id)
     sb = copy.deepcopy(storyboard)
     scenes = sb["scenes"]
     if scenes and (setup or payoff):
         st.build_opening(scenes[0], fmt, setup or "", payoff or "")
+    if narration and fmt == "short" and getattr(st.traits, "drop_spoken_text", False):
+        for sc in scenes:
+            drop_spoken_texts(sc, narration)
     st.link_scenes(scenes, fmt)
     poses = getattr(st, "poses", None)
     poses = poses() if callable(poses) else poses

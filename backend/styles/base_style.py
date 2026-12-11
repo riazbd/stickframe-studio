@@ -89,6 +89,8 @@ class StyleTraits:
     variants: tuple[tuple[str, str], ...] = ()         # (id, label); the first is the default
     extra_actions: tuple[str, ...] = ()                # style-only storyboard actions it supports (schema.STYLE_ONLY_ACTIONS)
     canvas_continuation: bool = False                  # scenes may keep the previous scene's finished drawing (pen styles)
+    drop_spoken_text: bool = False                     # Shorts: drop on-screen texts that repeat the narration under them
+                                                       # (the burned captions already show it; the judge reads it as a duplicate)
 
 
 class StyleDefinition(ABC):

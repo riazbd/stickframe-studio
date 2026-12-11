@@ -239,6 +239,13 @@ class B4Style(StyleDefinition):
     def ground_y(self, fmt: str) -> float:
         return 0.70 if fmt == "short" else 0.82
 
+    def storyboard_notes(self) -> str:
+        # Judge 2026-12-11: B4 videos lost points for one place in every shot and for places that contradicted the voice.
+        return (self.info.animation_summary + " Places: take each scene's place from what its narration says (a "
+                "'basement with no windows' is a basement, never an alley). Across the video use two to four distinct "
+                "places as the story moves (for example the room, the hallway outside it, the street), switching only "
+                "where the narration allows it. On-screen text must never repeat the spoken words; the captions show them.")
+
     def build_opening(self, scene: dict, fmt: str, setup: str, payoff: str) -> dict:
         return opening_templates.apply(scene, fmt, setup, payoff)
 

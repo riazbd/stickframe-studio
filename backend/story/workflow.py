@@ -206,7 +206,9 @@ def save_storyboard(pid: str, data: dict, source: str, finish_rules: bool = True
             sc0 = latest_script(pid, approved_only=True) or latest_script(pid)
             setup = (idea.get("opening_setup") or (sc0 or {}).get("hook") or "")[:80]
             opening = (setup, idea.get("opening_payoff", ""))
-        fin = builder.finish(data, proj.style_id, proj.format, *opening)
+        sc_text = latest_script(pid, approved_only=True) or latest_script(pid) or {}
+        narration = {seg.get("id"): seg.get("text", "") for seg in ((sc_text.get("doc") or {}).get("segments") or [])}
+        fin = builder.finish(data, proj.style_id, proj.format, *opening, narration=narration)
         data, report = fin["storyboard"], fin["report"]
     else:
         data = StoryboardModel.model_validate(data).model_dump()

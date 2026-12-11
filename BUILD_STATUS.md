@@ -351,3 +351,16 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - Workflows `vps` (run a host command) and `modal-painter` (modal deploy). GitHub secrets: the VPS ssh key and the
   Modal token.
 - Lesson: git drops empty dirs; `assets/*` keep `.gitkeep` (the server's startup mkdir under /app fails without them).
+
+### B4 storytelling, part 1 (2026-12-11, Claude Duet)
+- Place follows the narration: `builder.ground_places()` runs on AI and rule storyboards. When a scene's narration names a
+  place the style has (PLACE_NOUNS), the template switches to it and `background.location` takes the narration's own
+  words ("basement with no windows"). Scenes whose narration names no place keep the model's choice.
+- Negated features are not painted: `kit.place()` turns "with no windows" into "windowless, solid bare walls all
+  round" and drops the feature from the template's stock description and from the composition sentence.
+- No repeated text in B4 Shorts: style trait `drop_spoken_text` (B4 only). `finish(..., narration=)` removes texts
+  whose words are mostly spoken in that scene (captions show them); an opening with no title left loses its scrim.
+- B4 storyboard notes ask for two to four distinct places across a video, taken from the narration.
+- Tests: `tests/test_b4_story.py` (5). Fast suite 108 passed, 1 skipped; slow renders 2 passed (run outside the VPS).
+  Judge score not measured yet: watch the next B4 videos in the tick log.
+- Still open from backlog item 1: fit figure scale and ground line to the painting's perspective.

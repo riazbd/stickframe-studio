@@ -47,6 +47,42 @@ def scrub(text: str) -> str:
     return re.sub(r"\s{2,}", " ", t).strip(" ,;")
 
 
+# "A basement with no windows": image models paint the noun they read, so a negated feature becomes a positive
+# description, and the template's stock description loses the parts that name that feature.
+_NEGATED = re.compile(r"\b(?:with\s+no|without(?:\s+any)?|no)\s+([a-z]+)", re.I)
+POSITIVE = {
+    "window": "windowless, solid bare walls all round", "light": "unlit, lit only by faint spill", "door": "solid walls with no openings",
+    "furniture": "bare and empty", "sky": "fully enclosed", "exit": "fully enclosed with solid walls",
+}
+
+
+def _singular(w: str) -> str:
+    w = w.lower()
+    return w[:-1] if w.endswith("s") and not w.endswith("ss") else w
+
+
+def negated_features(text: str) -> list[str]:
+    return [_singular(m.group(1)) for m in _NEGATED.finditer(text or "")]
+
+
+def positive_location(text: str) -> str:
+    """Rewrite negated features as positive words ('with no windows' -> 'windowless, solid bare walls all round')."""
+    def sub(m: re.Match) -> str:
+        pos = POSITIVE.get(_singular(m.group(1)))
+        return f", {pos}" if pos else ""
+    t = _NEGATED.sub(sub, text or "")
+    return re.sub(r"\s{2,}", " ", re.sub(r"\s+,", ",", t)).strip(" ,;")
+
+
+def without_features(description: str, features: list[str]) -> str:
+    """Drop the comma/'and' parts of a stock place description that name a negated feature."""
+    if not features:
+        return description
+    parts = re.split(r",\s*|\s+and\s+", description)
+    keep = [p for p in parts if not any(re.search(rf"\b{re.escape(f)}s?\b", p, re.I) for f in features)]
+    return ", ".join(keep) if keep else description
+
+
 # Other viewpoints of one place (painted from its main view as the reference), so a video does not show one picture
 # in every scene.
 VIEWS = ["now seen from the opposite end, looking back the other way, so a different wall, doors and furniture of the "
@@ -66,8 +102,10 @@ class PaintKit:
     time_words: dict[str, str] = field(default_factory=lambda: dict(TIME_WORDS))
 
     def place(self, template: str, location: str) -> str:
-        loc = scrub((location or "").strip())
-        base = self.places.get(template) or self.places.get("blank") or "an empty stage"
+        raw = scrub((location or "").strip())
+        neg = negated_features(raw)
+        loc = positive_location(raw)
+        base = without_features(self.places.get(template) or self.places.get("blank") or "an empty stage", neg)
         return f"{loc} ({base})" if loc else base
 
     def prompt(self, template: str, location: str, time_of_day: str, mood: str, portrait: bool,
@@ -86,6 +124,8 @@ class PaintKit:
             parts.append(f"It includes {', '.join(features[:6])}, standing against the walls or edges, not in the middle.")
         if mood and mood != "neutral":
             parts.append(f"Mood: {mood}.")
-        parts += [f"Palette: {self.palette}.", (self.composition_portrait if portrait else self.composition_landscape) + ".",
-                  self.extra, self.negative]
+        comp = self.composition_portrait if portrait else self.composition_landscape
+        for f in negated_features(location):  # "with no windows": the stock composition must not ask for windows either
+            comp = re.sub(rf",?\s*(?:and\s+)?\b{re.escape(f)}s?\b", "", comp, flags=re.I)
+        parts += [f"Palette: {self.palette}.", comp + ".", self.extra, self.negative]
         return " ".join(p.strip() for p in parts if p and p.strip())
