@@ -364,3 +364,9 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - Tests: `tests/test_b4_story.py` (5). Fast suite 108 passed, 1 skipped; slow renders 2 passed (run outside the VPS).
   Judge score not measured yet: watch the next B4 videos in the tick log.
 - Still open from backlog item 1: fit figure scale and ground line to the painting's perspective.
+
+### Strategist follows the judge (2026-12-11, Claude Duet)
+- Rejected videos never counted toward a niche's sample, so a niche whose style fails the judge (B4 "rules") kept
+  winning the exploration slot. `strategist.judge_failing()`: last 3 judged videos all rejected. `pick_niche()` then
+  leaves that niche out, except a 15% probe that picks it on purpose so a fix to its style still gets judged. One pass
+  ends the failing state. Test: `test_niche_failing_the_judge_gets_only_a_small_share`. Fast suite 109 passed.

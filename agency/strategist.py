@@ -40,8 +40,27 @@ def _count(niche_id: str, statuses: tuple) -> int:
     return db.rows(f"SELECT COUNT(*) n FROM videos WHERE niche=? AND status IN ({q})", (niche_id, *statuses))[0]["n"]
 
 
+JUDGE_WINDOW = 3          # a niche whose last 3 judged videos all failed the visual judge is "failing"
+FAILING_SHARE = 0.15      # a failing niche keeps a small share, so a fix to its style still gets judged
+_JUDGED = ("ready", "scheduled", "published", "rejected")
+
+
+def judge_failing(niche_id: str) -> bool:
+    """True when the niche's last JUDGE_WINDOW judged videos were all rejected by the visual judge. Rejected videos
+    never count toward a niche's sample, so without this a failing style kept the exploration slot forever."""
+    q = ",".join("?" * len(_JUDGED))
+    last = db.rows(f"SELECT status FROM videos WHERE niche=? AND status IN ({q}) ORDER BY created_at DESC LIMIT ?",
+                   (niche_id, *_JUDGED, JUDGE_WINDOW))
+    return len(last) >= JUDGE_WINDOW and all(r["status"] == "rejected" for r in last)
+
+
 def pick_niche() -> dict:
     act = niches()
+    failing = {n["id"] for n in act if judge_failing(n["id"])}
+    if failing and len(failing) < len(act):
+        if random.random() < FAILING_SHARE:  # a probe: does the failing style pass the judge yet?
+            return random.choice([n for n in act if n["id"] in failing])
+        act = [n for n in act if n["id"] not in failing]  # otherwise make what passes the judge
     # Exploration: any niche without a fair sample yet gets the slot, least-sampled first.
     under = [(n, _count(n["id"], ("published", "scheduled", "ready", "producing"))) for n in act if n["status"] == "testing"]
     under = [(n, c) for n, c in under if c < playbook.MIN_SAMPLE_PER_NICHE]

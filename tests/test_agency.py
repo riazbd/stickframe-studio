@@ -237,3 +237,18 @@ def test_stale_tick_lock_is_cleared(monkeypatch, tmp_path):
     with pytest.raises(runner.Busy):
         runner._lock()                  # live owner: still busy
     runner._unlock()
+
+
+def test_niche_failing_the_judge_gets_only_a_small_share(agency, monkeypatch):
+    db, playbook, strategist, _ = agency
+    t = time.time()
+    for i in range(3):
+        db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", (f"r{i}", "rules", "rejected", t + i))
+    assert strategist.judge_failing("rules") and not strategist.judge_failing("psych")
+    monkeypatch.setattr(strategist.random, "random", lambda: 0.5)   # the usual case: no probe
+    assert all(strategist.pick_niche()["id"] != "rules" for _ in range(20))
+    monkeypatch.setattr(strategist.random, "random", lambda: 0.05)  # a probe: the failing niche can be picked again
+    assert strategist.pick_niche()["id"] == "rules"
+    # one pass among the last three ends the failing state
+    db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", ("p1", "rules", "ready", t + 10))
+    assert not strategist.judge_failing("rules")
