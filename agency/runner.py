@@ -144,9 +144,10 @@ def watch_url(v: dict) -> str:
 
 def attempts_today() -> dict:
     """Attempts and good videos in the last 24 h. A video cut off by a restart or deploy is the server's fault,
-    not the idea's, so it doesn't use up one of the day's attempts."""
+    not the idea's, so it doesn't use up one of the day's attempts. Shorts only: long videos have their own daily
+    attempts (playbook.LONG), and two long tries used to stop the day's Shorts."""
     return db.rows("SELECT COUNT(*) n, SUM(status NOT IN ('failed','rejected')) good FROM videos WHERE created_at > ? "
-                   "AND NOT (status='failed' AND COALESCE(error,'') LIKE 'interrupted%')",
+                   "AND COALESCE(fmt,'short')='short' AND NOT (status='failed' AND COALESCE(error,'') LIKE 'interrupted%')",
                    (max(time.time() - 86400, playbook.CAP_COUNTS_FROM, getattr(playbook, "LIMITS_RESET_AT", 0)),))[0]
 
 
@@ -294,12 +295,12 @@ def tick(produce: bool = True) -> None:
                 db.kv_set("budget_alert_day", time.strftime("%Y-%m-%d"))
         if produce:
             for _ in range(playbook.MAX_PRODUCE_PER_TICK):
+                if long_due():
+                    produce_one(f, "long")  # its own slot and attempts: doesn't wait for room in the Shorts queue
+                    break
                 day = attempts_today()
                 if (day["good"] or 0) >= playbook.MAX_PRODUCE_PER_DAY or day["n"] >= playbook.MAX_ATTEMPTS_PER_DAY:
                     db.log("tick", f"daily cap reached ({day['good'] or 0} good, {day['n']} attempts in 24h): not producing")
-                    break
-                if long_due():
-                    produce_one(f, "long")  # its own slot: doesn't wait for room in the Shorts queue
                     break
                 if backlog() >= playbook.BACKLOG_TARGET:
                     break

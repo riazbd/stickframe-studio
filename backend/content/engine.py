@@ -178,8 +178,57 @@ def generate_script(style_id: str, fmt: str, idea: dict, settings: dict, previou
     prompt = _with_instructions(prompt, {"notes": settings.get("notes")})
     doc, res = _ask_json(prompt, "script", 7000 if fmt == "long" else 1600, validate=lambda d: ScriptDoc.model_validate(d),
                          use_cache=False)
+    attempts = list(res.attempts)
+    want = int(min_s * 2.4)
+    for _ in range(LONG_EXPAND_PASSES if fmt == "long" else 0):
+        have = sum(len(strip_tags(x.text).split()) for x in doc.segments)
+        if have >= want * 0.92:
+            break
+        try:
+            doc, more = expand_script(doc, want, int(max_s * 2.5), style.info.narration_direction)
+            attempts += list(more.attempts)
+        except GenerationFailed:
+            break
     checks = check_script(doc, fmt, min_s, max_s, previous_texts)
-    return {"doc": doc.model_dump(), "checks": checks, "source": res.source, "attempts": res.attempts}
+    return {"doc": doc.model_dump(), "checks": checks, "source": res.source, "attempts": attempts}
+
+
+# Free models write a long-form script at a third to a half of the asked length (2026-12-12: 200-470 words for a 650-
+# word ask, four tries in a row). Asking again gives the same; asking to grow the draft they already wrote works.
+LONG_EXPAND_PASSES = 2
+
+
+def expand_script(doc, min_words: int, max_words: int, direction: str):
+    """Grow a long script toward `min_words` by adding new lines between the existing ones. Every existing line is
+    kept word for word; lines are renumbered seg_001.. in order. Returns (ScriptDoc, ChatResult)."""
+    have = sum(len(strip_tags(x.text).split()) for x in doc.segments)
+    src = doc.model_dump()
+    prompt = (
+        f"This narration script for a long-form explainer video is {have} words; it must be {min_words}-{max_words} words.\n"
+        f"Narration style: {direction}.\n"
+        "Grow it by ADDING new segments in between the existing ones: a worked example with numbers or a scene from "
+        "everyday life, the common mistake people make, a surprising detail, a short recap before the ending. "
+        "Keep every existing segment and its text exactly as it is, in the same order. New segments use the same fields "
+        "(id, text, beat, visual, delivery); number all ids seg_001, seg_002, ... in the new order. Each segment is one or two spoken sentences.\n"
+        "Return ONLY the whole script as JSON in the same shape.\n\n" + json.dumps(src, ensure_ascii=False))
+    old_texts = [strip_tags(x.text).strip() for x in doc.segments]
+
+    def _check(d):
+        if isinstance(d, dict) and isinstance(d.get("segments"), list):
+            for k, seg in enumerate(d["segments"], start=1):
+                if isinstance(seg, dict):
+                    seg["id"] = f"seg_{k:03d}"  # models invent "seg_002a" for inserted lines
+        new = ScriptDoc.model_validate(d)
+        texts = [strip_tags(x.text).strip() for x in new.segments]
+        it = iter(texts)
+        kept = sum(1 for t in old_texts if any(t == u for u in it))  # in order, as a subsequence
+        if kept < len(old_texts) * 0.8:
+            raise ValueError("keep every existing segment, in order, word for word")
+        if sum(len(t.split()) for t in texts) <= have:
+            raise ValueError(f"the script must grow past {have} words")
+        return new
+    new, res = _ask_json(prompt, "script", 7000, validate=_check, use_cache=False)
+    return new, res
 
 
 def revise_segment(style_id: str, text: str, instruction: str) -> dict:

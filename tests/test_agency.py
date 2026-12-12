@@ -411,3 +411,15 @@ def test_long_videos_twice_a_week_in_their_own_slot(agency):
                            {"segments": []}, [], {}, fmt="long")
     assert "#shorts" not in meta["description"]
     assert runner.watch_url({"fmt": "long", "yt_id": "abc"}).endswith("watch?v=abc")
+
+
+def test_long_tries_dont_use_up_the_shorts_cap(agency):
+    """2026-12-12: two failed long tries counted in the Shorts' daily attempts and stopped the day's Shorts."""
+    db, _, _, runner = agency
+    t = time.time()
+    for i in range(2):
+        db.execute("INSERT INTO videos (id,niche,fmt,status,error,created_at) VALUES (?,?,?,?,?,?)",
+                   (f"L{i}", "money", "long", "failed", "narration missing", t - i))
+    db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", ("s1", "psych", "ready", t))
+    day = runner.attempts_today()
+    assert day["n"] == 1 and day["good"] == 1

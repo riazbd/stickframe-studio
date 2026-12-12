@@ -12,7 +12,7 @@ from ..database.db import session_scope
 from ..database.models import AudioTrack, QualityReport, RenderOutput
 from ..database.repo import get_setting, log_activity
 from ..providers import kokoro_tts
-from ..providers.base import QuotaExhausted
+from ..providers.base import QuotaExhausted, RateLimited
 from ..quality.technical import markdown_report, run_qc
 from ..rendering.pipeline import RenderRequest, render_episode, Hooks
 from ..story import projects, workflow
@@ -162,6 +162,34 @@ def paint_scenes(ctx, params):
             "notes": res.get("notes", []), "skipped": res.get("skipped")}
 
 
+TTS_RATE_WAIT_BUDGET_S = 1800.0   # a whole long video at 3 requests a minute takes about 17 minutes
+
+
+def rate_limit_pause(e: Exception) -> float:
+    """Seconds to wait before asking again: the provider's own "retry in Ns" when it gives one, plus a margin."""
+    import re
+    after = getattr(e, "retry_after", None)
+    m = re.search(r"retry in\s+([0-9.]+)\s*s", str(e), re.I)
+    if m:
+        after = float(m.group(1))
+    try:
+        after = float(after) if after is not None else 21.0
+    except (TypeError, ValueError):
+        after = 21.0
+    return min(65.0, max(3.0, after + 2.0))
+
+
+def _sleep_checked(ctx, seconds: float) -> None:
+    import time
+    end = time.monotonic() + seconds
+    while True:
+        ctx.check()  # a cancel or pause during the wait still works
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(1.0, left))
+
+
 @handler("tts_batch", "task")
 def tts_batch(ctx, params):
     from ..audio import segments_service
@@ -171,11 +199,24 @@ def tts_batch(ctx, params):
     if params.get("segment_ids"):
         segs = [s for s in segs if s["id"] in params["segment_ids"]]
     done, failed, stopped, fallback = [], [], None, None
+    waited = 0.0
     for i, sg in enumerate(segs):
         ctx.check()
         ctx.progress("tts", i / max(1, len(segs)), f"{sg['segment_key']} ({i + 1}/{len(segs)})")
         try:
-            info = segments_service.generate(pid, sg["id"], params.get("voice"), params.get("model"))
+            # Gemini's free tier allows a few requests a minute: a long video's 50 lines hit that limit at line 6
+            # and every later line failed. Wait out the minute and ask again; past the budget, Kokoro voices it all.
+            while True:
+                try:
+                    info = segments_service.generate(pid, sg["id"], params.get("voice"), params.get("model"))
+                    break
+                except RateLimited as e:
+                    pause = rate_limit_pause(e)
+                    if waited + pause > TTS_RATE_WAIT_BUDGET_S:
+                        raise QuotaExhausted(f"Gemini kept rate-limiting after {waited:.0f}s of waiting: {str(e)[:120]}") from e
+                    ctx.progress("tts", i / max(1, len(segs)), f"{sg['segment_key']}: waiting {pause:.0f}s for the voice's per-minute limit")
+                    _sleep_checked(ctx, pause)
+                    waited += pause
             done.append({"segment": sg["segment_key"], "duration": info["duration"], "issues": info["issues"]})
         except QuotaExhausted as e:
             if kokoro_tts.enabled() and kokoro_tts.status()["ready"]:

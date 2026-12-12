@@ -100,7 +100,7 @@ LONG = {
     "slot_utc": "17:00",
     "ask_min_s": 420, "ask_max_s": 560,   # models write ~20% under the asked length: lands at about 6-8 minutes
     "min_words": 650,            # under ~4.5 minutes it is not a long video
-    "attempts_per_day": 2,
+    "attempts_per_day": 3,
     "gap_days": 2.5,             # a good long video in this window means the next one isn't due yet
 }
 

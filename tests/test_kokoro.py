@@ -128,3 +128,45 @@ def test_gemini_not_asked_again_after_its_daily_quota(client):
     finally:
         with session_scope() as s:
             s.execute(delete(ProviderUsage).where(ProviderUsage.provider_id == "gemini", ProviderUsage.status_code == 429))
+
+
+def test_per_minute_limit_waits_and_keeps_gemini(client, monkeypatch):
+    """Gemini's free tier allows 3 requests a minute: a long video failed every line after the sixth. The batch waits
+    the minute out and asks again, and the video keeps one Gemini voice."""
+    from backend.jobs import handlers
+    from backend.providers.base import RateLimited
+    state = {"n": 0, "slept": []}
+
+    def gem(self, text, voice, model=None, delivery=None, **kw):
+        state["n"] += 1
+        if state["n"] % 2 == 0:
+            raise RateLimited("Gemini rate limit: 429 limit: 3 requests per minute. Please retry in 18s.", provider="gemini")
+        return {"wav": _wav(text), "model": "gemini-3.8-flash-tts", "voice": voice, "latency_ms": 1, "mime": "audio/wav"}
+
+    monkeypatch.setattr(gemini_tts.GeminiTTS, "synthesize", gem)
+    monkeypatch.setattr(handlers, "_sleep_checked", lambda ctx, s: state["slept"].append(s))
+    c = client
+    import copy
+    doc = copy.deepcopy(SCRIPTS["tea"])  # a script of its own: the originality check refuses a second copy of "tea"
+    lines = ["Owls turn their heads almost all the way round.", "Their eyes are fixed tubes, so the neck does the looking.",
+             "Extra blood pools in the neck to keep the brain fed.", "Special bones let the arteries bend without pinching.",
+             "So a full twist costs an owl nothing at all.", "Follow for more animal engineering."]
+    for seg, line in zip(doc["segments"], lines):
+        seg["text"] = line
+    doc["title"], doc["hook"] = "Owl necks", lines[0]
+    pid = ok(c.post("/api/projects", json={"name": "Rate limit owls", "format": "short", "style_id": "B1"}, headers=H))["id"]
+    sc = ok(c.post(f"/api/projects/{pid}/script", json={"doc": doc}, headers=H))
+    ok(c.post(f"/api/projects/{pid}/script/{sc['id']}/approve", headers=H))
+    j = wait(c, ok(c.post(f"/api/projects/{pid}/segments/generate-all", json={}, headers=H))["id"])
+    assert j["state"] == "COMPLETED", j
+    assert not j["result"]["failed"] and not j["result"]["fallback"], j["result"]
+    assert [s["source"] for s in ok(c.get(f"/api/projects/{pid}/segments"))] == ["gemini"] * 6
+    assert state["slept"] and all(s == 20.0 for s in state["slept"])
+
+
+def test_rate_limit_pause_reads_the_providers_hint():
+    from backend.jobs.handlers import rate_limit_pause
+    from backend.providers.base import RateLimited
+    assert rate_limit_pause(RateLimited("Please retry in 18s or upgrade")) == 20.0
+    assert rate_limit_pause(RateLimited("Local per-minute limit reached (8/min)", retry_after=20)) == 22.0
+    assert rate_limit_pause(RateLimited("no hint")) == 23.0

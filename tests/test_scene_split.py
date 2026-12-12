@@ -111,3 +111,48 @@ def test_long_pictures_never_restate_the_caption():
         for t in sc.get("texts", []):
             if not str(t.get("ref", "")).startswith("open_"):
                 assert len(t["text"].split()) <= 6 and not t["text"].endswith("..."), t["text"]
+
+
+def test_long_storyboard_is_asked_in_parts_and_keeps_one_lead(monkeypatch):
+    """A 50-line long script ran past the model's answer budget and the whole video fell back to the rule draft.
+    Parts are asked one at a time; ids like "7" are matched to "seg_007"; a failed part becomes a rule draft alone;
+    every part's lead is the same figure."""
+    import json as _json
+    import re as _re
+    import types
+    from backend.storyboard import builder
+    segs = [{"id": f"seg_{i:03d}", "text": f"Line number {i} explains one more step of how money moves around town.",
+             "beat": "build"} for i in range(1, 51)]
+    script = {"title": "Long", "hook": "Money moves", "segments": segs}
+    calls = {"n": 0}
+
+    def fake(prompt, kind, max_tokens, validate=None, use_cache=False):
+        calls["n"] += 1
+        ids = _re.findall(r'"id": "(seg_\d+)"', prompt)
+        if calls["n"] == 3:
+            raise builder.GenerationFailed("cut off", attempts=[])
+        sub = {"title": "x", "hook": "x", "segments": [s for s in segs if s["id"] in ids]}
+        data = build_rule_based(sub, "B1", "long")["storyboard"]
+        for sc in data["scenes"]:
+            sc["narration_segment_ids"] = [str(int(x.split("_")[1])) for x in sc["narration_segment_ids"]]  # "7"
+            for c in sc["characters"]:
+                if c["ref"] == "hero":
+                    c["ref"] = f"lead{calls['n']}"
+                    c["character_id"] = "b1_juno" if calls["n"] % 2 else "b1_pip"
+            for e in sc["animation_events"]:
+                if e.get("target") == "hero":
+                    e["target"] = f"lead{calls['n']}"
+        return validate(data), types.SimpleNamespace(source="ai:test", attempts=[1])
+
+    monkeypatch.setattr(builder, "_ask_json", fake)
+    out = builder.generate_ai(script, "B1", "long")
+    scenes = out["storyboard"]["scenes"]
+    assert calls["n"] == 5
+    covered = [sid for sc in scenes for sid in sc["narration_segment_ids"]]
+    assert sorted(covered) == [s["id"] for s in segs]
+    assert [sc["scene_id"] for sc in scenes] == [f"scene_{k:03d}" for k in range(1, len(scenes) + 1)]
+    leads = {(c["ref"], c["character_id"]) for sc in scenes for c in sc["characters"] if c["ref"] != "pal"}
+    assert leads == {("lead1", "b1_juno")}, leads
+    assert "4/5 parts" in out["source"] and any("part 3" in n for n in out["sanitized"])
+    assert all(e.get("target") in {c["ref"] for c in sc["characters"]} | {p["ref"] for p in sc.get("props", [])}
+               | {t["ref"] for t in sc.get("texts", [])} | {"camera", "scene", ""} for sc in scenes for e in sc["animation_events"])

@@ -20,7 +20,7 @@ from ..animation.motion_analysis import motion_report
 from ..audio.narration import estimate_duration, strip_tags
 from ..assets.prop_geometry import PROPS
 from ..config.settings import FORMATS
-from ..content.engine import _ask_json, load_prompt
+from ..content.engine import GenerationFailed, _ask_json, load_prompt
 from ..styles.registry import get_style
 from .schema import ACTIONS, CAMERA_MOVES, EXPRESSIONS, SCHEMA_VERSION, STYLE_ONLY_ACTIONS, TEXT_ROLES, TRANSITIONS, Storyboard
 
@@ -115,6 +115,25 @@ def prune_dangling_events(scene: dict) -> int:
     return len(evs) - len(keep)
 
 
+def match_segment_ids(scenes: list[dict], order: list[str]) -> None:
+    """Models write "seg_1", "1" or "segment 1" for "seg_001": map ids by their number when that is unambiguous."""
+    by_num: dict[int, str] = {}
+    for sid in order:
+        m = re.search(r"(\d+)\s*$", str(sid))
+        if m:
+            by_num.setdefault(int(m.group(1)), sid)
+    known = set(order)
+    for sc in scenes:
+        out = []
+        for sid in sc.get("narration_segment_ids") or []:
+            if sid not in known:
+                m = re.search(r"(\d+)\s*$", str(sid))
+                sid = by_num.get(int(m.group(1)), sid) if m else sid
+            if sid not in out:
+                out.append(sid)
+        sc["narration_segment_ids"] = out
+
+
 def spread_segments(scenes: list[dict], order: list[str]) -> None:
     """The model gave no scene any narration: hand the segments out in order, evenly across the scenes."""
     n, m = len(order), len(scenes)
@@ -127,7 +146,114 @@ def validate(data: dict) -> Storyboard:
 
 
 # ------------------------------------------------------------------ AI path
+LONG_CHUNK_SEGMENTS = 10  # a long video's storyboard is asked for in parts: 50 lines in one answer ran past the
+# model's output budget, the JSON came back cut, and the whole video fell back to the rule draft
+
+
+def _chunks(segments: list, size: int) -> list[list]:
+    n = max(1, round(len(segments) / size))
+    return [segments[k * len(segments) // n:(k + 1) * len(segments) // n] for k in range(n)]
+
+
+def lead_of(scenes: list[dict], style_id: str) -> tuple[str, str] | None:
+    """(ref, character_id) of the figure seen in the most scenes, never a threat; the first seen wins a tie."""
+    chars = get_style(style_id).characters()
+    seen: dict[str, int] = {}
+    looks: dict[str, str] = {}
+    for sc in scenes:
+        for c in sc.get("characters", []):
+            ref, cid = c.get("ref"), c.get("character_id")
+            if not ref or "threat" in str((chars.get(cid) or {}).get("role", "")):
+                continue
+            seen[ref] = seen.get(ref, 0) + 1
+            looks.setdefault(ref, cid)
+    if not seen:
+        return None
+    lead = max(seen, key=lambda r: seen[r])
+    return lead, looks[lead]
+
+
+def _swap_refs(scene: dict, a: str, b: str) -> None:
+    def sw(v):
+        if v == a:
+            return b
+        if v == b:
+            return a
+        if isinstance(v, str) and "." in v and v.split(".")[0] in (a, b):  # held_by "hero.f"
+            head, _, limb = v.partition(".")
+            return f"{b if head == a else a}.{limb}"
+        return v
+    for c in scene.get("characters", []):
+        c["ref"] = sw(c.get("ref"))
+    for q in scene.get("props", []):
+        if q.get("held_by"):
+            q["held_by"] = sw(q["held_by"])
+    for e in scene.get("animation_events", []):
+        e["target"] = sw(e.get("target"))
+        prm = e.get("params")
+        if isinstance(prm, dict):
+            for k, v in list(prm.items()):
+                prm[k] = sw(v)
+
+
+def match_lead(before: list[dict], part: list[dict], style_id: str) -> None:
+    """Parts of a long storyboard are written separately and each picks its own lead: give a later part's lead the
+    first part's ref and look, so the film keeps one main character (and the series host lands on all of it)."""
+    first, mine = lead_of(before, style_id), lead_of(part, style_id)
+    if not first or not mine:
+        return
+    (ref0, look0), (ref1, look1) = first, mine
+    for sc in part:
+        if ref1 != ref0:
+            _swap_refs(sc, ref1, ref0)
+        for c in sc.get("characters", []):
+            if c.get("ref") == ref0:
+                c["character_id"] = look0
+            elif c.get("character_id") == look0:
+                c["character_id"] = look1 if look1 != look0 else c["character_id"]
+
+
+def renumber_scenes(scenes: list[dict]) -> None:
+    for k, sc in enumerate(scenes, start=1):
+        sc["scene_id"], sc["sequence"] = f"scene_{k:03d}", k
+
+
 def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
+    """AI storyboard. A long script is storyboarded part by part, each part with the story so far as context; a part
+    the model cannot do becomes a rule draft for just those lines instead of costing the whole video."""
+    segs_all = script.get("segments") or []
+    if fmt != "long" or len(segs_all) <= LONG_CHUNK_SEGMENTS * 1.5:
+        return _generate_ai_part(script, style_id, fmt, notes)
+    parts = _chunks(segs_all, LONG_CHUNK_SEGMENTS)
+    scenes, sanitized, sources, attempts = [], [], [], []
+    for k, part in enumerate(parts, start=1):
+        sub = {**script, "segments": part}
+        before = " ".join(strip_tags(x["text"]) for p in parts[:k - 1] for x in p)[-1200:]
+        cue = (f"This is part {k} of {len(parts)} of one long video. Keep the same cast, look and recurring host as the other "
+               f"parts; start fresh places and shots of your own." + (f" Story so far: {before}" if before else ""))
+        try:
+            got = _generate_ai_part(sub, style_id, fmt, (notes + "\n\n" + cue).strip())
+            attempts += list(got.get("attempts") or [])
+            sources.append(got["source"])
+        except Exception as e:  # noqa: BLE001 - one bad part falls back alone
+            got = build_rule_based(sub, style_id, fmt)
+            sanitized.append(f"part {k}: AI storyboard failed ({str(e)[:120]}); rule draft for these lines")
+            sources.append("rule")
+        part_scenes = got["storyboard"]["scenes"]
+        if scenes:
+            match_lead(scenes, part_scenes, style_id)
+        scenes += part_scenes
+        sanitized += got.get("sanitized") or []
+    if all(src == "rule" for src in sources):
+        raise GenerationFailed("every part of the long storyboard failed; see the notes", attempts=attempts)
+    renumber_scenes(scenes)
+    sb = validate({"schema_version": SCHEMA_VERSION, "style": style_id, "format": fmt, "scenes": scenes})
+    ai = [x for x in sources if x != "rule"]
+    return {"storyboard": sb.model_dump(), "source": f"{ai[0]} ({len(ai)}/{len(parts)} parts)", "sanitized": sanitized,
+            "attempts": attempts}
+
+
+def _generate_ai_part(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
     st = get_style(style_id)
     voc = vocabulary(style_id)
     segs = [{"id": s["id"], "beat": s.get("beat"), "text": strip_tags(s["text"]), "visual": s.get("visual"),
@@ -153,6 +279,7 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
         # A few dropped segments are attached to the scene of the segment before them; most dropped -> invalid.
         order = [s["id"] for s in segs]
         scenes = clean.get("scenes") or []
+        match_segment_ids(scenes, order)
         covered = {sid for sc in scenes for sid in (sc.get("narration_segment_ids") or [])}
         missing = [sid for sid in order if sid not in covered]
         if scenes and not covered and len(scenes) * 2 >= len(order):

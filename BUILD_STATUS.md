@@ -660,3 +660,11 @@ The offline (rule) storyboard for explainer styles stood one neutral figure besi
 ## 2026-12-12 Long videos keep the sentence in the captions (RV 1.0.35)
 
 Long (16:9) videos burn captions as Shorts do, but B1 pictures still carried each narration sentence, or a cut-off piece of it ending in "...", as a headline. `finish` now keeps only texts of up to 6 words that are not cut off, for every style except the whiteboard (B9), whose written words are the drawing. Test: `test_long_pictures_never_restate_the_caption`.
+
+## 2026-12-12 Long videos actually get made
+
+Today's two long tries (Saturday) both failed. Four causes, all fixed:
+- **Narration:** Gemini's free tier allows 3 voice requests a minute; line 6 of 50 hit it and every later line failed. The narration batch now waits the minute out (the provider's own "retry in Ns", plus 2 s) and asks again; after 30 minutes of waiting in total it narrates the whole video with Kokoro. Tests: `test_per_minute_limit_waits_and_keeps_gemini`, `test_rate_limit_pause_reads_the_providers_hint`.
+- **Storyboard:** 50 lines in one answer ran past the model's output budget and the whole video fell back to the rule draft. Long storyboards are now asked for in parts of about 10 lines, each with the story so far; a part that fails becomes a rule draft for its lines only; every part's lead is matched to the first part's ref and look; ids like "7" are matched to "seg_007". Test: `test_long_storyboard_is_asked_in_parts_and_keeps_one_lead`.
+- **Script length:** free models wrote 200-470 words for a 650+ word ask, four times running. A short long-form draft is now grown twice by adding lines between the existing ones (kept word for word, renumbered). Test: `test_long_script_is_grown_when_the_model_writes_short`.
+- **Daily cap:** the two long tries counted in the Shorts' 24-hour attempts and stopped the day's Shorts. Shorts and long videos now have separate counts; long tries per day 2 → 3. Test: `test_long_tries_dont_use_up_the_shorts_cap`.
