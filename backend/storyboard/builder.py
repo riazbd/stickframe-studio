@@ -375,6 +375,34 @@ def lay_down_leads(scenes: list[dict], narration: dict[str, str], poses: set | N
     return notes
 
 
+THRILLER_POSES = ["cautious", "freeze", "crouch", "hide", "think", "step_back"]
+FEAR_WORDS = re.compile(r"\b(?:afraid|scared|terrified|terror|panic\w*|scream\w*|fear|horrified|run for)\b")
+
+
+def tense_leads(scenes: list[dict], narration: dict[str, str], poses: set | None) -> list[str]:
+    """Thriller styles: judge 2026-12-12, "identical poses" and a lead who talks and points calmly through a horror
+    story. A lead the storyboard left neutral looks worried (afraid when the voice says so), and takes a wary pose
+    that changes from scene to scene."""
+    if not poses:
+        return []
+    options = [p for p in THRILLER_POSES if p in poses]
+    notes, prev, k = [], None, 0
+    for sc in scenes:
+        lead = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
+        if lead is None:
+            continue
+        spoken = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or []).lower()
+        if lead.get("expression", "neutral") == "neutral":
+            lead["expression"] = "afraid" if FEAR_WORDS.search(spoken) else "worried"
+        if options and lead.get("pose", "stand") in ("stand", "idle", "talk", "point"):
+            pick = [p for p in options if p != prev]
+            lead["pose"] = pick[k % len(pick)]
+            k += 1
+            notes.append(f"{sc.get('scene_id')}: lead {lead['expression']}, {lead['pose']}")
+        prev = lead.get("pose")
+    return notes
+
+
 def vary_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str]]:
     """A style with place neighbours never keeps a whole video in one place: the judge rejected every B4 short with
     "nearly identical backgrounds", and the AI kept 10 of 10 scenes in one bedroom though told to use two to four places.
@@ -468,6 +496,28 @@ VERB_ACTIONS = [
 THREATS = ["shadow_figure", "footprints", "eye"]  # thriller profile
 
 
+NEGATION = re.compile(r"\b(?:not|never|no|don't|dont|do not|without|avoid|stop)\s+(?:\w+\s+){0,2}$")
+NEGATED_SWAP = {"look": "turn", "run_to": "freeze"}  # "do not look at the glass" turns away; "do not run" stands still
+
+
+def narration_action(low: str) -> str | None:
+    """The body action a line asks for: the verb that comes first in the line, not the first in VERB_ACTIONS'
+    order, and never the opposite of what it says ("back away slowly and do not run" drew a sprint, 2026-12-12)."""
+    best = None
+    for words, act in VERB_ACTIONS:
+        for w in words:
+            for m in _verb_re(w).finditer(low):
+                a = act
+                if NEGATION.search(low[:m.start()]):
+                    a = NEGATED_SWAP.get(act)
+                    if a is None:
+                        continue
+                if best is None or m.start() < best[0]:
+                    best = (m.start(), a)
+                break
+    return best[1] if best else None
+
+
 @lru_cache(maxsize=512)
 def _verb_re(word: str) -> re.Pattern:
     # a verb and its endings, never a word that merely starts with it ("show" is not "showers")
@@ -555,7 +605,7 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
                 props.append({"ref": "p1", "prop_id": prop_id, "x": 0.66 if not two else 0.55, "visible": True})
         evs = []
         # word starts only: "white-headed" is not "head", "showers" is not "show"
-        action = next((a for words, a in VERB_ACTIONS if any(_verb_re(w).search(low) for w in words)), None)
+        action = narration_action(low)
         t = 0.35
         if action in ("walk_to", "run_to"):
             evs.append({"id": "e1", "action": action, "target": "hero", "start": t, "duration": min(1.6, dur * 0.4),
@@ -907,6 +957,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     poses = set(poses) if isinstance(poses, (dict, list, set)) else None
     if narration and getattr(st.traits, "rule_profile", "") == "thriller":
         lay_down_leads(scenes, narration, poses)
+        tense_leads(scenes, narration, poses)
         atmosphere_beats(scenes, narration)
     prev_pose = None
     for i, sc in enumerate(scenes):

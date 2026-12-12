@@ -218,7 +218,7 @@ def test_a_scene_cuts_to_the_object_the_voice_is_about():
           "animation_events": []}
     shots = cr.plan_shots(sc, "short")["shots"]
     ins = [s for s in shots if s["label"] == "insert"]
-    assert len(ins) == 1 and abs(ins[0]["focus_x"] - 0.7) < 0.15
+    assert len(ins) == 1 and 0.1 <= cr._screen_x(0.7, ins[0]["focus_x"], ins[0]["zoom"]) <= 0.9
     assert shots[0]["label"] != "insert" and shots[-1]["label"] != "insert"
     starts = [s["start"] for s in shots] + [6.0]
     assert all(b - a >= 0.79 for a, b in zip(starts, starts[1:]))
@@ -243,6 +243,28 @@ def test_a_window_hangs_on_the_wall_and_an_insert_never_halves_a_face():
     assert scenes[0]["props"][0]["y"] < 0.5 and scenes[0]["props"][1].get("y") is None
     shot = {"start": 0, "focus_x": 0.72, "focus_y": 0.4, "zoom": 1.7, "label": "insert"}
     out = cr.no_half_face(dict(shot), 0.4)
-    sx = cr._screen_x(0.4, out["focus_x"], 1.7)
-    assert sx >= cr.HEAD_X_MARGIN - 0.01 or sx < -cr.HALF_FACE
-    assert 0.15 <= cr._screen_x(0.72, out["focus_x"], 1.7) <= 0.85
+    lo, hi = (cr._screen_x(0.4 + d, out["focus_x"], out["zoom"]) for d in (-cr.BODY_HALF, cr.BODY_HALF))
+    assert lo >= cr.EDGE_PAD - 0.01 or hi <= 0.01
+    assert 0.12 <= cr._screen_x(0.72, out["focus_x"], out["zoom"]) <= 0.89 and out["zoom"] >= 1.3
+
+
+def test_a_line_that_says_do_not_run_does_not_draw_a_sprint():
+    assert builder.narration_action("back away slowly and do not run") == "step_back"
+    assert builder.narration_action("do not look at the glass") == "turn"
+    assert builder.narration_action("never run. freeze where you are") == "freeze"
+    assert builder.narration_action("she runs to the door") == "run_to"
+
+
+def test_a_horror_lead_looks_worried_and_changes_pose():
+    st = get_style("B4")
+    script = {"title": "t", "hook": "h", "segments": [
+        {"id": "s1", "text": "Rule one: keep the lamp on all night."},
+        {"id": "s2", "text": "Rule two: if you hear a knock, stay quiet."},
+        {"id": "s3", "text": "Rule three: if you feel afraid, do not scream."}]}
+    sb = builder.build_rule_based(script, "B4", "short")["storyboard"]
+    out = builder.finish(sb, "B4", "short", "", "", narration={s["id"]: s["text"] for s in script["segments"]})["storyboard"]
+    leads = [sc["characters"][0] for sc in out["scenes"]]
+    assert all(c["expression"] in ("worried", "afraid") for c in leads)
+    assert leads[-1]["expression"] == "afraid"
+    poses = [c["pose"] for c in leads]
+    assert all(a != b for a, b in zip(poses, poses[1:])) and not {"talk", "point"} & set(poses)

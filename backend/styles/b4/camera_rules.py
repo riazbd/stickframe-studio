@@ -80,25 +80,41 @@ def _screen_x(world_x: float, focus_x: float, zoom: float) -> float:
     return 0.5 + (world_x - cx) * zoom
 
 
-HALF_FACE = 0.07  # a head centre this far past the frame edge is fully out of the shot
+BODY_HALF = 0.18  # stage units either side of a figure x that a crouch, a lean or a turn can reach, head included
+EDGE_PAD = 0.03
 
 
 def no_half_face(shot: dict, head_x: float) -> dict:
-    """An insert may leave the lead out, but never cut them in half at the edge (seen on a window insert, 2026-12-12).
-    Slide the frame so the face is fully in, or else fully out, keeping the framed thing inside the middle of the shot."""
-    z, fx = float(shot["zoom"]), float(shot.get("focus_x", 0.5))
-    sx = _screen_x(head_x, fx, z)
-    if HEAD_X_MARGIN <= sx <= 1 - HEAD_X_MARGIN or sx < -HALF_FACE or sx > 1 + HALF_FACE:
+    """An insert may leave the lead out, but never cuts them in half at the edge (seen on a window insert, 2026-12-12).
+    The figure is taken as everything within BODY_HALF of its x, because a crouched lead's head sits well off x and
+    flips side when they turn. Slide the frame so that span is fully in, or else fully out, keeping the framed thing
+    well inside the shot; widen a little when neither works."""
+    z0, fx = float(shot["zoom"]), float(shot.get("focus_x", 0.5))
+
+    def span(f, z):
+        return _screen_x(head_x - BODY_HALF, f, z), _screen_x(head_x + BODY_HALF, f, z)
+
+    lo, hi = span(fx, z0)
+    if (lo >= EDGE_PAD and hi <= 1 - EDGE_PAD) or hi <= 0 or lo >= 1:
         return shot
-    left = sx < 0.5
-    for edge in ((HEAD_X_MARGIN if left else 1 - HEAD_X_MARGIN), (-HALF_FACE - 0.03 if left else 1 + HALF_FACE + 0.03)):
-        nfx = head_x - (edge - 0.5) / z
+    left = (lo + hi) / 2 < 0.5
+    z = z0
+    while z >= INSERT_MIN_ZOOM - 1e-6:
         half = 0.5 / z
-        nfx = min(max(nfx, half), 1.0 - half)
-        if 0.15 <= _screen_x(fx, nfx, z) <= 0.85 and (abs(_screen_x(head_x, nfx, z) - edge) < 0.02):
-            shot["focus_x"] = round(nfx, 3)
-            return shot
+        tries = ([head_x - BODY_HALF - (EDGE_PAD - 0.5) / z, head_x + BODY_HALF + 0.01 + half] if left else
+                 [head_x + BODY_HALF - (1 - EDGE_PAD - 0.5) / z, head_x - BODY_HALF - 0.01 - half])
+        for nfx in tries:
+            nfx = min(max(nfx, half), 1.0 - half)
+            lo, hi = span(nfx, z)
+            whole = (lo >= EDGE_PAD - 1e-3 and hi <= 1 - EDGE_PAD + 1e-3) or hi <= 1e-3 or lo >= 1 - 1e-3
+            if whole and 0.12 <= _screen_x(fx, nfx, z) <= 0.88:
+                shot["focus_x"], shot["zoom"] = round(nfx, 3), round(z, 3)
+                return shot
+        z -= 0.1
     return shot
+
+
+INSERT_MIN_ZOOM = 1.3
 
 
 def keep_head_clear(shot: dict, head_y: float, g: dict, head_x: float | None = None) -> dict:

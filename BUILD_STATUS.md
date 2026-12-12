@@ -578,3 +578,14 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - `builder.hang_wall_props`: a window, clock or calendar with no height hangs on the wall at head height instead of
   standing on the floor. Known: over the procedural room background the prop window can overlap the painted one.
 - Tests: `test_a_scene_cuts_to_the_object_the_voice_is_about`, `test_a_window_hangs_on_the_wall_and_an_insert_never_halves_a_face`.
+
+## 2026-12-12 Survival leads look scared, and do what the line says (RV 1.0.28)
+
+- `builder.tense_leads` (thriller): a neutral lead becomes worried (afraid when the voice says scared/afraid/scream),
+  and talk/point/stand base poses become wary ones (cautious, freeze, crouch, hide, think, step_back), never the same
+  twice in a row. Judge: "identical poses".
+- `builder.narration_action`: the first verb in the line wins (not the first in the table), and a negated verb is
+  skipped or swapped: "do not run" no longer draws a sprint, "do not look at the glass" turns away. All styles.
+- `camera_rules.no_half_face` now keeps the lead's whole body (x ± 0.18, head included) fully in or fully out of an
+  insert, widening down to zoom 1.3 when needed.
+- Tests: `test_a_line_that_says_do_not_run_does_not_draw_a_sprint`, `test_a_horror_lead_looks_worried_and_changes_pose`.
