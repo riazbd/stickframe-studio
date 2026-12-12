@@ -425,3 +425,16 @@ def test_painted_rooms_keep_the_middle_of_the_floor_bare():
     assert "back wall" in paint_kit.PLACES["bedroom"]
     for key in ("room", "bedroom"):
         assert "bare open floor" in paint_kit.PLACES[key]
+
+
+def test_model_colour_words_never_stop_a_render():
+    # 2026-12-12: a light with colour "phosphorescent" failed a whole video
+    from backend.rendering.canvas import rgb
+    from backend.rendering.colors import safe_color
+    from backend.storyboard.schema import LightSpec
+    assert rgb("phosphorescent") == rgb("#a8ffb8")
+    assert safe_color("eerie blue") == "blue"
+    assert safe_color("dark red") == "darkred"
+    assert safe_color("") and safe_color(None) and safe_color("xyzzy")
+    assert rgb("#ff0000") == (255, 0, 0)
+    assert LightSpec(ref="l1", color="phosphorescent").color == "#a8ffb8"

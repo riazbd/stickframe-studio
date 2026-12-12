@@ -13,13 +13,14 @@ import aggdraw
 from PIL import Image, ImageColor
 
 from . import sketch
+from .colors import safe_color
 from .sketch import Point
 
 
 def rgb(color: str | tuple) -> tuple[int, int, int]:
     if isinstance(color, tuple):
         return color[:3]  # type: ignore[return-value]
-    return ImageColor.getrgb(color)[:3]
+    return ImageColor.getrgb(safe_color(color))[:3]
 
 
 def mix(c1: str | tuple, c2: str | tuple, u: float) -> tuple[int, int, int]:

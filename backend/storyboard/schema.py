@@ -145,6 +145,12 @@ class LightSpec(_M):
     spread: float = 28.0
     on: bool = True
 
+    @field_validator("color", mode="before")
+    @classmethod
+    def _drawable_color(cls, v: Any) -> str:
+        from ..rendering.colors import safe_color
+        return safe_color(v, "#ffd28a")
+
 
 class BackgroundSpec(_M):
     template: str = "blank"
@@ -213,6 +219,12 @@ class TextElement(_M):
     group: int = 0
     color: str | None = None
     predrawn: bool = False
+
+    @field_validator("color", mode="before")
+    @classmethod
+    def _drawable_color(cls, v: Any) -> Any:
+        from ..rendering.colors import safe_color
+        return None if v in (None, "") else safe_color(v)
 
     @field_validator("text", mode="before")
     @classmethod
