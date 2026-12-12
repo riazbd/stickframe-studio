@@ -92,14 +92,16 @@ def test_modal_then_cloudflare_then_handbuilt(project, monkeypatch):
         used.append(model)
         calls["modal"] += 1
         assert all("deserted" in j["prompt"] and j["width"] == 1152 and j["height"] == 2048 for j in jobs)
-        if calls["modal"] == 2:  # second stage: other viewpoints, each painted from its place's main view
-            assert all(j["refs"] and "opposite end" in j["prompt"] or "closer view" in j["prompt"] for j in jobs)
+        # one batch: main views first, then the other viewpoints asked in words alone (no reference picture)
+        views = [j for j in jobs if "Viewpoint:" in j["prompt"]]
+        assert all(not j["refs"] for j in views)
+        assert jobs[:len(jobs) - len(views)] == [j for j in jobs if "Viewpoint:" not in j["prompt"]]
         return {"images": [{"png": _png((10, 120, 200)), "seconds": 1.5}] * len(jobs), "wall_s": 60.0, "load_s": 40.0,
                 "gpu": "L40S", "model": "fake"}
     monkeypatch.setattr(modal_client, "paint", fake_modal)
     res = service.paint_project(pid, scenes, "B4", "short")
-    stages = 2 if any(p["view"] for p in places) else 1
-    assert calls["modal"] == stages and len(res["painted"]) == len(places) and not res["unpainted"]
+    assert any(p["view"] for p in places)  # views are on by default
+    assert calls["modal"] == 1 and len(res["painted"]) == len(places) and not res["unpainted"]
     assert used[0] == "h3"  # best model first while its monthly share lasts
     assert 0 < budget.spent_this_month() < 0.1
 

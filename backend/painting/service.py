@@ -83,9 +83,9 @@ MAX_VIEWS = 3
 
 def views_for(n_scenes: int, max_views: int | None = None) -> int:
     """How many viewpoints of one place a video gets (main, reverse angle, corner), at most painter.max_views.
-    Default 1: on 2026-12-11 MiniMax-H3 repainted the reference almost unchanged, so extra views cost money without
-    adding variety. Turn on again once a viewpoint prompt is shown to change the picture."""
-    cap = int(budget.settings().get("max_views", 1)) if max_views is None else max_views
+    On 2026-12-11 MiniMax-H3 repainted a reference almost unchanged, so views are now asked in words alone (each its
+    own composition of the place). Default 3: the owner saw whole videos sit on one picture."""
+    cap = int(budget.settings().get("max_views", MAX_VIEWS)) if max_views is None else max_views
     return max(1, min(MAX_VIEWS, cap, n_scenes))
 
 
@@ -210,30 +210,23 @@ def paint_project(pid: str, scenes: list[dict], style_id: str, fmt: str, keys: l
     def job(g: dict, ref: dict | None) -> dict:
         prompt = kit.prompt(g["template"], g["location"], g["time_of_day"], g["mood"], portrait,
                             same_place_as_reference=bool(ref) and not g["view"], features=g.get("features"),
-                            view=g["view"])
+                            view=g["view"], view_ref=False)
         return {"group": g, "prompt": prompt, "seed": _seed(pid, g["key"], attempts.get(g["key"], 0)), "ref": ref}
 
-    # Stage 1: main views (a place painted earlier at another time of day is the reference, keeping the layout).
+    # Main views first (a place painted earlier at another time of day is the reference, keeping the layout), then
+    # the other viewpoints, asked in words alone, in the same batch: one model load, and if a limit runs out the
+    # main views are already done (scenes of a missing view fall back to the main view).
     by_loc = {}
     for p in list_paintings(pid, active_only=True):
         if "~" not in p["key"]:
             by_loc.setdefault(p["key"].split("@")[0], p)
-    first = []
-    for g in (g for g in todo if g["view"] == 0):
-        ref = by_loc.get(g["key"].split("@")[0])
-        first.append(job(g, ref if ref and ref["key"] != g["key"] else None))
+    jobs = []
+    for g in sorted(todo, key=lambda g: (g["view"], g["key"])):
+        ref = by_loc.get(g["key"].split("@")[0]) if g["view"] == 0 else None
+        jobs.append(job(g, ref if ref and ref["key"] != g["key"] else None))
     models = budget.best_model(len(todo))
-    _run_painters(pid, style_id, first, order, w, h, painted, errors, notes, stats, progress, allow_cloudflare_refs=True,
+    _run_painters(pid, style_id, jobs, order, w, h, painted, errors, notes, stats, progress, allow_cloudflare_refs=True,
                   models=models)
-    # Stage 2: other viewpoints of the same place, painted from its main view so it stays the same place. Only a
-    # painter that can follow a reference paints them; otherwise those scenes use the main view.
-    have = active_map(pid)
-    second = [job(g, have[g["base"]]) for g in todo if g["view"] and have.get(g["base"])]
-    if second:
-        used = {p.get("model") for p in painted}
-        m2 = ["h3", "qwen"] if modal_app.H3_MODEL_ID in used else ["qwen"]
-        _run_painters(pid, style_id, second, [o for o in order if o == "modal"], w, h, painted, errors, notes, stats,
-                      progress, allow_cloudflare_refs=False, models=[m for m in m2 if m in models] or ["qwen"])
     if stats["rejected"]:
         notes.append(f"{stats['rejected']} painting(s) showed a person or writing and were not used.")
     if painted:

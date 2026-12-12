@@ -90,6 +90,12 @@ def without_features(description: str, features: list[str]) -> str:
 VIEWS = ["now seen from the opposite end, looking back the other way, so a different wall, doors and furniture of the "
          "same place are visible.",
          "now a closer view of one side of the same place, a corner with its furniture and details, at the same eye level."]
+# The same viewpoints asked in words alone (no reference picture): each is its own composition of the place, so a
+# video at one place shows two or three different pictures instead of one.
+VIEWS_TEXT = ["Viewpoint: from the far side of this place looking back toward its entrance, so other walls, a door and "
+              "different furniture fill the frame.",
+              "Viewpoint: a closer look at one corner of this place, its furniture and small details larger in the frame, "
+              "eye level, the floor still visible in the lower part."]
 
 
 @dataclass(frozen=True)
@@ -112,15 +118,18 @@ class PaintKit:
         return f"{loc} ({base})" if loc else base
 
     def prompt(self, template: str, location: str, time_of_day: str, mood: str, portrait: bool,
-               same_place_as_reference: bool = False, features: list[str] | None = None, view: int = 0) -> str:
+               same_place_as_reference: bool = False, features: list[str] | None = None, view: int = 0,
+               view_ref: bool = False) -> str:
         parts = []
-        if view:
+        if view and view_ref:
             parts.append("The same place as the reference image, same painting style, palette, time of day and light, "
                          + VIEWS[(view - 1) % len(VIEWS)])
         elif same_place_as_reference:
             parts.append("The same place as the reference image, same layout, same painting style and palette, "
                          "only the time of day and light change.")
         parts += [self.style_lock, f"Scene: {self.place(template, location)}, {self.time_words.get(time_of_day, '')}."]
+        if view and not view_ref:
+            parts.append(VIEWS_TEXT[(view - 1) % len(VIEWS_TEXT)])
         if features:
             features = [f for f in (scrub(x) for x in features) if f]
         if features:
