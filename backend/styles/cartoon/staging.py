@@ -121,8 +121,6 @@ def tidy_set(scene: dict) -> list[str]:
             continue
         if pid in SCENERY and not (sitting and pid in SEATS):
             drop.add(q.get("ref"))
-        elif not cast and pid not in EMPTY_KEEP and pid not in SYMBOLS:
-            drop.add(q.get("ref"))
         elif pid in FLYING:
             busy = {str(p.get("held_by") or "").split(".")[0] for p in props if p.get("held_by")}
             lead = next((c for c in cast if c.get("ref") not in busy and str(c.get("pose") or "stand") in
@@ -132,6 +130,15 @@ def tidy_set(scene: dict) -> list[str]:
             else:
                 q.update(held_by=f"{lead['ref']}.f", x=float(lead.get("x", 0.5)), y=None, scale=min(float(q.get("scale", 1.0) or 1.0), 1.1))
                 notes.append(f"{pid} into {lead['ref']}'s hand")
+    if not cast:
+        # a scene with nobody in it is an insert shot of one story thing; the QC needs something in it that moves
+        # (a camera move does not count), so an empty scene never loses its last prop
+        rest = [q for q in props if q.get("ref") not in drop and q.get("prop_id") not in SYMBOLS]
+        lead = next((q for q in rest if q.get("prop_id") in EMPTY_KEEP), rest[0] if rest else None)
+        if lead is None and props:
+            drop = set()
+        else:
+            drop |= {q.get("ref") for q in rest if q is not lead and q.get("prop_id") not in EMPTY_KEEP}
     if drop:
         notes.append("dropped " + ", ".join(sorted(str(q.get("prop_id")) for q in props if q.get("ref") in drop)))
         scene["props"] = [q for q in props if q.get("ref") not in drop]

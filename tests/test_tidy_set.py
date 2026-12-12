@@ -20,10 +20,13 @@ def test_a_sitter_keeps_the_chair():
     assert sc["props"][0]["prop_id"] == "chair"
 
 
-def test_a_scene_with_nobody_is_not_a_lone_box():
-    sc = {"characters": [], "props": [_p("p1", "box"), _p("p2", "sign", 0.7)]}
+def test_a_scene_with_nobody_keeps_one_story_thing_that_can_move():
+    sc = {"characters": [], "props": [_p("p1", "box"), _p("p2", "sign", 0.7), _p("p3", "door", 0.3)]}
     tidy_set(sc)
     assert [q["prop_id"] for q in sc["props"]] == ["sign"]
+    sc = {"characters": [], "props": [_p("p1", "door")]}
+    tidy_set(sc)
+    assert [q["prop_id"] for q in sc["props"]] == ["door"]  # never emptied: the still-picture check needs a mover
 
 
 def test_paper_plane_goes_in_a_hand_and_stacks_spread():
