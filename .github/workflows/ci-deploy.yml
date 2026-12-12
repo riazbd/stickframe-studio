@@ -12,7 +12,7 @@ concurrency:
 jobs:
   ship:
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 200  # ship.sh may wait up to 150 min for a long-video render to finish
     steps:
       - name: ssh setup
         run: |

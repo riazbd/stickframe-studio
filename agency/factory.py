@@ -201,7 +201,7 @@ class Factory:
 
         sc, fallback = None, None
         for attempt in range(4):
-            self.wait(self.post(f"/projects/{pid}/script/generate"), "script", 900)
+            self.wait(self.post(f"/projects/{pid}/script/generate"), "script", 2400 if fmt == "long" else 900)
             cand = self.get(f"/projects/{pid}/script")["latest"]
             words = script_words(cand["doc"])
             if not (cand.get("checks") or {}).get("passed", True):
@@ -228,24 +228,24 @@ class Factory:
         log(f"script: {script_words(sc['doc'])} words")
 
         try:
-            self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "ai"}), "storyboard", 900)
+            self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "ai"}), "storyboard", 2700 if fmt == "long" else 900)
             sb = self.get(f"/projects/{pid}/storyboard")["latest"]
             self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
         except FactoryError as e:
             log(f"AI storyboard failed ({' '.join(str(e).split())[:400]}); using the rule-based storyboard")
-            self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "rule"}), "storyboard", 900)
+            self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "rule"}), "storyboard", 2700 if fmt == "long" else 900)
             sb = self.get(f"/projects/{pid}/storyboard")["latest"]
             self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
 
         self._paint(pid, log)
 
-        self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 3600)
+        self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 if fmt == "long" else 3600)
         segs = self.get(f"/projects/{pid}/segments")
         bad = [s["id"] for s in segs if s["source"] not in ("gemini", "kokoro", "imported")]
         if bad:
             raise FactoryError(f"narration missing for {bad}")
 
-        j = self.wait(self.post(f"/projects/{pid}/render", {"mode": "final"}), "render", 3600)
+        j = self.wait(self.post(f"/projects/{pid}/render", {"mode": "final"}), "render", 10800 if fmt == "long" else 3600)
         r = j["result"]
         if not r.get("qc_passed"):
             raise FactoryError("final render failed QC: " + "; ".join(r.get("qc_failed") or ["see the quality report"]))
