@@ -672,3 +672,7 @@ Today's two long tries (Saturday) both failed. Four causes, all fixed:
 ## 2026-12-12 Whiteboard words readable on a phone (RV 1.0.36)
 
 The judge turned down today's first long whiteboard video for "small text and labels unreadable on mobile". Long (16:9) sizes were set for a desktop; on a phone held upright a 16:9 picture is about 220 pt tall, so a 38 px label at 1080p came out near 8 pt. B9 long sizes: label 38 → 54, note 34 → 46, headline 56 → 74, number 80 → 100, question 50 → 66, setup 48 → 62, payoff 60 → 78, warning 46 → 60; long captions 40 → 50. Looked at: the long-format sheet.
+
+## 2026-12-12 Night (B4) rule drafts: the clue object reads (RV 1.0.37)
+
+The thriller rule draft left its clue prop at scale 1.0, so a brain was a pink dot by the skirting board. Non-threat props now use the same size rule as explainers (toward 46 units, cap 1.9); a hand-sized thing standing on the floor is capped at 1.4 so it doesn't look giant. Looked at: B4 psych sheet.

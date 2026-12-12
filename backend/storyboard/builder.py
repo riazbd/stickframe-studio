@@ -351,6 +351,8 @@ def explainer_scale(prop_id: str, held: bool = False) -> float:
         return 1.0
     side = max(PROPS[prop_id].size) or 1
     units, cap = (EXPLAINER_HELD_UNITS, EXPLAINER_HELD_SCALE) if held else (EXPLAINER_PROP_UNITS, EXPLAINER_PROP_SCALE)
+    if not held and PROPS[prop_id].handheld:
+        cap = min(cap, 1.4)  # a hand-sized thing on the floor at hip height reads as giant
     return round(min(cap, max(1.0, units / side)), 2)
 
 
@@ -831,7 +833,9 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
             elif prop_id in THREATS:
                 props.append({"ref": "p1", "prop_id": prop_id, "x": 0.84, "visible": False, "scale": 1.0})
             elif thriller:
-                props.append({"ref": "p1", "prop_id": prop_id, "x": 0.66 if not two else 0.55, "visible": True})
+                # the clue object still has to read on a phone (a brain at 1.0 was a pink dot by the skirting board)
+                props.append({"ref": "p1", "prop_id": prop_id, "x": 0.66 if not two else 0.55, "visible": True,
+                              "scale": explainer_scale(prop_id)})
             else:
                 props.append({"ref": "p1", "prop_id": prop_id, "x": 0.68 if not two else 0.55, "visible": True,
                               "scale": explainer_scale(prop_id) if not two else round(max(1.0, explainer_scale(prop_id) * 0.8), 2)})
