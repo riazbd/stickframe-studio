@@ -7,7 +7,7 @@ standing adult looks there and where the eye-level line is, as the frame shows i
 of the scene (from the horizon down to the feet line) onto the painted one, and scales the cast to the painted size.
 
 The reading comes from a small free vision model, so it is clamped: the feet line moves at most a little above the
-style's own and never below 0.93 (feet stay in frame), and the cast grows or shrinks by at most a quarter.
+style's own and never below 0.93 (feet stay in frame), and the cast shrinks by at most 15% and never grows more than 5%.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import copy
 
 FEET_MAX = 0.93
 FEET_UP = 0.06          # the feet line may move at most this far above the style's own
-FIT_MIN, FIT_MAX = 0.85, 1.25
+FIT_MIN, FIT_MAX = 0.85, 1.05  # the reader's adult height runs large: 1.25 gave giants (2026-12-12 sheet)
 HORIZON_MIN, HORIZON_MAX = 0.30, 0.62
 FOCUS_MIN, FOCUS_MAX = 0.30, 0.75
 

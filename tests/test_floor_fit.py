@@ -15,7 +15,7 @@ def _scene(floor):
 
 def test_people_and_objects_move_onto_the_painted_floor():
     sc, p = fit_scene(_scene({"feet_y": 0.9, "person_h": 0.4, "horizon": 0.5}), 0.70, 0.46, 660 / 1920)
-    assert p["ground"] == 0.9 and abs(p["fit"] - 0.4 / (660 / 1920)) < 0.01
+    assert p["ground"] == 0.9 and p["fit"] == 1.05
     assert sc["props"][0]["y"] == 0.9 and sc["animation_events"][0]["params"]["y"] == 0.9
     b = sc["characters"][1]
     assert 0.5 < b["y"] < 0.9 and b["scale"] < sc["characters"][0]["scale"]  # further back stays further back

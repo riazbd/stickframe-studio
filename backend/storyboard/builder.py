@@ -831,6 +831,9 @@ def people_in_every_scene(scenes: list[dict], tense: bool) -> list[str]:
 
 
 NAMED_PROPS_MAX = 2         # added per scene: the things the line names, not a shop window
+# A place or a vehicle the line names is the setting, not an object: "the house" drew a toy house icon beside the
+# bed in every scene of a backyard story (2026-12-12).
+NAMED_SKIP = {"house", "building", "car", "bus", "truck", "tree", "bridge", "boat", "train", "plane", "rocket"}
 SCENE_PROPS_MAX = 4
 
 
@@ -865,7 +868,7 @@ def show_named_props(scenes: list[dict], narration: dict[str, str] | None, groun
             continue
         props = sc.setdefault("props", [])
         have = {q.get("prop_id") for q in props}
-        want = [pid for pid in named_props(text) if pid not in have][:NAMED_PROPS_MAX]
+        want = [pid for pid in named_props(text) if pid not in have and pid not in NAMED_SKIP][:NAMED_PROPS_MAX]
         cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
         lead = cast[0] if cast else None
         for pid in want:
