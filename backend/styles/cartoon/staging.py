@@ -98,7 +98,7 @@ def float_symbols(scene: dict, ground_y: float, fmt: str) -> int:
 # three scenes showed only a box on an empty street. Every place is a painting that already holds its doors,
 # furniture, trees and cars, so those drawn props are clutter on top of it.
 SCENERY = {"door", "window", "tree", "house", "car", "streetlight", "phone_booth", "bank", "table", "chair", "bed",
-           "lamp", "mirror", "crates", "bus", "sofa", "couch", "desk", "bench", "stool"}
+           "lamp", "mirror", "crates", "bus", "sofa", "couch", "desk", "bench", "stool", "rocket"}
 SEATS = {"chair", "bench", "stool", "sofa", "couch", "bed"}
 SIT_POSES = {"sit", "sitting", "lying"}
 FLYING = {"paper_plane"}         # never lies on the floor: in a hand or gone
@@ -134,12 +134,13 @@ def tidy_set(scene: dict) -> list[str]:
                 notes.append(f"{pid} into {lead['ref']}'s hand")
     if not cast:
         # a scene with nobody in it is an insert shot of one story thing; the QC needs something in it that moves
-        # (a camera move does not count), so an empty scene never loses its last prop
+        # (a camera move does not count), so an empty scene keeps its last prop, unless that is a drawn door or
+        # tree standing in a painted field (silo Short 2026-12-12): the gap filler then moves the light instead
         rest = [q for q in props if q.get("ref") not in drop and q.get("prop_id") not in SYMBOLS]
         lead = next((q for q in rest if q.get("prop_id") in EMPTY_KEEP), rest[0] if rest else None)
-        if lead is None and props:
-            drop = set()
-        else:
+        if lead is None and any(q.get("prop_id") not in SCENERY for q in props):
+            drop = {q.get("ref") for q in props if q.get("prop_id") in SCENERY}
+        elif lead is not None:
             drop |= {q.get("ref") for q in rest if q is not lead and q.get("prop_id") not in EMPTY_KEEP}
     if drop:
         notes.append("dropped " + ", ".join(sorted(str(q.get("prop_id")) for q in props if q.get("ref") in drop)))

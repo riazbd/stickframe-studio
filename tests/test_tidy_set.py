@@ -24,9 +24,9 @@ def test_a_scene_with_nobody_keeps_one_story_thing_that_can_move():
     sc = {"characters": [], "props": [_p("p1", "box"), _p("p2", "sign", 0.7), _p("p3", "door", 0.3)]}
     tidy_set(sc)
     assert [q["prop_id"] for q in sc["props"]] == ["sign"]
-    sc = {"characters": [], "props": [_p("p1", "door")]}
+    sc = {"characters": [], "props": [_p("p1", "door"), _p("p2", "box", 0.6)]}
     tidy_set(sc)
-    assert [q["prop_id"] for q in sc["props"]] == ["door"]  # never emptied: the still-picture check needs a mover
+    assert [q["prop_id"] for q in sc["props"]] == ["box"]  # the gap filler moves the light when nothing is left
 
 
 def test_paper_plane_goes_in_a_hand_and_stacks_spread():
@@ -95,3 +95,13 @@ def test_photo_or_brushy_painting_is_turned_down(monkeypatch):
     monkeypatch.setattr(pc, "check", lambda img: {"person": False, "text": False, "not_flat": True})
     ok, why = pc.acceptable(Image.new("RGB", (8, 8)))
     assert not ok and "wrong look" in why
+
+
+def test_a_lone_drawn_door_in_an_empty_field_goes():
+    from backend.styles.cartoon.staging import tidy_set
+    sc = {"characters": [], "props": [{"ref": "p1", "prop_id": "door", "x": 0.5}], "animation_events": []}
+    tidy_set(sc)
+    assert sc["props"] == []
+    sc = {"characters": [{"ref": "a", "x": 0.4}], "props": [{"ref": "p1", "prop_id": "rocket", "x": 0.5}]}
+    tidy_set(sc)
+    assert sc["props"] == []
