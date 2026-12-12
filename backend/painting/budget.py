@@ -32,8 +32,26 @@ def month_key(now: datetime | None = None) -> str:
     return (now or datetime.now(timezone.utc)).strftime("%Y-%m")
 
 
+SETTINGS_REV = 2
+
+
 def settings() -> dict:
-    return dict(get_setting("painter", {}) or {})
+    cfg = dict(get_setting("painter", {}) or {})
+    if int(cfg.get("rev", 0)) < SETTINGS_REV:
+        # 2026-12-12: MiniMax-H3 painted every place as a corridor under a night sky, bedrooms included, while
+        # Cloudflare's free flux painted proper rooms from the same prompt. The free painter goes first; Modal is
+        # the fallback once its daily images run out (~38 fit in the free neurons).
+        if cfg.get("order", ["modal", "cloudflare"]) == ["modal", "cloudflare"]:
+            cfg["order"] = ["cloudflare", "modal"]
+        if int(cfg.get("cloudflare_images_per_day", 20)) <= 20:
+            cfg["cloudflare_images_per_day"] = 36
+        cfg["rev"] = SETTINGS_REV
+        try:
+            from ..database.repo import set_setting
+            set_setting("painter", cfg)
+        except Exception:  # noqa: BLE001 - a read never fails on the upgrade
+            pass
+    return cfg
 
 
 def rate(gpu: str) -> float:

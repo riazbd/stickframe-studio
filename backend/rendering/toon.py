@@ -408,25 +408,46 @@ def draw_hand(cv: Canvas, hand: Pt, elbow: Pt, H: float, look: Look, op: float, 
 
 # ------------------------------------------------------------------------------------------------ the head
 def _head_outline(hx: float, hy: float, r: float, f: float) -> list[Pt]:
-    """An egg-shaped head, a little narrower at the jaw; in profile the face side pushes out at the nose/chin."""
+    """A round cartoon head with full cheeks and a soft rounded chin; in profile the face side shows a small nose
+    and the chin. (The earlier egg with a pointed chin read as odd in close-ups.)"""
     side = abs(f)
     d = 1.0 if f >= 0 else -1.0
     pts = []
-    n = 40
+    n = 44
     for i in range(n):
         a = 2 * math.pi * i / n - math.pi / 2  # from the top, clockwise on screen
         x, y = math.cos(a), math.sin(a)
-        rx = r * (0.86 + 0.06 * side)
-        ry = r * 1.04
-        if y > 0:  # jaw narrows toward the chin
-            rx *= 1 - 0.2 * y * y
+        rx = r * (0.93 + 0.03 * side)
+        ry = r * 1.0
+        if y > 0.15:  # a gentle jaw: cheeks stay full, the chin rounds off
+            rx *= 1 - 0.13 * (y - 0.15) ** 2 / 0.72
         px = x * rx
-        if side > 0.3 and x * d > 0 and y > -0.1:  # face side: chin forward, and a nose in profile
-            px += d * r * 0.07 * side * max(0.0, y + 0.1)
+        if side > 0.3 and x * d > 0 and y > -0.05:  # face side: chin a little forward, a small nose in profile
+            px += d * r * 0.05 * side * max(0.0, y + 0.05)
             if side > 0.55:
-                px += d * r * 0.16 * (side - 0.55) / 0.45 * math.exp(-((y - 0.22) / 0.09) ** 2)
+                px += d * r * 0.11 * (side - 0.55) / 0.45 * math.exp(-((y - 0.14) / 0.085) ** 2)
         pts.append((hx + px, hy + y * ry))
     return pts
+
+
+def _ear(cv: Canvas, ex: float, ey: float, r: float, d: float, look: Look, op: float, lw: float) -> None:
+    ear = sketch.ellipse_pts(ex, ey, r * 0.13, r * 0.19, 16)
+    g = Group(opacity=op)
+    g.add(Part(ear, look.skin))
+    draw_group(cv, g, look.line, lw * 0.8)
+    cv.ink(sketch.arc(ex, ey, r * 0.065, r * 0.11, 250 if d > 0 else -70, 430 if d > 0 else 110, 8),
+           shade(look.skin, 0.62), lw * 0.6, opacity=op, taper=0.3)
+
+
+def _ear_pos(hx: float, hy: float, r: float, f: float) -> Pt:
+    """Where the near ear sits from 3/4 view to profile: at the back of the cheek, level with the nose."""
+    side = abs(f)
+    d = 1.0 if f >= 0 else -1.0
+    return hx - d * r * (0.9 - 0.72 * side), hy + r * 0.12
+
+
+def _covers_ears(look: Look) -> bool:
+    return look.hair_style in ("hood", "bob", "long")
 
 
 def draw_head(cv: Canvas, c: Pt, r: float, f: float, look: Look, fc: FaceState, talking: float, H: float, op: float,
@@ -439,23 +460,27 @@ def draw_head(cv: Canvas, c: Pt, r: float, f: float, look: Look, fc: FaceState, 
         _hair_back(cv, hx, hy, r, f, look, op, lw)
         return
     head = _head_outline(hx, hy, r, f)
+    ears = not _covers_ears(look)
+    if ears and side <= 0.45:  # front and near-front: both ears stick out at the sides, behind the head
+        # drawn behind the head: the ear on the side the face turns toward slides in and hides
+        _ear(cv, hx - d * r * 0.93, hy + r * 0.12, r, d, look, op, lw)
+        _ear(cv, hx + d * r * 0.93 * (1 - 0.7 * side), hy + r * 0.12, r, -d, look, op, lw)
     g = Group(opacity=op)
     g.add(Part(head, look.skin))
     draw_group(cv, g, look.line, lw)
-    # ear, on the head from 3/4 view to profile (behind the cheek)
-    if side > 0.3 and hs not in ("hood",):
-        ex, ey = hx - d * r * (0.24 + 0.4 * (1 - side)), hy + r * 0.2
-        ear = sketch.ellipse_pts(ex, ey, r * 0.11, r * 0.17, 14)
-        cv.polygon(ear, fill=shade(look.skin, 0.93), stroke=shade(look.skin, 0.55), width=lw * 0.7, opacity=op)
-        cv.ink(sketch.arc(ex, ey, r * 0.06, r * 0.11, 250 if d > 0 else -70, 430 if d > 0 else 110, 8),
-               shade(look.skin, 0.65), lw * 0.6, opacity=op, taper=0.3)
     # cel shade on the head: a crescent on the shaded side
-    a0, a1 = (-60, 120) if sx > 0 else (60, 240)
-    outer = sketch.arc(hx, hy, r * 0.84, r * 1.0, a0, a1, 14)
+    a0, a1 = (-60, 75) if sx > 0 else (105, 240)
+    outer = sketch.arc(hx, hy, r * 0.9, r * 0.97, a0, a1, 14)
     inner = [(x - sx * r * 0.2, y) for x, y in reversed(outer)]
     cv.polygon(outer + inner, fill=shade(look.skin, look.shade + 0.08), opacity=op * 0.8)
     _face(cv, hx, hy, r, f, look, fc, talking, H, op, lw)
     _hair_front(cv, hx, hy, r, f, look, op, lw)
+    if ears and side > 0.45 and hs not in ("cap", "hat"):  # turned: the near ear sits on the head, over the hairline
+        ex, ey = _ear_pos(hx, hy, r, f)
+        _ear(cv, ex, ey, r, d, look, op, lw)
+    elif ears and side > 0.45:
+        ex, ey = _ear_pos(hx, hy, r, f)
+        _ear(cv, ex, ey + r * 0.04, r, d, look, op, lw)
 
 
 def _face(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, talking: float, H, op, lw) -> None:
@@ -499,18 +524,20 @@ def _face(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, talking: float, H
         p_out = (ex - inner * bl * 0.9, by - math.sin(a) * bl * 0.3 - r * 0.02)
         cv.ink([p_out, ((p_in[0] + p_out[0]) / 2, min(p_in[1], p_out[1]) - r * 0.035), p_in], shade(look.hair, 0.8),
                lw * 2.1, opacity=op, taper=0.5)
-    # nose
-    nx = cx + d * r * 0.08 * (0.3 + side)
-    ny = hy + r * 0.24
-    if side > 0.6:
-        cv.ink([(nx, ny - r * 0.16), (nx + d * r * 0.13, ny + r * 0.02), (nx, ny + r * 0.04)], line, lw * 0.85, opacity=op, taper=0.3)
+    # nose: a small rounded button with a soft shadow; in profile the head outline already carries the nose
+    nx = cx + d * r * 0.1 * side
+    ny = hy + r * 0.2
+    if side <= 0.72:
+        nw_ = r * 0.075
+        cv.ellipse(nx + d * r * 0.02, ny + r * 0.02, nw_ * 1.15, nw_ * 0.8, fill=shade(look.skin, 0.84), opacity=op * 0.8)
+        cv.ink(sketch.arc(nx, ny, nw_, nw_ * 0.85, 20 if d > 0 else 30, 160 if d > 0 else 170, 8),
+               shade(look.skin, 0.55), lw * 0.85, opacity=op, taper=0.35)
     else:
-        cv.ink([(nx - d * r * 0.03, ny - r * 0.04), (nx + d * r * 0.05, ny + r * 0.05), (nx - d * r * 0.05, ny + r * 0.07)],
-               shade(look.skin, 0.62), lw * 0.9, opacity=op, taper=0.3)
+        cv.ellipse(hx + d * r * 0.86, ny + r * 0.06, r * 0.025, r * 0.02, fill=shade(look.skin, 0.55), opacity=op * 0.8)
     # mouth
     mo = max(fc.mouth_open, talking * 0.45)
-    mx, my = cx + d * side * r * 0.04, hy + r * 0.52
-    mw = r * 0.34 * fc.mouth_width * (1 - 0.35 * side)
+    mx, my = cx + d * side * r * 0.1, hy + r * 0.47
+    mw = r * 0.42 * fc.mouth_width * (1 - 0.4 * side)
     c = fc.mouth_curve
     if mo > 0.08:
         oh = r * (0.05 + 0.2 * mo)
@@ -626,7 +653,10 @@ def _hair_front(cv: Canvas, hx, hy, r, f, look: Look, op, lw) -> None:
             for i in range(15):
                 ang = math.radians(270 - 125 * i / 14)  # top round the back (left when facing right)
                 back.append((ox + d * math.cos(ang) * r * 0.97, hy - r * 0.04 + math.sin(ang) * r * 1.08))
-            back += [(hx - d * r * 0.42, hy + r * 0.42), (hx - d * r * 0.3, hy - r * 0.05), (hx - d * r * 0.05, hy - r * 0.55)]
+            ex, _ey = _ear_pos(hx, hy, r, f)  # the hairline runs down behind the ear, never over the cheek
+            back += [(ex - d * r * 0.2, hy + r * 0.42), (ex - d * r * 0.12, hy + r * 0.05), (ex + d * r * 0.02, hy - r * 0.2),
+                     (ex + d * r * 0.16, hy - r * 0.2), (ex + d * r * 0.2, hy + r * 0.02), (ex + d * r * 0.3, hy - r * 0.32),
+                     (ex + d * r * 0.42, hy - r * 0.45)]
             g.add(Part(back, col))
         draw_group(cv, g, look.line, lw)
         # highlight streak

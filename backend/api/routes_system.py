@@ -138,7 +138,7 @@ def put_settings(body: dict):
         if k == "painter":
             if not isinstance(v, dict):
                 raise HTTPException(400, "painter must be an object")
-            caps = {"modal_cap_usd_month": 30.0, "workspace_ceiling_usd": 30.0, "cloudflare_images_per_day": 35,
+            caps = {"modal_cap_usd_month": 30.0, "workspace_ceiling_usd": 30.0, "cloudflare_images_per_day": 38,
                     "h3_cap_usd_month": 30.0, "max_views": 3}
             for lk, lv in v.items():
                 if lk == "enabled":
@@ -147,6 +147,8 @@ def put_settings(body: dict):
                 elif lk == "order":
                     if not isinstance(lv, list) or any(x not in ("modal", "cloudflare") for x in lv) or len(set(lv)) != len(lv):
                         raise HTTPException(400, "painter.order lists modal and/or cloudflare once each")
+                elif lk == "rev":
+                    continue  # bookkeeping of backend.painting.budget's settings upgrades
                 elif lk in caps:
                     if not isinstance(lv, (int, float)) or isinstance(lv, bool) or lv < 0 or lv > caps[lk]:
                         raise HTTPException(400, f"painter.{lk} must be a number between 0 and {caps[lk]}")

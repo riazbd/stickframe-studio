@@ -320,3 +320,25 @@ def test_indoor_places_get_a_ceiling_not_sky():
     assert "sky" not in hall.lower() and "ceiling" in hall.lower()
     street = k.prompt("street", "", "night", "", True)
     assert "sky" in street.lower()
+
+
+def test_rooms_are_framed_like_sets_passages_keep_their_depth():
+    """Live 2026-12-12: every place came back as a corridor under a night sky, bedrooms included."""
+    from backend.painting.kit import STAGE
+    from backend.styles.b4.paint_kit import kit
+    k = kit()
+    assert STAGE in k.prompt("bedroom", "bedroom", "night", "", True)
+    assert STAGE not in k.prompt("hallway", "the hallway", "night", "", True)
+    assert STAGE not in k.prompt("room", "the dark corridor", "night", "", True)
+    assert STAGE not in k.prompt("bedroom", "bedroom", "night", "", True, view=2)  # the corner view is its own shot
+
+
+def test_painter_settings_upgrade_puts_the_free_painter_first(project):
+    from backend.database.repo import get_setting, set_setting
+    set_setting("painter", {"enabled": True, "order": ["modal", "cloudflare"], "modal_cap_usd_month": 26.0,
+                            "cloudflare_images_per_day": 20})
+    cfg = budget.settings()
+    assert cfg["order"] == ["cloudflare", "modal"] and cfg["cloudflare_images_per_day"] == 36
+    assert cfg["modal_cap_usd_month"] == 26.0 and get_setting("painter")["rev"] == budget.SETTINGS_REV
+    set_setting("painter", {**cfg, "order": ["modal", "cloudflare"]})  # the owner's later choice stands
+    assert budget.settings()["order"] == ["modal", "cloudflare"]

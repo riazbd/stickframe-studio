@@ -37,6 +37,14 @@ COMPOSITION_LANDSCAPE = ("wide composition seen from about 1.6 m eye level with 
                          "at true human scale; nothing large in the near foreground")
 
 
+# Live 2026-12-12: MiniMax-H3 painted every place, bedrooms included, as a narrow corridor running away from the
+# camera under a starry sky. Cartoon sets face the camera: the far wall runs across the picture like a stage, which
+# also leaves the wide floor where the cast stands. Places that are passages keep their depth.
+STAGE = ("Framed like a set in an animated film: seen from inside, facing one side, the far wall or far side runs "
+         "straight across the middle of the picture, parallel to the camera, with its furniture along it; "
+         "side walls show only as narrow slivers at the left and right edges. Not a corridor, not a tunnel.")
+PASSAGES = frozenset({"hallway", "alley", "road", "stairwell", "elevator", "dark_corridor", "corridor", "tunnel"})
+
 _PEOPLE = re.compile(r"\b(people|persons?|crowds?|crowded|busy|bustling|packed|characters?|figures?|man|men|woman|women|kids?|child(ren)?|boy|girl|"
                      r"guests?|customers?|workers?|strangers?|someone|somebody|family|students?|shoppers?|"
                      r"pedestrians?|passengers?|silhouettes?|faces?|hands?)\b", re.I)
@@ -130,6 +138,9 @@ class PaintKit:
         parts += [self.style_lock, f"Scene: {self.place(template, location)}, {self.time_words.get(time_of_day, '')}."]
         if view and not view_ref:
             parts.append(VIEWS_TEXT[(view - 1) % len(VIEWS_TEXT)])
+        if template not in PASSAGES and not re.search(r"\b(hall|hallway|corridor|alley|tunnel|stair)", location or "", re.I) \
+                and view in (0, 1):
+            parts.append(STAGE)
         if features:
             features = [f for f in (scrub(x) for x in features) if f]
         if features:
