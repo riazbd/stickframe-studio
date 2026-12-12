@@ -45,6 +45,10 @@ DEFAULT_MALE = "am_michael"
 VOICES = {"kokoro_voice_female": ["af_heart", "af_bella", "af_nicole", "af_aoede", "af_kore", "af_sarah", "af_nova", "af_sky"],
           "kokoro_voice_male": ["am_michael", "am_fenrir", "am_puck", "am_echo", "am_eric", "am_liam", "am_onyx", "am_adam"]}
 
+# Kokoro v1.0 has namesakes of some Gemini voices: keep the same voice when Gemini's quota runs out
+# (owner, 2026-12-12: "voice will be Puck's voice, from Gemini and also from Kokoro").
+TWINS = {"Puck": "am_puck", "Fenrir": "am_fenrir", "Kore": "af_kore", "Aoede": "af_aoede"}
+
 _lock = threading.Lock()
 _engine = None
 _verified: set[str] = set()
@@ -99,8 +103,11 @@ def _load():
 
 
 def voice_for(gemini_voice: str | None) -> str:
-    """Map the project's Gemini voice to a Kokoro voice of the same gender (overridable in settings)."""
-    male = (gemini_voice or "").strip() in GEMINI_MALE
+    """Map the project's Gemini voice to its Kokoro namesake, else a Kokoro voice of the same gender (settings)."""
+    name = (gemini_voice or "").strip()
+    if name in TWINS:
+        return TWINS[name]
+    male = name in GEMINI_MALE
     key = "kokoro_voice_male" if male else "kokoro_voice_female"
     return str(get_setting(key, DEFAULT_MALE if male else DEFAULT_FEMALE))
 

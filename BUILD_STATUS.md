@@ -462,3 +462,13 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - Short scenes now open on wide / medium / close / medium by scene sequence (focused on the lead, head kept clear), and
   long scenes start the shot cycle at an offset per scene. RENDERER_VERSION 1.0.17.
 - Test `test_scenes_do_not_all_open_on_the_same_framing` (fails without the change). Fast 128 passed, slow 2 passed.
+
+### Narration: Puck on both voices, Gemini quota day matches Google's (2026-12-12, Claude Duet)
+- Owner: "voice will be Puck's voice, from Gemini and also from Kokoro. Gemini TTS first, then Kokoro after the quota
+  ends. Gemini quota resets daily 2 PM BST." default_voice was already Puck; the Kokoro fallback used am_michael.
+- `kokoro_tts.TWINS`: a Gemini voice with a Kokoro namesake keeps it (Puck -> am_puck, also Fenrir, Kore, Aoede).
+- `quota`: Gemini's quota day is midnight Pacific (08:00 UTC now, 2 PM Dhaka; Google's 429 "retry in" agrees), not
+  00:00 UTC. Usage is counted by timestamp from the provider's day start.
+- After Gemini answers "daily quota exhausted", `check_allowed` refuses Gemini until the reset, so later videos go
+  straight to Kokoro instead of spending a failed call each (6 wasted 429s on 12-12 before 05:00 UTC).
+- Live free tier for gemini-3.8-flash-tts: 10 requests/day, one per segment, so about one video a day gets Gemini.

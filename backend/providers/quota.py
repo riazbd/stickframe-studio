@@ -1,7 +1,8 @@
 """Local quota enforcement, usage tracking and the response cache.
 
-Limits come from settings (<provider>_limits). Daily counters reset at 00:00 UTC (matching the
-providers' own resets). Cached responses do not count against limits.
+Limits come from settings (<provider>_limits). Daily counters reset when the provider's own quota does:
+00:00 UTC by default, midnight Pacific for Gemini (08:00 UTC in winter = 2 PM Dhaka; checked against Google's
+"retry in" on 2026-12-12). Cached responses do not count against limits.
 """
 from __future__ import annotations
 
@@ -20,8 +21,43 @@ _sems: dict[str, threading.BoundedSemaphore] = {}
 _sem_lock = threading.Lock()
 
 
-def today() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+# Providers whose free daily quota resets at local midnight somewhere other than UTC.
+RESET_TZ = {"gemini": "America/Los_Angeles"}
+# Providers whose own "daily quota used up" answer is final until the next reset: no point asking again.
+STOP_AFTER_DAILY_QUOTA = {"gemini"}
+DAILY_QUOTA_MARK = "daily quota exhausted"
+
+
+def _now(provider_id: str | None) -> datetime:
+    tz = RESET_TZ.get(provider_id or "")
+    if tz:
+        try:
+            from zoneinfo import ZoneInfo
+            return datetime.now(ZoneInfo(tz))
+        except Exception:  # noqa: BLE001 - no tz database: Pacific standard time
+            return datetime.now(timezone(timedelta(hours=-8)))
+    return datetime.now(timezone.utc)
+
+
+def today(provider_id: str | None = None) -> str:
+    return _now(provider_id).strftime("%Y-%m-%d")
+
+
+def day_start(provider_id: str | None = None) -> datetime:
+    """Start of the provider's current quota day, as naive UTC (the usage table's ts)."""
+    now = _now(provider_id)
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def next_reset(provider_id: str | None = None) -> datetime:
+    return day_start(provider_id) + timedelta(days=1)
+
+
+def reset_note(provider_id: str | None = None) -> str:
+    r = next_reset(provider_id)
+    dhaka = (r + timedelta(hours=6)).strftime("%I %p").lstrip("0")
+    return f"Resets {r:%H:%M} UTC ({dhaka} Dhaka)."
 
 
 def limits(provider_id: str) -> dict:
@@ -37,20 +73,25 @@ def semaphore(provider_id: str) -> threading.BoundedSemaphore:
 
 
 def usage_today(provider_id: str) -> dict:
+    start = day_start(provider_id)
     with session_scope() as s:
         row = s.execute(select(func.count(ProviderUsage.id), func.coalesce(func.sum(ProviderUsage.neurons), 0.0),
                                func.coalesce(func.sum(ProviderUsage.tokens_in), 0), func.coalesce(func.sum(ProviderUsage.tokens_out), 0))
-                        .where(ProviderUsage.provider_id == provider_id, ProviderUsage.day == today(),
+                        .where(ProviderUsage.provider_id == provider_id, ProviderUsage.ts >= start,
                                ProviderUsage.cached.is_(False))).one()
         ok = s.execute(select(func.count(ProviderUsage.id)).where(ProviderUsage.provider_id == provider_id,
-                                                               ProviderUsage.day == today(), ProviderUsage.ok.is_(True),
+                                                               ProviderUsage.ts >= start, ProviderUsage.ok.is_(True),
                                                                ProviderUsage.cached.is_(False))).scalar_one()
+        spent = s.execute(select(func.count(ProviderUsage.id)).where(ProviderUsage.provider_id == provider_id,
+                                                                  ProviderUsage.ts >= start, ProviderUsage.ok.is_(False),
+                                                                  ProviderUsage.error.like(f"%{DAILY_QUOTA_MARK}%"))).scalar_one()
         since = utcnow() - timedelta(seconds=60)
         last_min = s.execute(select(func.count(ProviderUsage.id)).where(ProviderUsage.provider_id == provider_id,
                                                                      ProviderUsage.ts >= since,
                                                                      ProviderUsage.cached.is_(False))).scalar_one()
     return {"requests": int(row[0]), "successful": int(ok), "neurons": float(row[1]), "tokens_in": int(row[2]),
-            "tokens_out": int(row[3]), "last_minute": int(last_min), "day": today()}
+            "tokens_out": int(row[3]), "last_minute": int(last_min), "day": today(provider_id),
+            "daily_quota_spent": int(spent) > 0}
 
 
 def status(provider_id: str) -> dict:
@@ -69,11 +110,15 @@ def check_allowed(provider_id: str, est_neurons: float = 0.0) -> None:
     use = usage_today(provider_id)
     rpd = lim.get("requests_per_day")
     if rpd is not None and use["requests"] >= int(rpd):
-        raise QuotaExhausted(f"Local daily request limit reached ({use['requests']}/{rpd}). Resets 00:00 UTC.", provider=provider_id)
+        raise QuotaExhausted(f"Local daily request limit reached ({use['requests']}/{rpd}). {reset_note(provider_id)}",
+                             provider=provider_id)
+    if provider_id in STOP_AFTER_DAILY_QUOTA and use["daily_quota_spent"]:
+        raise QuotaExhausted(f"{provider_id} free-tier {DAILY_QUOTA_MARK} earlier today; not asking again. "
+                             f"{reset_note(provider_id)}", provider=provider_id)
     npd = lim.get("neurons_per_day")
     if npd is not None and use["neurons"] + est_neurons > float(npd):
         raise QuotaExhausted(f"Local daily Neuron ceiling would be exceeded ({use['neurons']:.0f}+{est_neurons:.0f} > {npd}). "
-                             "Resets 00:00 UTC.", provider=provider_id)
+                             f"{reset_note(provider_id)}", provider=provider_id)
     rpm = lim.get("requests_per_minute")
     if rpm is not None and use["last_minute"] >= int(rpm):
         raise RateLimited(f"Local per-minute limit reached ({rpm}/min)", retry_after=20, provider=provider_id)
@@ -82,7 +127,7 @@ def check_allowed(provider_id: str, est_neurons: float = 0.0) -> None:
 def record(provider_id: str, model_id: str, ok: bool, status_code: int | None = None, tokens_in: int = 0, tokens_out: int = 0,
            neurons: float = 0.0, latency_ms: int = 0, purpose: str | None = None, error: str | None = None, cached: bool = False) -> None:
     with session_scope() as s:
-        s.add(ProviderUsage(provider_id=provider_id, model_id=model_id, day=today(), ok=ok, status_code=status_code,
+        s.add(ProviderUsage(provider_id=provider_id, model_id=model_id, day=today(provider_id), ok=ok, status_code=status_code,
                             tokens_in=tokens_in, tokens_out=tokens_out, neurons=neurons, latency_ms=latency_ms,
                             purpose=purpose, error=(error or "")[:500] or None, cached=cached))
 
