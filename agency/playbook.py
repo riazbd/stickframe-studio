@@ -17,12 +17,72 @@ VIRAL SHORT RULES (follow all):
    short sentences, uses "you". It NEVER describes the screen or camera: no "appears", "shows", "flashes", "fades",
    "glows", "zooms", "on screen", "in bold", no quoted UI labels. Bad: "A counter '1' appears on the heart icon."
    Good: "Your brain just logged it. One play." Numbers and specific details beat vague words.
-6. LENGTH: 120-145 spoken words in total (50-60 seconds). Fewer than 105 words is a failure. Cut filler, not substance.
+6. LENGTH: {{words}} spoken words in total ({{seconds}}). Fewer than {{floor}} words is a failure. Cut filler, not substance.
 7. End so the last line flows naturally back into the first line (loop), OR end on a sharp twist. Never a long goodbye.
 8. CTA: at most 5 words, tied to the topic (e.g. "Follow for part two." / "Comment your answer."). Never "like and subscribe".
-9. Write 11-16 segments of 6-14 words each. Every segment is a new shot, so short segments = a faster, more visual video.
+9. Write {{segments}} segments of 6-14 words each. Every segment is a new shot, so short segments = a faster, more visual video.
 10. Must be TRUE or clearly framed as a story/rule-game. No fake statistics, no medical/financial advice, no real private people.
 """
+
+# Owner (2026-12-12): "video and shorts are too short ... Minutes". A Short can run up to 3 minutes on YouTube, so
+# Shorts come in three lengths; the weights are the starting belief and the review moves them by measured retention.
+SHORT_LENGTHS = [
+    {"id": "quick", "min_s": 52, "max_s": 62, "words": "120-145", "seconds": "50-60 seconds", "floor": 105,
+     "segments": "11-16", "weight": 0.45},
+    {"id": "extended", "min_s": 78, "max_s": 95, "words": "185-225", "seconds": "75-95 seconds", "floor": 165,
+     "segments": "15-22", "weight": 0.35},
+    {"id": "story", "min_s": 110, "max_s": 140, "words": "265-330", "seconds": "about 2 minutes", "floor": 235,
+     "segments": "20-28", "weight": 0.20},
+]
+SHORT_MAX_S = 175   # YouTube counts a vertical video up to 3 minutes as a Short; stay clear of the line
+
+
+def shorts_rules(length: dict | None = None) -> str:
+    L = length or SHORT_LENGTHS[0]
+    out = SHORTS_RULES
+    for k in ("words", "seconds", "floor", "segments"):
+        out = out.replace("{{" + k + "}}", str(L[k]))
+    return out
+
+
+# More kinds of story (plan phase 6). One form per video, rotated so a niche never tells its stories the same way
+# twice in a row. `niches` limits a form to the niches it suits (None = any).
+STORY_FORMS = [
+    {"id": "pov", "niches": None, "text": "Second-person POV: the viewer ('you') lives the moment step by step, in one real place."},
+    {"id": "mystery", "niches": None, "text": "A small mystery: open on a strange event, drop two clues, reveal the cause at the end."},
+    {"id": "two_people", "niches": ["psych", "money"], "text": "Two people talk it out: one of them gets it wrong, the other "
+     "shows why, and the narrator carries the story around them."},
+    {"id": "myth_truth", "niches": ["psych", "money"], "text": "Myth vs truth: start with what most people believe, show it "
+     "happening, then flip it with what is really going on."},
+    {"id": "countdown", "niches": ["psych", "money"], "text": "A countdown of three examples, each its own mini scene in its "
+     "own place, the strongest last."},
+    {"id": "what_if", "niches": ["psych", "money"], "text": "A 'what if' experiment: change one thing and follow it to its "
+     "surprising end."},
+    {"id": "day", "niches": ["psych", "money"], "text": "One ordinary day from morning to night, where the idea turns up "
+     "at three moments in three places."},
+    {"id": "before_after", "niches": ["psych", "money"], "text": "Before and after: the same person in the same situation, "
+     "once without knowing the idea and once with it."},
+    {"id": "rule_game", "niches": ["rules"], "text": "A rule-game: one strange rule, a character who tests it, escalation, "
+     "and a twist that re-frames the rule."},
+    {"id": "three_warnings", "niches": ["rules"], "text": "A night that escalates: three warnings, each stranger than the "
+     "last, then the final twist."},
+    {"id": "found_note", "niches": ["rules"], "text": "Built around something found: a note, a voicemail or a sign the "
+     "character finds and has to obey."},
+    {"id": "outside_view", "niches": ["rules"], "text": "Told from outside: what a neighbour, a delivery driver or a pet "
+     "sees happening to someone else."},
+]
+
+# More places (plan phase 6): a suggested main setting per video, rotated, so the channel doesn't live in one living
+# room. The idea can overrule it when the story needs another place.
+SETTINGS = [
+    "a city street in the rain at night", "a snowy cabin in the woods", "a beach at sunset", "a forest trail in autumn",
+    "a busy diner", "a school hallway", "a supermarket aisle", "a subway train", "a park on a sunny afternoon",
+    "a quiet desert road", "a farm at dawn", "a small apartment kitchen", "an office late in the evening",
+    "a gas station at night", "a mountain lake", "a library", "a backyard in summer", "a bus stop in the snow",
+    "a hospital waiting room", "a camping site by a campfire", "a rooftop at night", "a coffee shop", "a laundromat",
+    "a train station platform",
+]
+
 
 # Direction for StickFrame's AI storyboard (what the viewer SEES). Built from the visual judge's findings.
 STORYBOARD_RULES = """\
@@ -105,15 +165,16 @@ LIMITS_RESET_AT = 1797020216  # owner asked to reset the daily limits (2026-12-1
 MIN_SAMPLE_PER_NICHE = 12   # published videos before a niche can be judged
 
 # ---------------------------------------------------------------- long videos
-# Plan item 4: long-form builds watch time and gives a Shorts viewer somewhere to go next. Two a week, made on the
-# listed UTC weekdays, published at their own slot (17:00 UTC = 12:00 ET) so they never take a Short's slot.
+# Long-form builds watch time and gives a Shorts viewer somewhere to go next. Made on the listed UTC weekdays,
+# published at their own slot (17:00 UTC = 12:00 ET) so they never take a Short's slot.
 LONG = {
-    "weekdays_utc": [2, 5],      # Wednesday and Saturday
+    # Owner (2026-12-12): no limit of our own. One long video a day: with 5 Short slots it fills YouTube's allowance.
+    "weekdays_utc": [0, 1, 2, 3, 4, 5, 6],
     "slot_utc": "17:00",
-    "ask_min_s": 600, "ask_max_s": 760,   # with the grow passes this lands at about 8-10 minutes (8+ allows mid-roll ads)
+    "ask_min_s": 600, "ask_max_s": 760,   # written chapter by chapter, this lands at about 9-11 minutes (8+ allows mid-roll ads)
     "min_words": 1000,           # under ~7 minutes it is too short for a long video; the best draft is still used
-    "attempts_per_day": 3,
-    "gap_days": 2.5,             # a good long video in this window means the next one isn't due yet
+    "attempts_per_day": 2,       # a long render takes the server for an hour or more
+    "gap_days": 0.8,             # a good long video in this window means the next one isn't due yet
 }
 
 LONG_RULES = """\

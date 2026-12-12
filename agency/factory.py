@@ -164,11 +164,14 @@ class Factory:
         return json.loads(m.group(0))
 
     # ------------------------------------------------------------ production
-    def produce(self, name: str, niche: dict, notes: str, fmt: str = "short", log=print, storyboard_notes: str = "") -> dict:
+    def produce(self, name: str, niche: dict, notes: str, fmt: str = "short", log=print, storyboard_notes: str = "",
+                plan: dict | None = None) -> dict:
         lng = fmt == "long"
+        plan = plan or {}
         settings = {"topic": niche["topic"], "pillar": niche["pillar"], "audience": niche["audience"], "language": "en",
                     # models write under the asked length: asking for 52-62 s, then growing a short draft, lands at 45-60 s
-                    "min_s": playbook.LONG["ask_min_s"] if lng else 52, "max_s": playbook.LONG["ask_max_s"] if lng else 62,
+                    "min_s": playbook.LONG["ask_min_s"] if lng else plan.get("min_s", 52),
+                    "max_s": playbook.LONG["ask_max_s"] if lng else plan.get("max_s", 62),
                     "notes": notes[:4000], "storyboard_notes": storyboard_notes[:3000]}
         host = (getattr(playbook, "SERIES", {}).get(niche.get("id")) or {}).get("host")
         if host:
@@ -177,12 +180,12 @@ class Factory:
         pid = p["id"]
         log(f"project {pid} ({niche['style']})")
         try:
-            return self._run(pid, niche, notes, log, fmt)
+            return self._run(pid, niche, notes, log, fmt, min_words=None if lng else max(MIN_WORDS, int(plan.get("min_s", 0) * 1.9)))
         except Exception as e:
             raise FactoryError(f"[{pid}] {e}") from e
 
-    def _run(self, pid: str, niche: dict, notes: str, log, fmt: str = "short") -> dict:
-        min_words = playbook.LONG["min_words"] if fmt == "long" else MIN_WORDS
+    def _run(self, pid: str, niche: dict, notes: str, log, fmt: str = "short", min_words: int | None = None) -> dict:
+        min_words = min_words or (playbook.LONG["min_words"] if fmt == "long" else MIN_WORDS)
         self.wait(self.post(f"/projects/{pid}/ideas/generate", {"topic": niche["topic"], "pillar": niche["pillar"],
                                                                  "audience": niche["audience"], "notes": notes[:4000]}), "ideas", 900)
         cands = (self.get(f"/projects/{pid}").get("episode") or {}).get("candidates") or []

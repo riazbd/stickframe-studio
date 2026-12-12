@@ -157,13 +157,22 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     now = time.time()
     db.execute("INSERT INTO videos (id,niche,fmt,status,created_at,updated_at,attempts) VALUES (?,?,?,?,?,?,1)",
                (vid, niche["id"], fmt, "producing", now, now))
-    db.log("produce", f"{vid}: making a {niche['name']} {'long video' if fmt == 'long' else 'short'}")
+    plan = strategist.plan_for(niche, fmt)
+    db.update_video(vid, experiment={"niche": niche["id"], "plan": plan})
+    db.log("produce", f"{vid}: making a {niche['name']} {'long video' if fmt == 'long' else plan.get('length', '') + ' short'} "
+                      f"({plan['form']}, {plan['setting']})")
     try:
-        out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche, fmt), fmt=fmt,
-                        log=lambda m: db.log("produce", f"{vid}: {m}"), storyboard_notes=strategist.storyboard_notes_for(niche, fmt))
+        out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche, fmt, plan), fmt=fmt,
+                        log=lambda m: db.log("produce", f"{vid}: {m}"), storyboard_notes=strategist.storyboard_notes_for(niche, fmt),
+                        plan=plan)
     except (FactoryError, Exception) as e:  # one failed video never stops the channel
         db.update_video(vid, status="failed", error=str(e)[:1000])
         db.log("produce", f"{vid} failed: {str(e)[:300]}")
+        return None
+    if fmt == "short" and float(out.get("duration") or 0) > playbook.SHORT_MAX_S:
+        # over YouTube's Short length it would go out as an ordinary vertical video
+        db.update_video(vid, status="rejected", project_id=out["project_id"], error=f"too long for a Short ({out['duration']:.0f}s)")
+        db.log("produce", f"{vid} rejected: {out['duration']:.0f}s is too long for a Short")
         return None
     meta = packaging.build(f.ask_json, niche, out["idea"], out["script"], research.inspiration(niche["id"]), out["meta"],
                            series=strategist.series_for(niche["id"]), fmt=fmt)
@@ -172,13 +181,13 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     db.update_video(vid, status="ready", project_id=out["project_id"], title=title, idea=out["idea"],
                     video_path=out["video"], thumb_path=out["thumb"], meta=meta,
                     experiment={"niche": niche["id"], "style": niche["style"], "duration": out.get("duration"),
-                                "lessons": len(db.kv_get("lessons", []) or [])})
+                                "lessons": len(db.kv_get("lessons", []) or []), "plan": plan})
     storage.slim_render(out["project_id"], Path(out["video"]))
     script_text = " ".join(s.get("text", "") for s in out["script"].get("segments") or [])
     verdict = judge.judge(Path(out["video"]), script_text, float(out.get("duration") or 0), keep_sheet=storage.sheet_path(vid),
                           fmt=fmt)
     db.update_video(vid, experiment={"niche": niche["id"], "style": niche["style"], "duration": out.get("duration"),
-                                     "lessons": len(db.kv_get("lessons", []) or []), "judge": verdict})
+                                     "lessons": len(db.kv_get("lessons", []) or []), "judge": verdict, "plan": plan})
     if verdict.get("verdict") == "fail":
         db.update_video(vid, status="rejected", error="judge: " + "; ".join(verdict.get("problems") or [])[:900])
         fixes = (db.kv_get("judge_fixes", []) or []) + [f"[{niche['id']}] {x}" for x in verdict.get("fixes") or []]

@@ -115,10 +115,64 @@ def series_for(niche_id: str) -> dict | None:
     return {**base, "episode": done + 1}
 
 
-def notes_for(niche: dict, fmt: str = "short") -> str:
+def _recent_plans(niche_id: str | None, n: int) -> list[dict]:
+    q = "SELECT experiment FROM videos WHERE experiment IS NOT NULL" + (" AND niche=?" if niche_id else "") + \
+        " ORDER BY created_at DESC LIMIT ?"
+    out = []
+    for r in db.rows(q, ((niche_id, n) if niche_id else (n,))):
+        try:
+            out.append((json.loads(r["experiment"] or "{}") or {}).get("plan") or {})
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def pick_length() -> dict:
+    """A Short's length band, by weight. The weekly review can move the weights (kv 'length_weights')."""
+    w = db.kv_get("length_weights", {}) or {}
+    bands = playbook.SHORT_LENGTHS
+    weights = [max(float(w.get(b["id"], b["weight"])), 0.02) for b in bands]
+    return random.choices(bands, weights=weights, k=1)[0]
+
+
+def pick_form(niche_id: str) -> dict:
+    """A story form that suits the niche and wasn't used in its last few videos."""
+    fit = [f for f in playbook.STORY_FORMS if not f["niches"] or niche_id in f["niches"]]
+    recent = [p.get("form") for p in _recent_plans(niche_id, max(1, len(fit) // 2))]
+    fresh = [f for f in fit if f["id"] not in recent] or fit
+    return random.choice(fresh)
+
+
+def pick_setting() -> str:
+    """A main setting not used in the channel's last dozen videos."""
+    recent = {p.get("setting") for p in _recent_plans(None, 12)}
+    fresh = [x for x in playbook.SETTINGS if x not in recent] or playbook.SETTINGS
+    return random.choice(fresh)
+
+
+def plan_for(niche: dict, fmt: str = "short") -> dict:
+    """What makes this video different from the last ones: its length (Shorts), story form and main setting."""
+    form = pick_form(niche["id"])
+    plan = {"form": form["id"], "setting": pick_setting()}
+    if fmt == "short":
+        L = pick_length()
+        plan.update(length=L["id"], min_s=L["min_s"], max_s=L["max_s"])
+    return plan
+
+
+def notes_for(niche: dict, fmt: str = "short", plan: dict | None = None) -> str:
     lessons = db.kv_get("lessons", []) or []
     hot = research.inspiration(niche["id"])
-    parts = [playbook.LONG_RULES if fmt == "long" else playbook.SHORTS_RULES, playbook.AUDIENCE_RULES, f"NICHE DIRECTION: {niche['direction']}"]
+    plan = plan or {}
+    length = next((L for L in playbook.SHORT_LENGTHS if L["id"] == plan.get("length")), None)
+    parts = [playbook.LONG_RULES if fmt == "long" else playbook.shorts_rules(length), playbook.AUDIENCE_RULES,
+             f"NICHE DIRECTION: {niche['direction']}"]
+    form = next((f for f in playbook.STORY_FORMS if f["id"] == plan.get("form")), None)
+    if form:
+        parts.append(f"STORY FORM FOR THIS EPISODE: {form['text']}")
+    if plan.get("setting"):
+        parts.append(f"MAIN SETTING: {plan['setting']} (use it unless the idea truly needs another place; other scenes "
+                     "can move to nearby places).")
     series = series_for(niche["id"])
     if series:
         parts.append(f"SERIES: this is episode {series['episode']} of our series \"{series['name']}\". Each episode stands "
@@ -199,6 +253,7 @@ def review(factory: Factory) -> str:
                 status = "killed" if avg < best - 2.5 else ("winner" if avg >= best - 0.01 else "testing")
             db.execute("UPDATE niches SET weight=?, status=? WHERE id=?", (w, status, n["id"]))
             lines.append(f"{n['name']}: {len(s)} videos, score {avg:.1f} -> weight {w}, {status}")
+    lines += _weigh_lengths(perf)
     lessons = _learn(factory, perf)
     if lessons:
         lines.append("New lessons:\n- " + "\n- ".join(lessons))
@@ -211,6 +266,34 @@ def review(factory: Factory) -> str:
     return rep
 
 
+LENGTH_SAMPLE = 4   # published Shorts of a length before its weight moves
+
+
+def _plan(p: dict) -> dict:
+    try:
+        return (json.loads(p.get("experiment") or "{}") or {}).get("plan") or {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _weigh_lengths(perf: list[dict]) -> list[str]:
+    """Shorts of each length band are scored like niches: the best band keeps its weight, a band 3 points behind
+    drops to a small share (never zero, so a change in taste still shows)."""
+    by: dict[str, list[float]] = {}
+    for p in perf:
+        L = _plan(p).get("length")
+        if L:
+            by.setdefault(L, []).append(p["score"])
+    ready = {k: sum(v) / len(v) for k, v in by.items() if len(v) >= LENGTH_SAMPLE}
+    if len(ready) < 2:
+        return []
+    best = max(ready.values())
+    top = max(b["weight"] for b in playbook.SHORT_LENGTHS)
+    w = {k: round(max(0.08, top * math.exp((avg - best) / 1.5)), 3) for k, avg in ready.items()}
+    db.kv_set("length_weights", {**(db.kv_get("length_weights", {}) or {}), **w})
+    return [f"Short length {k}: {len(by[k])} videos, score {ready[k]:.1f} -> weight {w[k]}" for k in sorted(ready)]
+
+
 def _learn(factory: Factory, perf: list[dict]) -> list[str]:
     if len(perf) < 6:
         return []
@@ -219,11 +302,13 @@ def _learn(factory: Factory, perf: list[dict]) -> list[str]:
     def row(p):
         idea = json.loads(p["idea"] or "{}")
         s = p["snap"]
+        plan = _plan(p)
         return {"niche": p["niche"], "title": p["title"], "hook": idea.get("hook"), "views": s["views"],
-                "avg_view_pct": s["avg_pct"], "subs": s["subs"]}
+                "avg_view_pct": s["avg_pct"], "subs": s["subs"], "length": plan.get("length"), "story_form": plan.get("form"),
+                "setting": plan.get("setting")}
     prompt = ("You are the growth analyst of a faceless animated YouTube Shorts channel. Below are our best and worst "
               "videos with real analytics. Find the patterns that explain the difference (hook type, topic, title, "
-              "emotion, length). Return ONLY JSON: {\"lessons\": [\"5 short, concrete, actionable rules for the next "
+              "emotion, length, story form, setting). Return ONLY JSON: {\"lessons\": [\"5 short, concrete, actionable rules for the next "
               "scripts and titles, each under 25 words\"]}\n\nBEST:\n" + json.dumps([row(p) for p in perf[:5]], ensure_ascii=False) +
               "\n\nWORST:\n" + json.dumps([row(p) for p in perf[-5:]], ensure_ascii=False) +
               "\n\nPrevious lessons (keep the ones still supported):\n" + json.dumps(db.kv_get("lessons", []), ensure_ascii=False))

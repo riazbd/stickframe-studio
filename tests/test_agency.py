@@ -389,17 +389,16 @@ def test_every_series_has_one_recurring_host():
     assert builder.cast_host(sb, "b9_lena", "B4") is None  # a host from another style is ignored
 
 
-def test_long_videos_twice_a_week_in_their_own_slot(agency):
-    """Plan item 4: a long video on each long-video weekday, never two in a row, never in a Shorts slot or queue."""
+def test_long_videos_daily_in_their_own_slot(agency):
+    """A long video every day (owner: no limit of our own), one per day, never in a Shorts slot or queue."""
     import calendar
     db, playbook, strategist, runner = agency
     from agency import packaging
-    day = next(d for d in range(1, 8) if time.gmtime(calendar.timegm((2027, 1, d, 9, 0, 0))).tm_wday in playbook.LONG["weekdays_utc"])
-    on = calendar.timegm((2027, 1, day, 9, 0, 0))
-    off = next(on + k * 86400 for k in range(1, 7) if time.gmtime(on + k * 86400).tm_wday not in playbook.LONG["weekdays_utc"])
-    assert runner.long_due(on) and not runner.long_due(off)
+    on = calendar.timegm((2027, 1, 4, 9, 0, 0))
+    assert all(runner.long_due(on + k * 86400) for k in range(7))  # every weekday
     db.execute("INSERT INTO videos (id,niche,fmt,status,created_at) VALUES ('L1','money','long','ready',?)", (on - 3600,))
-    assert not runner.long_due(on)          # one is already made
+    assert not runner.long_due(on)          # one is already made today
+    assert runner.long_due(on + 86400)      # and the next is due tomorrow
     assert runner.backlog() == 0             # and it doesn't fill the Shorts queue
     slot = runner._slots(on, fmt="long")[0]
     assert time.strftime("%H:%M", time.gmtime(slot)) == playbook.LONG["slot_utc"]
@@ -438,3 +437,34 @@ def test_playbook_changes_reach_the_live_ledger(agency):
     assert rows["money"]["weight"] == 2.5 and rows["money"]["status"] == "winning"
     assert rows["ai1"]["style"] == playbook.DEFAULT_STYLE
     assert not any(n["style"] in playbook.RETIRED_STYLES for n in strategist.niches(False))
+
+
+def test_shorts_vary_in_length_story_form_and_place(agency):
+    """Phase 6: Shorts come in three lengths (up to about 2 minutes), each video gets a story form that suits its
+    niche and wasn't used in the niche's last videos, and a main setting the channel hasn't used lately."""
+    import json as _json
+    import random
+    db, playbook, strategist, runner = agency
+    random.seed(3)
+    rules = next(n for n in strategist.niches() if n["id"] == "rules")
+    seen_len, seen_form = set(), []
+    for i in range(12):
+        plan = strategist.plan_for(rules)
+        seen_len.add(plan["length"])
+        seen_form.append(plan["form"])
+        assert plan["form"] in {f["id"] for f in playbook.STORY_FORMS if not f["niches"] or "rules" in f["niches"]}
+        db.execute("INSERT INTO videos (id,niche,fmt,status,created_at,experiment) VALUES (?,?,?,?,?,?)",
+                   (f"P{i}", "rules", "short", "ready", time.time() + i, _json.dumps({"plan": plan})))
+    assert seen_len == {"quick", "extended", "story"}
+    assert all(a != b for a, b in zip(seen_form, seen_form[1:]))          # never the same form twice in a row
+    notes = strategist.notes_for(rules, "short", plan)
+    L = next(x for x in playbook.SHORT_LENGTHS if x["id"] == plan["length"])
+    assert f"LENGTH: {L['words']} spoken words" in notes and "{{" not in notes
+    assert "STORY FORM FOR THIS EPISODE" in notes and "MAIN SETTING" in notes
+    assert all(L["max_s"] * 1.15 < playbook.SHORT_MAX_S for L in playbook.SHORT_LENGTHS)
+    # the weekly review moves the length weights from measured scores
+    perf = [{"score": 8.0 if p["length"] == "story" else 4.0, "experiment": _json.dumps({"plan": p})}
+            for p in [{"length": "story"}] * 4 + [{"length": "quick"}] * 4]
+    strategist._weigh_lengths(perf)
+    w = db.kv_get("length_weights")
+    assert w["story"] > w["quick"] >= 0.08

@@ -15,6 +15,10 @@ CLICHES = [
 ]
 
 
+# Long videos run for many minutes (about 15 words a segment); 400 segments is well over an hour.
+MAX_SEGMENTS = 400
+
+
 class ScriptSegment(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Field(pattern=r"^seg_[0-9]{3}$")
@@ -37,7 +41,7 @@ class ScriptDoc(BaseModel):
     model_config = ConfigDict(extra="ignore")
     title: str = Field(min_length=3, max_length=120)
     hook: str = Field(min_length=3, max_length=300)
-    segments: list[ScriptSegment] = Field(min_length=1, max_length=120)
+    segments: list[ScriptSegment] = Field(min_length=1, max_length=MAX_SEGMENTS)
     language: str = "en"
 
     @field_validator("segments")

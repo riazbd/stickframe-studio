@@ -21,7 +21,7 @@ from ..providers.model_catalog import GEMINI_AUDIO_TAGS
 from ..providers.service import complete
 from ..styles.registry import get_style
 from .jsonfix import JSONRepairError, extract_json
-from .script_model import CLICHES, ScriptDoc, check_script, overlap_ratio
+from .script_model import CLICHES, MAX_SEGMENTS, ScriptDoc, check_script, overlap_ratio
 
 
 
@@ -176,11 +176,19 @@ def generate_script(style_id: str, fmt: str, idea: dict, settings: dict, previou
                                          ensure_ascii=False),
                          hook_words=16 if fmt == "short" else 26, audio_tags=", ".join(GEMINI_AUDIO_TAGS))
     prompt = _with_instructions(prompt, {"notes": settings.get("notes")})
+    want = int(min_s * 2.4)
+    if fmt == "long":
+        # Free models stop at 200-600 words however long the ask (2026-12-12). Chapter by chapter they reach any length.
+        try:
+            doc, attempts, source = write_in_chapters(idea, settings, style.info.narration_direction, want, int(max_s * 2.5))
+            checks = check_script(doc, fmt, min_s, max_s, previous_texts)
+            return {"doc": doc.model_dump(), "checks": checks, "source": source, "attempts": attempts}
+        except GenerationFailed:
+            pass  # the one-ask draft and its grow passes below still give a (shorter) script
     doc, res = _ask_json(prompt, "script", 7000 if fmt == "long" else 1600, validate=lambda d: ScriptDoc.model_validate(d),
                          use_cache=False)
     attempts = list(res.attempts)
-    want = int(min_s * 2.4)
-    for _ in range(LONG_EXPAND_PASSES if fmt == "long" else SHORT_EXPAND_PASSES):
+    for _ in range(LONG_EXPAND_PASSES if fmt == "long" else SHORT_EXPAND_PASSES + (1 if min_s > 70 else 0)):
         have = sum(len(strip_tags(x.text).split()) for x in doc.segments)
         if have >= want * 0.92:
             break
@@ -192,6 +200,105 @@ def generate_script(style_id: str, fmt: str, idea: dict, settings: dict, previou
             break
     checks = check_script(doc, fmt, min_s, max_s, previous_texts)
     return {"doc": doc.model_dump(), "checks": checks, "source": res.source, "attempts": attempts}
+
+
+# ------------------------------------------------------------------------------------------- long scripts by chapter
+CHAPTER_WORDS = 190        # one chapter call: a size every free model writes in full
+MIN_CHAPTERS, MAX_CHAPTERS = 4, 24
+
+
+def _idea_json(idea: dict) -> str:
+    return json.dumps({k: idea.get(k) for k in ("title", "premise", "hook", "angle", "payoff", "visual_moments")},
+                      ensure_ascii=False)
+
+
+def write_in_chapters(idea: dict, settings: dict, direction: str, min_words: int, max_words: int):
+    """A long script written as an outline, then one chapter per call, each call seeing the outline and the lines just
+    before it. Returns (ScriptDoc, attempts, source). Raises GenerationFailed when no outline or too few chapters come
+    back, so the caller can fall back to the one-ask draft."""
+    n = max(MIN_CHAPTERS, min(MAX_CHAPTERS, round(min_words / CHAPTER_WORDS)))
+    per = max(120, int(min_words * 1.08 / n))
+    notes = str(settings.get("notes") or "").strip()[:3000]
+    audience = settings.get("audience") or "general audience"
+    head = (f"You write narration for an original animated long-form YouTube video. Narration style: {direction}.\n"
+            f"Audience: {audience}. Language: {settings.get('language') or 'en'}.\nEpisode idea:\n{_idea_json(idea)}\n"
+            + (f"\nCreative instructions (follow them; the length asked below wins over any length they name):\n{notes}\n"
+               if notes else ""))
+
+    def _outline(d):
+        ch = d.get("chapters") if isinstance(d, dict) else None
+        if not isinstance(ch, list) or len(ch) < max(3, n - 2):
+            raise ValueError(f"give exactly {n} chapters")
+        out = [{"title": str(c.get("title") or "")[:90], "point": str(c.get("point") or "")[:300],
+                "example": str(c.get("example") or "")[:300]} for c in ch[:n] if isinstance(c, dict) and c.get("point")]
+        if len(out) < max(3, n - 2):
+            raise ValueError("every chapter needs a point")
+        return {"title": str(d.get("title") or idea.get("title") or "Untitled")[:110],
+                "hook": str(d.get("hook") or idea.get("hook") or "")[:290], "chapters": out}
+    outline, res = _ask_json(
+        head + f"\nPlan the video as exactly {n} chapters that build to one payoff. Chapter 1 opens on the hook; the last "
+        "chapter lands the payoff. Each chapter makes one sub-point with its own concrete mini story or worked example "
+        "(a person, a place, an object we can draw) and ends on a question the next chapter answers.\n"
+        'Return ONLY JSON: {"title": "...", "hook": "the first spoken line", "chapters": [{"title": "...", '
+        '"point": "what this chapter shows", "example": "the mini story or example"}]}',
+        "script:outline", 1800, validate=_outline, use_cache=False)
+    attempts, source = list(res.attempts), res.source
+    plan = "\n".join(f"{i + 1}. {c['title']}: {c['point']} (example: {c['example']})" for i, c in enumerate(outline["chapters"]))
+    segs: list[dict] = []
+    done = 0
+    for i, ch in enumerate(outline["chapters"]):
+        last = i == len(outline["chapters"]) - 1
+        before = " ".join(strip_tags(x["text"]) for x in segs[-4:])
+        role = ("Open with the hook as the very first line: \"" + outline["hook"] + "\"" if i == 0 else
+                "Carry straight on from the lines before; don't greet or recap the whole video.")
+        if last:
+            role += " End with a one-line recap of the payoff and a call to action of at most 5 words."
+        want = per
+
+        def _chapter(d, want=want):
+            raw = d.get("segments") if isinstance(d, dict) else d
+            if not isinstance(raw, list):
+                raise ValueError("return {\"segments\": [...]}")
+            out = []
+            for x in raw:
+                if isinstance(x, dict) and str(x.get("text") or "").strip():
+                    beat = x.get("beat") if x.get("beat") in ("hook", "setup", "build", "turn", "payoff", "cta") else "build"
+                    out.append({"text": re.sub(r"\s+", " ", str(x["text"])).strip()[:900], "beat": beat,
+                                "delivery": (str(x.get("delivery"))[:280] if x.get("delivery") else None),
+                                "visual": (str(x.get("visual"))[:390] if x.get("visual") else None)})
+            words = sum(len(strip_tags(o["text"]).split()) for o in out)
+            if words < want * 0.6:
+                raise ValueError(f"this chapter must be about {want} words; it is {words}")
+            return out
+        prompt = (head + f"\nThe whole video, chapter by chapter:\n{plan}\n\nNow write ONLY chapter {i + 1} of "
+                  f"{len(outline['chapters'])}: \"{ch['title']}\". About {want} spoken words as {max(6, want // 15)} segments "
+                  "of 10-20 words each. Every segment is one new shot. \"text\" is exactly what the narrator says, like a "
+                  "friend explaining: concrete, uses \"you\", and never describes the screen or camera. Put what we see "
+                  "only in \"visual\". " + role + "\n"
+                  + (f"The lines just before this chapter: \"{before[-700:]}\"\n" if before else "")
+                  + 'Return ONLY JSON: {"segments": [{"beat": "build", "text": "...", "delivery": "calm, curious", '
+                  '"visual": "what we see"}]}')
+        got = None
+        for _ in range(2):
+            try:
+                got, r = _ask_json(prompt, "script:chapter", 2600, validate=_chapter, use_cache=False)
+                attempts += list(r.attempts)
+                break
+            except GenerationFailed as e:
+                attempts += list(e.attempts)
+        if got:
+            segs += got
+            done += 1
+    if done < max(3, len(outline["chapters"]) * 0.6):
+        raise GenerationFailed(f"only {done} of {len(outline['chapters'])} chapters came back", attempts)
+    segs = segs[:MAX_SEGMENTS]
+    segs[0]["beat"] = "hook"
+    if len(segs) > 2 and segs[-1]["beat"] not in ("payoff", "cta"):
+        segs[-1]["beat"] = "cta" if len(strip_tags(segs[-1]["text"]).split()) <= 8 else "payoff"
+    doc = ScriptDoc.model_validate({"title": outline["title"], "hook": outline["hook"] or segs[0]["text"][:290],
+                                    "language": settings.get("language") or "en",
+                                    "segments": [{**x, "id": f"seg_{k:03d}"} for k, x in enumerate(segs, start=1)]})
+    return doc, attempts, source
 
 
 # Free models write a long-form script at a third to a half of the asked length (2026-12-12: 200-470 words for a 650-
