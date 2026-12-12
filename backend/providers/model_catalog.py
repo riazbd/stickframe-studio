@@ -100,8 +100,7 @@ GROQ_MODELS = [
      "pricing_note": "Free plan: about 30 req/min, 1K req/day, 8K tokens/min per model; no card on the account.",
      "pricing_source": "console.groq.com/docs/rate-limits checked 2026-12-12", "last_verified": "2026-12-12",
      "capabilities": {"priority": k}}
-    for k, (mid, name) in enumerate([("openai/gpt-oss-120b", "GPT-OSS 120B"), ("qwen/qwen3.8-27b", "Qwen 3.8 27B"),
-                                     ("llama-3.3-70b-versatile", "Llama 3.3 70B")])
+    for k, (mid, name) in enumerate([("openai/gpt-oss-120b", "GPT-OSS 120B"), ("qwen/qwen3.8-27b", "Qwen 3.8 27B")])
 ]
 
 GEMINI_TTS_MODELS = [
