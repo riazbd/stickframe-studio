@@ -110,8 +110,10 @@ def proportions(character_id: str, fmt: str) -> RigProportions:
 
 # Natural, restrained poses: real people rarely hold a pose at full stretch.
 POSES: dict[str, Pose] = {
-    "stand": make_pose(fs=6, fe=10, bs=-6, be=10, fh=2, fk=2, bh=-2, bk=2),
-    "idle": make_pose(fs=4, fe=14, bs=-5, be=12, fh=3, fk=3, bh=-3, bk=3, lean=3, head=4),
+    # judge 2026-12-12: "posture unnaturally stiff". Real people stand with soft knees and bent elbows, weight a
+    # little forward; the old stand was nearly straight-legged with the arms hanging dead
+    "stand": make_pose(fs=7, fe=20, bs=-5, be=16, fh=7, fk=11, bh=-3, bk=4, lean=2, head=-1),
+    "idle": make_pose(fs=4, fe=16, bs=-5, be=14, fh=4, fk=3, bh=-5, bk=12, lean=3, head=4),
     "cautious": make_pose(fs=30, fe=100, bs=-10, be=22, lean=9, head=6, fh=10, fk=10, bh=-8, bk=8),
     "think": make_pose(fs=78, fe=138, bs=-4, be=100, head=-6, chin=1),
     "point": make_pose(fs=82, fe=2, bs=-8, be=14, lean=3, fpt=1),
