@@ -16,6 +16,8 @@ BASE_NEGATIVE = ("The place is completely deserted and unoccupied, an empty set 
                  "furniture, objects, plants and sky. Every surface is blank and unlabelled, without writing, lettering, "
                  "numbers, logos or watermark; no frame or border.")
 
+INDOOR = "Fully enclosed indoors: solid walls meet a solid painted ceiling, the room closed on every side."
+
 TIME_WORDS = {
     "day": "in clear daylight",
     "dusk": "at dusk, low warm sun and long soft shadows",
@@ -100,6 +102,7 @@ class PaintKit:
     composition_portrait: str = COMPOSITION_PORTRAIT
     composition_landscape: str = COMPOSITION_LANDSCAPE
     time_words: dict[str, str] = field(default_factory=lambda: dict(TIME_WORDS))
+    indoor: frozenset = frozenset()      # templates that are rooms: the picture gets a solid ceiling, never sky
 
     def place(self, template: str, location: str) -> str:
         raw = scrub((location or "").strip())
@@ -127,5 +130,9 @@ class PaintKit:
         comp = self.composition_portrait if portrait else self.composition_landscape
         for f in negated_features(location):  # "with no windows": the stock composition must not ask for windows either
             comp = re.sub(rf",?\s*(?:and\s+)?\b{re.escape(f)}s?\b", "", comp, flags=re.I)
-        parts += [f"Palette: {self.palette}.", comp + ".", self.extra, self.negative]
+        neg = self.negative
+        if template in self.indoor:
+            # "furniture, objects, plants and sky" painted hallways and bedrooms open to a starry sky
+            neg = neg.replace("plants and sky", "plants") + " " + INDOOR
+        parts += [f"Palette: {self.palette}.", comp + ".", self.extra, neg]
         return " ".join(p.strip() for p in parts if p and p.strip())

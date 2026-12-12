@@ -308,3 +308,12 @@ def test_prop_state_words_never_crash_a_render():
     assert PropPlacement(ref="p1", prop_id="phone", state={"screen": "glowing_coral"}).state == {"screen": 1.0}
     assert PropPlacement(ref="p1", prop_id="phone", state={"screen": "dark"}).state == {"screen": 0.0}
     assert PropPlacement(ref="p1", prop_id="door", state={"open": "0.3"}).state == {"open": 0.3}
+
+
+def test_indoor_places_get_a_ceiling_not_sky():
+    from backend.styles.b4.paint_kit import kit
+    k = kit()
+    hall = k.prompt("hallway", "", "night", "", True)
+    assert "sky" not in hall.lower() and "ceiling" in hall.lower()
+    street = k.prompt("street", "", "night", "", True)
+    assert "sky" in street.lower()

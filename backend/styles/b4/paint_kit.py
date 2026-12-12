@@ -33,8 +33,11 @@ PLACES = {
     "store": "a small convenience store with shelves, a counter, fridges and glass doors",
 }
 
+INDOOR = frozenset({"blank", "hallway", "room", "bedroom", "kitchen", "office", "basement", "elevator", "stairwell",
+                    "parking", "store"})
+
 
 def kit() -> PaintKit:
-    return PaintKit(style_lock=STYLE_LOCK, palette=PALETTE, places=PLACES,
+    return PaintKit(style_lock=STYLE_LOCK, palette=PALETTE, places=PLACES, indoor=INDOOR,
                     extra="Few thin vertical lines such as pipes or poles in the middle of the picture; keep the centre of the floor "
                           "bare and open.")
