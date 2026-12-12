@@ -105,3 +105,12 @@ def test_second_beat_only_adds_real_actions(style):
                 c["expression"] = expr
         out = finish(sb, style, "short", "", "")["storyboard"]  # validate() raises on an unknown action
         assert all(e["action"] in ACTIONS for sc in out["scenes"] for e in sc["animation_events"]), expr
+
+
+def test_scenes_do_not_all_open_on_the_same_framing():
+    # judge 2026-12-12: "near-identical framing across scenes"
+    from backend.storyboard.builder import build_rule_based, finish
+    from tests.scripts import SCRIPTS
+    sb = finish(build_rule_based(SCRIPTS["phone"], "B4", "short")["storyboard"], "B4", "short", "", "")["storyboard"]
+    firsts = [(sc["shots"][0]["label"], round(sc["shots"][0]["zoom"], 2)) for sc in sb["scenes"]]
+    assert len(set(firsts)) >= 3, firsts

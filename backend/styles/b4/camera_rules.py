@@ -68,8 +68,17 @@ def plan_shots(scene: dict, fmt: str = "short") -> dict:
         cam["move"] = "static"
     if scene.get("shots_locked"):
         return scene
+    # Judge 2026-12-12: "near-identical framing across scenes". Every scene used to open on the same wide shot (and a
+    # short scene never left it), so the frame grid showed one picture. The cycle now starts where the scene's place
+    # in the film puts it, and a short scene gets that one framing on its lead.
+    offset = max(0, int(scene.get("sequence") or 1) - 1)
+    lead0 = (scene.get("characters") or [None])[0]
     if dur <= MAX_SHOT + 1e-6:
-        scene["shots"] = [{"start": 0.0, "focus_x": 0.5, "focus_y": 0.5, "zoom": 1.0, "label": "wide"}]
+        label = ("wide", "medium", "close", "medium")[offset % 4] if lead0 else "wide"
+        focus = _focus_of(scene, lead0["ref"], g) if label != "wide" else None
+        shot = {"start": 0.0, "focus_x": round(focus[0], 3) if focus else 0.5,
+                "focus_y": round(focus[1], 3) if focus else 0.5, "zoom": FRAMINGS[label], "label": label}
+        scene["shots"] = [keep_head_clear(shot, _head_of(lead0, g)[1], g) if lead0 else shot]
         return scene
     n = int(dur // 2.6) + 1
     seg = dur / n
@@ -82,7 +91,7 @@ def plan_shots(scene: dict, fmt: str = "short") -> dict:
             near = [e for e in evs if abs(e.get("start", 0) - start) < seg * 0.35 and e.get("start", 0) > shots[-1]["start"] + 0.8]
             if near:
                 start = round(max(shots[-1]["start"] + 0.8, near[0]["start"] - 0.12), 3)
-        label = cycle[i % len(cycle)]
+        label = cycle[(i + offset) % len(cycle)]
         upcoming = [e for e in evs if start <= e.get("start", 0) < start + seg and e.get("target") not in ("", "camera", "scene")]
         focus = _focus_of(scene, upcoming[0]["target"], g) if upcoming else None
         if focus is None:

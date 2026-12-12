@@ -455,3 +455,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - second_beat now only uses poses that are also ACTIONS, and `prune_dangling_events` drops any event with an unknown
   action before validate(), so a rule like this can't sink a storyboard again.
 - Test `test_second_beat_only_adds_real_actions` (B1, B4, B9; fails without the fix). Fast 127 passed.
+
+### B4 scenes open on different framings (2026-12-12, Claude Duet)
+- The judge rejected every survival-rule short since the reset for "near-identical framing": `plan_shots` opened every
+  short scene wide at zoom 1.0 and every long scene on the same first shot of the cycle.
+- Short scenes now open on wide / medium / close / medium by scene sequence (focused on the lead, head kept clear), and
+  long scenes start the shot cycle at an offset per scene. RENDERER_VERSION 1.0.17.
+- Test `test_scenes_do_not_all_open_on_the_same_framing` (fails without the change). Fast 128 passed, slow 2 passed.
