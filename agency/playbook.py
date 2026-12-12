@@ -16,7 +16,10 @@ VIRAL SHORT RULES (follow all):
 5. "text" is exactly what the narrator SAYS out loud to the viewer, like a friend telling a story: punchy, concrete,
    short sentences, uses "you". It NEVER describes the screen or camera: no "appears", "shows", "flashes", "fades",
    "glows", "zooms", "on screen", "in bold", no quoted UI labels. Bad: "A counter '1' appears on the heart icon."
-   Good: "Your brain just logged it. One play." Numbers and specific details beat vague words.
+   Good: "Your brain just logged it. One play." Concrete details beat vague words: what you see, hear and feel.
+   A number only when it is true. In a story, never stop for invented science, lore, statistics or a "most people
+   assume" aside: the story check rejects scripts that break their own spell that way. Keep ONE point of view all
+   the way through (all "you", or all about one named person), never both.
 6. LENGTH: {{words}} spoken words in total ({{seconds}}). Fewer than {{floor}} words is a failure. Cut filler, not substance.
 7. End so the last line flows naturally back into the first line (loop), OR end on a sharp twist. Never a long goodbye.
 8. CTA: at most 5 words, tied to the topic (e.g. "Follow for part two." / "Comment your answer."). Never "like and subscribe".
@@ -90,10 +93,14 @@ VERTICAL SHORT VISUAL RULES (viewers watch on a phone):
 1. Show literally what each line says: if the narration names an object or action, that prop/action is on screen, big.
 2. A new shot every line: change background, camera (zoom_in / push_in for close-ups), prop or character action.
    Never keep the same room and pose for more than one segment.
-3. Scene 1 is the hook: one large, clear subject (prop scaled up 2-3x or a camera zoom on it) that matches the first line.
-4. Props that matter are scaled up (scale 1.8-3.0) and placed near the frame centre; tiny props on the floor are invisible.
+3. Scene 1 is the hook: the person reacting to the first line, framed close with a camera zoom.
+4. Every place is a painted picture that already holds its doors, furniture, trees and cars: never add those as props.
+   Props are real size (scale 1.0-1.4): a hand-sized thing goes in a hand, a bigger one on the floor beside the
+   person, never two on one spot. If no prop in the list really is the thing the line names, use none and show the
+   person's reaction instead: a box is not a napkin dispenser and a paper plane is not a napkin.
 5. On-screen text only for a number or an amount ("3 AM", "$40"), at most 3 words. Captions already carry the words, so no keyword labels.
 6. Only use characters and props that the narration mentions. No unexplained figures, shadows or objects.
+   The story's person is in nearly every scene; a scene with nobody in it is rare.
 7. Every scene has at least two visible actions (gesture, reaction, prop reveal/move, camera move).
 """
 
