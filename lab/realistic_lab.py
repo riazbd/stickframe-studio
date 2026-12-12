@@ -26,7 +26,8 @@ cpu_image = modal.Image.debian_slim(python_version="3.12").pip_install("huggingf
 gpu_image = (modal.Image.debian_slim(python_version="3.12").apt_install("git", "ffmpeg")
              .pip_install("torch", "torchvision", "transformers>=4.51", "accelerate", "sentencepiece", "protobuf",
                           "ftfy", "imageio", "imageio-ffmpeg", "pillow", "safetensors", "huggingface_hub")
-             .pip_install(f"git+https://github.com/huggingface/diffusers@{DIFFUSERS_COMMIT}"))
+             .pip_install(f"git+https://github.com/huggingface/diffusers@{DIFFUSERS_COMMIT}")
+             .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}))
 
 
 @app.function(image=cpu_image, volumes={"/models": weights}, timeout=3600, cpu=4, memory=8192)
@@ -49,7 +50,11 @@ def animate(png: bytes, prompt: str, width: int = 704, height: int = 1280, frame
     vae = AutoencoderKLWan.from_pretrained(VIDEO_DIR, subfolder="vae", torch_dtype=torch.float32)
     pipe = WanImageToVideoPipeline.from_pretrained(VIDEO_DIR, vae=vae, torch_dtype=torch.bfloat16)
     pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=8.0)
-    pipe.to("cuda")
+    # 121 frames at 704x1280 ran a 48 GB L40S out of memory in the VAE: decode in tiles, keep idle parts on the CPU
+    pipe.enable_model_cpu_offload()
+    for fn in ("enable_tiling", "enable_slicing"):
+        if hasattr(pipe.vae, fn):
+            getattr(pipe.vae, fn)()
     load_s = time.time() - t0
     img = Image.open(io.BytesIO(png)).convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
     t1 = time.time()

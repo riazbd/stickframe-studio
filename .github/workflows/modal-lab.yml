@@ -25,6 +25,24 @@ jobs:
         run: |
           case "$SCRIPT" in *[!A-Za-z0-9_.-]*|"") echo "bad script name"; exit 1;; esac
           cd lab && modal run "$SCRIPT" --outdir lab_out
+      - name: print results
+        # the artifact store is out of reach from where the results are read, so the files also go to the log
+        if: always()
+        run: |
+          pip install -q pillow
+          python - <<'PY'
+          import base64, io, os, textwrap
+          from PIL import Image
+          d = "lab/lab_out"
+          for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+              p = os.path.join(d, name)
+              if name.endswith(".png"):
+                  buf = io.BytesIO(); Image.open(p).convert("RGB").save(buf, "JPEG", quality=90); data = buf.getvalue(); name = name[:-4] + ".jpg"
+              else:
+                  data = open(p, "rb").read()
+              for line in textwrap.wrap(base64.b64encode(data).decode(), 4000):
+                  print(f"B64:{name}:{line}")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
