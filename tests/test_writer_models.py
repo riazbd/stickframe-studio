@@ -7,7 +7,7 @@ from backend.providers.base import ChatRequest, RateLimited
 
 def test_writing_purposes_are_recognised():
     assert service.is_writing("script:chapter") and service.is_writing("agency") and service.is_writing("topics")
-    assert not service.is_writing("storyboard")
+    assert service.is_writing("storyboard") and not service.is_writing("vision") and not service.is_writing("tts")
     assert service.WRITER_ORDER[0] == "gemini_text"
 
 

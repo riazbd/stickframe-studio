@@ -233,8 +233,9 @@ NVIDIA_TIMEOUT_S = 75.0  # NVIDIA's free endpoint can hold a request for many mi
 
 
 def is_writing(purpose: str | None) -> bool:
-    p = str(purpose or "").lower()
-    return p.startswith(WRITING_PURPOSES) and not p.startswith("storyboard")
+    # storyboards too (2026-12-12): the free OpenRouter models dropped most narration lines from a storyboard, the
+    # video fell back to the rule-based one and showed a flat indoors for a story at a mountain lake
+    return str(purpose or "").lower().startswith(WRITING_PURPOSES)
 
 
 def eligible_models(kind: str = "text") -> list[tuple[dict, dict]]:
