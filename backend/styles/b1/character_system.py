@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import random
 
-from ...animation.rig import Pose, RigProportions, apply_hand_ik, hand_to_chin, make_pose, solve_skeleton
+from ...animation.rig import Pose, RigProportions, apply_hand_ik, hand_to_chin, feet_free, make_pose, plant_feet, solve_skeleton
 from ...animation.state import CharacterState
 from ...rendering import toon
 from ...rendering.canvas import Canvas
@@ -119,6 +119,7 @@ GAIT = {
 def draw(cv: Canvas, st: CharacterState, boil: int, fmt: str, light_dir: float = -1.0, cast_seed: str | None = None) -> None:
     prop = proportions(st.character_id, fmt)
     sk = solve_skeleton(st.pose, prop, st.x, st.y, st.scale, st.facing, st.grounded)
+    plant_feet(sk, prop, st.steps, lifted=feet_free(st.pose, st.grounded, st.steps))
     hand_to_chin(sk, prop, st.pose.get("chin", 0.0))
     for limb, (target, w) in st.ik.items():
         apply_hand_ik(sk, prop, limb, target, w)

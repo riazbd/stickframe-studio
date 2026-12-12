@@ -75,3 +75,34 @@ def test_scene_text_near_the_edge_stays_in_frame(style):
     without = np.asarray(SceneRenderer(sc, get_style(style), "short", out_w=360).render(1.0).convert("L"), dtype=float)
     cols = np.where(np.abs(with_text - without).max(axis=0) > 40)[0]
     assert len(cols) and cols.max() < with_text.shape[1] - 4 and cols.min() > with_text.shape[1] * 0.2
+
+
+def test_walking_feet_stay_planted_and_bones_keep_their_length():
+    import math
+    from backend.animation.scene_runtime import SceneRuntime
+    from backend.styles.registry import get_style
+    from backend.styles.b4 import character_system as cs
+    st = get_style("B4")
+    scene = {"scene_id": "wk", "duration": 4.0, "background": {"template": "street"}, "camera": {"move": "static"},
+             "characters": [{"ref": "a", "character_id": "b4_rowan", "x": 0.2, "facing": "right", "pose": "stand"}],
+             "props": [], "texts": [],
+             "animation_events": [{"id": "w", "action": "walk_to", "target": "a", "start": 0.2, "duration": 3.4, "params": {"x": 0.8}}]}
+    rt = SceneRuntime(scene, st, "long", 1920, 1080, 24, 0.0)
+    planted, prev = 0, None
+    for i in range(30, 60):
+        c = rt.frame(i / 24).characters[0]
+        assert c.steps is not None
+        prop, sk = cs._solve(c, "long")
+        j = sk.joints
+        H = prop.height * sk.scale
+        for limb in ("f", "b"):
+            assert abs(math.dist(j[f"{limb}_hip"], j[f"{limb}_knee"]) - prop.thigh * H) < 0.5
+            assert abs(math.dist(j[f"{limb}_knee"], j[f"{limb}_foot"]) - prop.shin * H) < 0.5
+        if prev is not None:
+            for limb in ("f", "b"):
+                # a foot on the floor in two frames running has not moved along it: no skating
+                if c.steps[limb][1] == 0 and prev[0][limb][1] == 0:
+                    assert abs(j[f"{limb}_foot"][0] - prev[1][f"{limb}_foot"][0]) < 1.0
+                    planted += 1
+        prev = (c.steps, dict(j))
+    assert planted > 15

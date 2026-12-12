@@ -189,6 +189,66 @@ def apply_hand_ik(sk: Skeleton, prop: RigProportions, limb: str, target: tuple[f
     return reached
 
 
+def feet_free(pose: dict, grounded: bool = True, steps: dict | None = None) -> bool:
+    """Feet are left where the pose puts them: in the air, sitting, kneeling, crouching or kicking."""
+    if not grounded or pose.get("lift", 0.0) > 0.025 or pose.get("crouch", 0.0) > 0.02:
+        return True
+    return steps is None and max(abs(pose.get("fh", 0.0)), abs(pose.get("bh", 0.0))) > 35
+
+
+def plant_feet(sk: Skeleton, prop: RigProportions, steps: dict | None = None, lifted: bool = False) -> None:
+    """Feet on the floor.
+
+    Without steps (standing): a foot that floats a little above the floor because its knee is bent is put down on the
+    floor, the knee taking the bend, so a weight-shift pose never hovers. A foot raised on purpose (more than 0.14 of
+    the figure's height, a kick or a step up) is left alone, and nothing is planted while the figure is in the air.
+
+    With steps (walking): {"f": (dx, up), "b": (dx, up)} gives each foot's place in figure heights relative to where
+    it stands at rest, dx along the screen's x and up above the floor. The stance foot's dx is worked out by the caller
+    so that it stays still on the floor while the body passes over it (no sliding); the swing foot travels in an arc.
+    When the hips are too high for a foot to reach, the whole body sinks (the dip of a real stride)."""
+    H = prop.height * sk.scale
+    j = sk.joints
+    if lifted:
+        return
+    floor = max(j["f_foot"][1], j["b_foot"][1])
+    reach = (prop.thigh + prop.shin) * H * 0.995
+    d = 1.0 if sk.facing >= 0 else -1.0
+    targets: dict[str, tuple[float, float]] = {}
+    if steps:
+        for limb in ("f", "b"):
+            dx, up = steps.get(limb, (0.0, 0.0))
+            rest = j[f"{limb}_foot"]
+            targets[limb] = (rest[0] + dx * H, floor - up * H)
+        sink = 0.0
+        for limb, (tx, ty) in targets.items():
+            hx, hy = j[f"{limb}_hip"]
+            ddx, ddy = tx - hx, ty - hy
+            if abs(ddx) < reach:
+                need = ddy - math.sqrt(reach * reach - ddx * ddx)
+                sink = max(sink, need)
+        if sink > 0:
+            for k in list(j):
+                if not k.endswith(("_foot", "_toe")):
+                    j[k] = (j[k][0], j[k][1] + sink)
+    else:
+        for limb in ("f", "b"):
+            fx, fy = j[f"{limb}_foot"]
+            gap = floor - fy
+            if 0.5 < gap < 0.14 * H:
+                targets[limb] = (fx, floor)
+    for limb, tgt in targets.items():
+        toe_v = (j[f"{limb}_toe"][0] - j[f"{limb}_foot"][0], j[f"{limb}_toe"][1] - j[f"{limb}_foot"][1])
+        knee, foot, _ = solve_two_bone(j[f"{limb}_hip"], tgt, prop.thigh * H, prop.shin * H, -d)
+        # in front view the knee bends out to the side, never across the other leg
+        if abs(sk.facing) < 0.3:
+            out = 1.0 if limb == "f" else -1.0
+            kx = j[f"{limb}_hip"][0] + (foot[0] - j[f"{limb}_hip"][0]) * 0.5
+            knee = (kx + (knee[0] - kx) * abs(sk.facing) / 0.3 + out * (1 - abs(sk.facing) / 0.3) * abs(knee[0] - kx), knee[1])
+        j[f"{limb}_knee"], j[f"{limb}_foot"] = knee, foot
+        j[f"{limb}_toe"] = (foot[0] + toe_v[0], foot[1] + toe_v[1])
+
+
 def chin_point(sk: Skeleton, prop: RigProportions) -> tuple[float, float]:
     """Where a fist rests under the chin: just below the jaw, a little toward the face."""
     hx, hy = sk.joints["head"]

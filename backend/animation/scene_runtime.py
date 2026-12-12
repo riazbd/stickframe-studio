@@ -162,6 +162,7 @@ class CharActor:
         # breathing / idle life (never counted as meaningful motion)
         br = math.sin(t * 2 * math.pi * 0.27 + self.seed % 7)
         pose = add_pose(pose, {"lean": br * 0.8, "fs": br * 1.5, "bs": -br * 1.5, "head": br * 0.6})
+        walk_steps = None
         for ov in self.overlays:
             if not (ov.t0 <= t <= ov.t1):
                 continue
@@ -169,18 +170,41 @@ class CharActor:
             env = smoothstep(0, 0.12, u) * (1 - smoothstep(0.88, 1.0, u))
             if ov.kind in ("walk", "run"):
                 g = gait[ov.kind]
-                dist = abs(self.tr.track("x").value_at(t) - self.tr.track("x").value_at(ov.t0))
+                x0 = self.tr.track("x").value_at(ov.t0)
+                dist = abs(x - x0)
                 stride = g["stride"] * H
-                ph = dist / max(1.0, stride) * math.pi + (0 if ov.kind == "walk" else 0)
-                if dist < 1:
+                if dist >= 1:
+                    # planted feet: one step per stride of body travel; the stance foot stays put on the floor while
+                    # the body passes over it, the swing foot travels two strides in an arc (no sliding, no skating)
+                    move = 1.0 if x >= x0 else -1.0
+                    cyc = dist / max(1.0, stride) / 2.0
+                    lift_h = 0.05 if ov.kind == "walk" else 0.11
+                    steps, rel = {}, {}
+                    for limb, off in (("f", 0.0), ("b", 0.5)):
+                        c = (cyc + off) % 1.0
+                        if c < 0.5:
+                            r, up = 0.5 - 2 * c, 0.0
+                        else:
+                            v = 2 * c - 1
+                            r, up = -0.5 + v, lift_h * math.sin(math.pi * v)
+                        rel[limb] = r
+                        steps[limb] = (move * r * g["stride"] * env, up * env)
+                    d = 1.0 if facing >= 0 else -1.0
+                    fwd = rel["f"] * 2 * move * d  # +1 = front foot ahead of the body in the facing direction
+                    bend = g["elbow"] * (0.5 if ov.kind == "walk" else 1.1)  # runners pump with elbows bent near square
+                    delta = {"fs": -g["arm"] * fwd - (0 if ov.kind == "walk" else 14), "bs": g["arm"] * fwd - (0 if ov.kind == "walk" else 14),
+                             "fe": bend, "be": bend,
+                             "lean": g["lean"]}
+                    pose = add_pose(pose, delta, env)
+                    walk_steps = steps
+                else:
+                    # walking on the spot (no travel): feet lift in turn and come down in the same place
                     ph = (t - ov.t0) * (5.0 if ov.kind == "walk" else 8.5)
-                sn = math.sin(ph)
-                k_f = max(0.0, math.sin(ph + math.pi / 2))
-                k_b = max(0.0, math.sin(ph - math.pi / 2))
-                delta = {"fh": g["hip"] * sn, "bh": -g["hip"] * sn, "fk": g["knee"] * k_f ** 1.5, "bk": g["knee"] * k_b ** 1.5,
-                         "fs": -g["arm"] * sn, "bs": g["arm"] * sn, "fe": g["elbow"] * 0.5, "be": g["elbow"] * 0.5, "lean": g["lean"]}
-                pose = add_pose(pose, delta, env)
-                pose["lift"] = pose.get("lift", 0) + abs(math.cos(ph)) * g["bob"] * env
+                    sn = math.sin(ph)
+                    lift_h = 0.04 if ov.kind == "walk" else 0.08
+                    walk_steps = {"f": (0.0, lift_h * max(0.0, sn) * env), "b": (0.0, lift_h * max(0.0, -sn) * env)}
+                    pose = add_pose(pose, {"fs": -g["arm"] * sn * 0.6, "bs": g["arm"] * sn * 0.6, "fe": g["elbow"] * 0.4,
+                                           "be": g["elbow"] * 0.4, "lean": g["lean"] * 0.5}, env)
             elif ov.kind == "wave":
                 pose = add_pose(pose, {"fe": 24 * math.sin((t - ov.t0) * 2 * math.pi * 2.4)}, env)
             elif ov.kind == "nod":
@@ -228,7 +252,7 @@ class CharActor:
                     if w > 0:
                         ik[limb] = (target(t), w)
         return CharacterState(self.ref, self.cid, x, y, s["scale"], facing, pose, face, s["opacity"], ik,
-                              True, talk_amt, self.layer, mouth_shape=mouth_shape)
+                              True, talk_amt, self.layer, mouth_shape=mouth_shape, steps=walk_steps)
 
 
 class PropActor:
