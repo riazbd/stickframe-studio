@@ -115,3 +115,36 @@ def test_busy_hands_and_loose_props():
                "animation_events": [{"target": "hero", "action": "pick_up", "params": {"prop": "t"}}]}]
     hand_loose_props(picked)
     assert not picked[0]["props"][0].get("held_by")
+
+
+def test_no_clones_and_no_empty_pictures():
+    from backend.storyboard.builder import no_clones, people_in_every_scene
+    sc = [{"scene_id": "s1", "characters": [{"ref": "a", "character_id": "juno"}, {"ref": "b", "character_id": "stranger"},
+                                            {"ref": "c", "character_id": "stranger"}]},
+          {"scene_id": "s2", "characters": []}, {"scene_id": "s3", "characters": []}]
+    no_clones(sc, tense=False)
+    ids = [c["character_id"] for c in sc[0]["characters"]]
+    assert len(set(ids)) == 3 and "stranger" not in ids
+    people_in_every_scene(sc, tense=False)
+    assert [c["character_id"] for c in sc[1]["characters"]] == ["juno"] and sc[2]["characters"]
+    thr = [{"scene_id": "s1", "characters": [{"ref": "a", "character_id": "rowan"}, {"ref": "b", "character_id": "stranger"}]},
+           {"scene_id": "s2", "characters": []}, {"scene_id": "s3", "characters": []}]
+    no_clones(thr, tense=True)
+    assert thr[0]["characters"][1]["character_id"] == "stranger"
+    people_in_every_scene(thr, tense=True)
+    assert not thr[1]["characters"] and thr[2]["characters"]  # one empty beat in a thriller, never two
+
+
+def test_close_ups_keep_faces_below_on_screen_text():
+    from backend.styles.cartoon.camera_rules import GEOMETRY, _head_of, _screen_y, plan_shots
+    sc = {"sequence": 3, "duration": 2.5, "characters": [{"ref": "a", "character_id": "juno", "x": 0.5}],
+          "texts": [{"ref": "t", "text": "Q3 Targets", "y": 0.34}], "props": [], "animation_events": []}
+    plan_shots(sc, "short")
+    shot = sc["shots"][0]
+    hy = _head_of(sc["characters"][0], GEOMETRY["short"])[1]
+    assert _screen_y(hy, shot["focus_y"], shot["zoom"]) >= 0.34 + 0.1
+
+
+def test_no_tiny_text():
+    from backend.styles.cartoon import typography
+    assert typography.ROLE["label"][1] >= typography.MIN_SIZE[True] and typography.MIN_SIZE[True] >= 56

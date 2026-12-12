@@ -752,6 +752,57 @@ def hand_loose_props(scenes: list[dict]) -> list[str]:
     return notes
 
 
+EVERYDAY_CAST = ["rowan", "mara", "pip", "eli", "theo", "juno", "ada", "kit"]
+THREAT_CAST = {"stranger", "b4_stranger"}
+
+
+def no_clones(scenes: list[dict], tense: bool) -> list[str]:
+    """Live frames 2026-12-12: an audience drawn as two identical men in black hats and long coats. The same person
+    never stands twice in one picture, and the threat figure only plays a threat: in a light story the other
+    people are everyday people."""
+    notes = []
+    for sc in scenes:
+        cast = sc.get("characters", []) or []
+        used = {str(c.get("character_id")) for c in cast}
+        seen = set()
+        for c in cast:
+            cid = str(c.get("character_id"))
+            if cid in seen or (cid in THREAT_CAST and not tense):
+                spare = next((k for k in EVERYDAY_CAST if k not in used and k not in seen), None)
+                if spare is None:
+                    continue
+                notes.append(f"{sc.get('scene_id')}: {c.get('ref')} {cid} -> {spare}")
+                c["character_id"] = spare
+                used.add(spare)
+                cid = spare
+            seen.add(cid)
+    return notes
+
+
+def people_in_every_scene(scenes: list[dict], tense: bool) -> list[str]:
+    """Live frames 2026-12-12: the last three scenes were an empty hallway with a heart on the floor while the
+    narrator kept talking. Someone is always in the picture; a thriller may hold one empty beat after a scene with
+    people, never two in a row."""
+    notes = []
+    last = None
+    leads = [next((c.get("character_id") for c in sc.get("characters", []) or [] if c.get("visible", True)), None) for sc in scenes]
+    leads = [x for x in leads if x and x not in THREAT_CAST]
+    star = max(set(leads), key=leads.count) if leads else None  # the story's lead takes the empty pictures
+    for i, sc in enumerate(scenes):
+        cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
+        if cast:
+            last = cast[0]
+            continue
+        prev_had = i > 0 and any(c.get("visible", True) for c in scenes[i - 1].get("characters", []) or [])
+        if tense and prev_had:
+            continue
+        cid = star or (last or {}).get("character_id") or EVERYDAY_CAST[0]
+        sc.setdefault("characters", []).append({"ref": "host", "character_id": cid, "x": 0.4, "facing": "right",
+                                                 "pose": "talk", "expression": "neutral", "visible": True})
+        notes.append(f"{sc.get('scene_id')}: empty picture -> {cid} talks")
+    return notes
+
+
 NAMED_PROPS_MAX = 2         # added per scene: the things the line names, not a shop window
 SCENE_PROPS_MAX = 4
 
@@ -1597,6 +1648,9 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
                                and not str(t.get("text", "")).rstrip().endswith(("...", "\u2026")))]
     if not getattr(st.traits, "canvas_continuation", False):
         fill_void_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
+        tense = bool(narration) and story_tone(narration) == "tense"
+        no_clones(scenes, tense)
+        people_in_every_scene(scenes, tense)
         hand_loose_props(scenes)  # the model's own props first: they get the free hand
         show_named_props(scenes, narration, st.ground_y(fmt))
     cap_prop_sizes(scenes)

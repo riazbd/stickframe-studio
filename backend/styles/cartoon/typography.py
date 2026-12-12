@@ -9,12 +9,14 @@ POSTER = {"setup_font": "nunito", "payoff_font": "anton", "setup_color": POSTER_
           "settle_from": 1.035, "settle_s": 0.2}
 
 # role -> (font, portrait size, landscape size, color)
+MIN_SIZE = {True: 56, False: 44}  # design px: no word on screen is smaller than this, whatever size a model asked for
 ROLE = {
     "setup": ("nunito", 76, 70, CREAM),
     "payoff": ("nunito", 104, 96, CORAL),
     "headline": ("nunito", 100, 76, CREAM),   # Shorts: judged too small at 84 on phones (2026-12-11)
-    "label": ("nunito", 46, 40, CREAM),
-    "note": ("caveat", 66, 58, "#2a2622"),
+    # judge 2026-12-12: "small, thin text" ("Q3 Targets" was unreadable on a phone)
+    "label": ("nunito", 62, 52, CREAM),
+    "note": ("caveat", 76, 66, "#2a2622"),
     "warning": ("caveat", 78, 70, CORAL),
     "number": ("anton", 190, 170, CREAM),
     "question": ("nunito", 80, 72, CORAL),

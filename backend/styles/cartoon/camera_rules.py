@@ -21,7 +21,7 @@ GROUND = GEOMETRY["short"]["ground"]
 
 
 def _fmt_of(g: dict) -> str:
-    return "long" if g is GEOMETRY["long"] else "short"
+    return g.get("fmt") or ("long" if g is GEOMETRY["long"] else "short")
 
 
 def _head_of(c: dict, g: dict) -> tuple[float, float]:
@@ -147,8 +147,24 @@ def keep_head_clear(shot: dict, head_y: float, g: dict, head_x: float | None = N
     return shot
 
 
+TEXT_HALF_H = 0.05   # half a two-line on-screen text block, in frame heights
+TEXT_HEAD_GAP = 0.07  # head centre this far below the text so the hair clears it
+
+
+def _with_texts(scene: dict, g: dict) -> dict:
+    """Judge 2026-12-12: words written across a face in close-ups. On-screen texts sit in screen space while the
+    camera frames the lead; the head is kept below the lowest text in the upper half of the frame."""
+    low = [float(t.get("y", 0.5)) for t in scene.get("texts", []) or [] if float(t.get("y", 0.5)) < 0.5]
+    if not low:
+        return g
+    floor = max(low) + TEXT_HALF_H + TEXT_HEAD_GAP
+    if floor <= g["head_min"] or floor > g["head_max"] - 0.06:
+        return g
+    return {**g, "head_min": round(floor, 3), "fmt": _fmt_of(g)}
+
+
 def plan_shots(scene: dict, fmt: str = "short") -> dict:
-    g = GEOMETRY.get(fmt, GEOMETRY["short"])
+    g = _with_texts(scene, GEOMETRY.get(fmt, GEOMETRY["short"]))
     dur = float(scene.get("duration", 0))
     cam = scene.setdefault("camera", {})
     if cam.get("move") not in ALLOWED_MOVES:

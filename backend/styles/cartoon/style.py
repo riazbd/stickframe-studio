@@ -213,7 +213,7 @@ class CartoonStyle(StyleDefinition):
         s = img.width / ctx.design_w
         poster = ctx.portrait and ctx.scene.get("opening", {}) and st.ref.startswith("open_")
         font, ps, ls, color = typography.ROLE.get(st.role, typography.ROLE["headline"])
-        size = (ps if ctx.portrait else ls) * st.size
+        size = max((ps if ctx.portrait else ls) * st.size, typography.MIN_SIZE[bool(ctx.portrait)])
         outline, shadow_c = TYPE_OUTLINE, TYPE_SHADOW
         if poster:
             if st.role == "payoff":
@@ -223,7 +223,7 @@ class CartoonStyle(StyleDefinition):
             shadow_c = POSTER_SHADOW
         color = st.color or color
         px = max(8, int(size * s))
-        stroke = max(1, int(px * 0.06)) if font != "caveat" else max(1, int(px * 0.035))
+        stroke = max(1, int(px * 0.06)) if font != "caveat" else max(2, int(px * 0.05))  # handwriting read thin
         sh = max(1, int(px * 0.06))
         max_w = int((st.max_width or (ctx.design_w * (0.86 if ctx.portrait else 0.44))) * s)
         while True:  # a word longer than the line would run off the frame: set it smaller
@@ -231,7 +231,7 @@ class CartoonStyle(StyleDefinition):
             if timg.width <= max_w * 1.04 or px <= 12:
                 break
             px = max(12, int(px * 0.9))
-            stroke = max(1, int(px * 0.06)) if font != "caveat" else max(1, int(px * 0.035))
+            stroke = max(1, int(px * 0.06)) if font != "caveat" else max(2, int(px * 0.05))
             sh = max(1, int(px * 0.06))
         m = img.width * 0.04
         cx = keep_inside(st.x * s, timg.width * st.scale, img.width, m)
