@@ -135,7 +135,9 @@ class PaintKit:
         loc = positive_location(raw)
         if loc and names_other_place(template, loc):
             # "a movie theater" on the classroom layout: paint the theater, not a classroom with a theater's name
-            kind = "an indoor place with walls, a floor and a ceiling" if template in self.indoor else "an outdoor place"
+            # frames 2026-12-12: painted beds and coffee tables filled the middle of the floor, where the cast stands
+            kind = ("an indoor place with walls, a floor and a ceiling, its furniture against the walls and the middle "
+                    "of the floor bare" if template in self.indoor else "an outdoor place")
             return f"{loc} ({kind})"
         base = without_features(self.places.get(template) or self.places.get("blank") or "an empty stage", neg)
         return f"{loc} ({base})" if loc else base

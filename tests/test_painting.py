@@ -416,3 +416,12 @@ def test_a_place_no_painter_can_paint_reuses_a_library_painting(client, monkeypa
     # the reused picture is the project's own copy, and it renders
     got = service.active_map(b)
     assert got and all(p["path"].startswith("projects/" + b) or b in p["path"] for p in got.values())
+
+
+def test_painted_rooms_keep_the_middle_of_the_floor_bare():
+    # frames 2026-12-12: a painted bed and coffee table sat where the cast stands
+    from backend.styles.cartoon import paint_kit
+    assert "no coffee table" in paint_kit.PLACES["room"]
+    assert "back wall" in paint_kit.PLACES["bedroom"]
+    for key in ("room", "bedroom"):
+        assert "bare open floor" in paint_kit.PLACES[key]

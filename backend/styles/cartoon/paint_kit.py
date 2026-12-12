@@ -16,11 +16,11 @@ PALETTE = ("colours follow the light: warm creams, fresh greens, sunny yellows a
 
 PLACES = {
     "blank": "a plain wall and floor",
-    "room": "a living room with a sofa, a rug, a bookshelf, a lamp, plants and a window with curtains",
-    "bedroom": "a bedroom with a bed, a nightstand lamp, a desk, a wardrobe and a window",
-    "kitchen": "a home kitchen with cabinets, a fridge, a table, a window over the sink and a back door",
-    "office": "an office with desks, computer screens, plants, blinds and a corridor door",
-    "classroom": "a classroom with desks, a chalkboard, shelves and tall windows",
+    "room": "a living room with a sofa against the far wall, a bookshelf, a floor lamp, plants and a window with curtains, no coffee table, bare open floor in front",
+    "bedroom": "a bedroom with the bed pushed into a far corner along the back wall, a nightstand lamp, a desk, a wardrobe and a window, bare open floor in front",
+    "kitchen": "a home kitchen with cabinets, a fridge, a small table against the side wall, a window over the sink and a back door",
+    "office": "an office with desks along the walls, computer screens, plants, blinds and a corridor door, an open aisle in the middle",
+    "classroom": "a classroom with rows of desks to the left and right, an open aisle in the middle, a chalkboard, shelves and tall windows",
     "hallway": "a house hallway with doors on both sides, framed pictures, a ceiling lamp and a door at the far end",
     "lab": "a science lab with benches, glassware, screens and shelves",
     "store": "a small shop with shelves of goods, a counter, fridges and glass doors",
