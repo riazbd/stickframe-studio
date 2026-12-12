@@ -89,13 +89,15 @@ SERIES = {
 AUDIENCE_RULES = ("AUDIENCE: English only. Viewers are mainly in the United States (then the UK and worldwide). "
                   "Use American English spelling, US everyday settings, dollars, miles, US school/work/holiday references. "
                   "No Hindi or other languages, no region-specific slang from outside the US/UK.")
-# Slots in UTC, US prime time first (December = EST, UTC-5): 11:00 ET, 15:00 ET (= 20:00 UK), 19:30 ET / 16:30 PT.
-PUBLISH_SLOTS_UTC = ["16:00", "20:00", "00:30"]
+# Slots in UTC (December = EST, UTC-5): 8:00 ET, 11:00 ET, 15:00 ET (= 20:00 UK), 17:30 ET, 19:30 ET / 16:30 PT.
+# Owner (2026-12-12): no limit of our own. YouTube's free API allowance is about 6 uploads a day per channel
+# (1,600 of 10,000 units each), so 5 Short slots + the long-video slot fill it.
+PUBLISH_SLOTS_UTC = ["13:00", "16:00", "20:00", "22:30", "00:30"]
 RESEARCH_REGION = "US"
-BACKLOG_TARGET = 3          # finished videos waiting to go out
+BACKLOG_TARGET = 6          # finished videos waiting to go out
 MAX_PRODUCE_PER_TICK = 1    # one render per hourly tick keeps the server light
 MAX_PRODUCE_PER_DAY = 6     # good videos per day
-MAX_ATTEMPTS_PER_DAY = 12   # every attempt incl. rejected/failed: caps free-API use
+MAX_ATTEMPTS_PER_DAY = 16   # every attempt incl. rejected/failed: caps free-API use
 CAP_COUNTS_FROM = 1796992000  # VPS go-live (2026-12-11 12:26 UTC): earlier rows were PC test runs
 LIMITS_RESET_AT = 1797020216  # owner asked to reset the daily limits (2026-12-11 20:17 UTC): earlier attempts don't count
 MIN_SAMPLE_PER_NICHE = 12   # published videos before a niche can be judged

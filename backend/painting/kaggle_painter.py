@@ -174,3 +174,86 @@ def paint(jobs: list[dict]) -> dict:
         images.append({"png": b, "seconds": (meta.get("seconds") or {}).get(f"img{i:02d}")} if ok else None)
     return {"images": images, "model": MODEL_ID, "gpu": "Kaggle T4", "wall_s": round(time.time() - t0, 1),
             "load_s": meta.get("load_s")}
+
+
+# ---------------------------------------------------------------- probe: what the Kaggle machine offers
+# A short GPU job that reports the machine (GPUs, memory, disk, library versions) and the sizes of the candidate model
+# files, so the painter script is built to fit. It paints nothing and reads no secrets.
+PROBE_SLUG = "stickframe-probe"
+PROBE_TEMPLATE = r'''
+import json, os, shutil, subprocess, time
+out = {"t0": time.time()}
+def run(c):
+    try:
+        return subprocess.run(c, shell=True, capture_output=True, text=True, timeout=300).stdout[-3000:]
+    except Exception as e:
+        return "ERR " + str(e)[:200]
+out["gpu"] = run("nvidia-smi --query-gpu=name,memory.total --format=csv,noheader")
+out["disk"] = {p: [round(x / 2**30, 1) for x in shutil.disk_usage(p)] for p in ("/", "/kaggle/working", "/kaggle/tmp", "/tmp") if os.path.exists(p)}
+out["ram_gb"] = round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30, 1)
+out["cpus"] = os.cpu_count()
+out["py"] = run("python -V; pip list 2>/dev/null | grep -iE '^(torch|diffusers|transformers|accelerate|bitsandbytes|gguf|huggingface)' ")
+try:
+    import torch
+    out["torch"] = [torch.__version__, torch.version.cuda, torch.cuda.device_count(), bool(torch.cuda.is_bf16_supported())]
+except Exception as e:
+    out["torch"] = "ERR " + str(e)[:200]
+try:
+    from huggingface_hub import HfApi
+    api = HfApi()
+    rep = {}
+    for rid in ("Qwen/Qwen-Image-2.1", "lightx2v/Qwen-Image-2.1-Lightning-v2-RL", "Qwen/Qwen-Image",
+                "stabilityai/stable-diffusion-xl-base-1.0", "black-forest-labs/FLUX.1-schnell"):
+        try:
+            mi = api.model_info(rid, files_metadata=True)
+            files = {s.rfilename: round((s.size or 0) / 2**30, 2) for s in (mi.siblings or []) if (s.size or 0) > 2**28}
+            rep[rid] = {"gated": getattr(mi, "gated", None), "license": (mi.card_data or {}).get("license") if mi.card_data else None, "big_files_gb": files}
+        except Exception as e:
+            rep[rid] = "ERR " + str(e)[:160]
+    out["repos"] = rep
+    found = {}
+    for q in ("Qwen-Image-2.1 gguf", "Qwen-Image-2.1 nunchaku", "Qwen-Image-2.1 Lightning", "Qwen-Image-2.1 nf4", "Qwen-Image-2.1 fp8"):
+        try:
+            found[q] = [(m.id, getattr(m, "downloads", None)) for m in api.list_models(search=q, sort="downloads", limit=12)]
+        except Exception as e:
+            found[q] = "ERR " + str(e)[:160]
+    out["search"] = found
+except Exception as e:
+    out["hf"] = "ERR " + str(e)[:200]
+out["secs"] = round(time.time() - out["t0"], 1)
+json.dump(out, open("/kaggle/working/result.json", "w"), indent=1)
+print(json.dumps(out)[:5000])
+'''
+
+
+def probe() -> dict:
+    """Run PROBE_TEMPLATE on Kaggle and return its report."""
+    global KERNEL_SLUG
+    if not _creds():
+        raise PainterUnavailable("Kaggle is not connected.")
+    saved = KERNEL_SLUG
+    KERNEL_SLUG = PROBE_SLUG
+    t0 = time.time()
+    try:
+        with httpx.Client() as c:
+            _push(PROBE_TEMPLATE, c)
+            time.sleep(POLL_S)
+            st = "queued"
+            while time.time() - t0 < 30 * 60:
+                st = _status(c)
+                if st in ("complete", "error", "cancelacknowledged", "cancelrequested"):
+                    break
+                time.sleep(POLL_S)
+            files, meta = _outputs(c) if st in ("complete", "error") else ({}, {})
+    finally:
+        KERNEL_SLUG = saved
+    return {"status": st, "wall_s": round(time.time() - t0, 1), "report": meta}
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["probe"]:
+        try:
+            print(json.dumps(probe(), indent=1)[:20000])
+        except (PainterUnavailable, httpx.HTTPError) as e:
+            print("probe failed:", str(e)[:300])
