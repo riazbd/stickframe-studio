@@ -21,7 +21,9 @@ MODELS = ["gemini-3.1-flash-lite", "gemini-3.5-flash"]
 PROMPT = ("This picture must be an empty background set for an animation. Look carefully, including small, distant, "
           "partly hidden or reflected figures, silhouettes, posters and screens. Answer only with JSON: "
           '{"person": true or false (any human, humanoid figure, face, hand, mannequin or animal), '
-          '"text": true or false (any readable letters, words or numbers)}')
+          '"text": true or false (any readable letters, words or numbers), '
+          '"floor_blocked": true or false (a bed, sofa, table, counter or other big furniture fills the front of the '
+          'floor along the bottom of the picture, so a person standing at the front would stand on it)}')
 
 _client_factory = None  # tests replace this
 
@@ -64,7 +66,7 @@ def _parse(text: str) -> dict | None:
         return None
     if not isinstance(d, dict) or not isinstance(d.get("person"), bool) or not isinstance(d.get("text"), bool):
         return None
-    return {"person": d["person"], "text": d["text"]}
+    return {"person": d["person"], "text": d["text"], "floor_blocked": d.get("floor_blocked") is True}
 
 
 def check(img: Image.Image) -> dict | None:
@@ -96,7 +98,8 @@ def acceptable(img: Image.Image) -> tuple[bool, str]:
     r = check(img)
     if r is None:
         return True, "unchecked"
-    bad = [k for k in ("person", "text") if r[k]]
+    # 2026-12-12: rooms painted with the bed across the front left people standing on the blanket
+    bad = [k for k in ("person", "text") if r[k]] + (["furniture across the front floor"] if r.get("floor_blocked") else [])
     return (not bad), ("clean" if not bad else "has " + " and ".join(bad))
 
 

@@ -448,3 +448,21 @@ def test_outdoor_places_are_never_framed_as_rooms():
     assert "far wall" not in out and "side walls" not in out and "open sky" in out and "furniture and windows" not in out
     inside = k.prompt("bedroom", "", "night", "calm", True)
     assert "far wall" in inside
+
+
+def test_a_room_with_the_bed_across_the_front_is_repainted():
+    from backend.painting import picture_check as inspect
+    assert inspect._parse('{"person": false, "text": false, "floor_blocked": true}')["floor_blocked"] is True
+    assert inspect._parse('{"person": false, "text": false}')["floor_blocked"] is False
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            return type("R", (), {"text": '{"person": false, "text": false, "floor_blocked": true}'})()
+
+    inspect.set_client_factory(lambda: type("C", (), {"models": Models()})())
+    try:
+        from PIL import Image
+        ok, why = inspect.acceptable(Image.new("RGB", (32, 32)))
+        assert not ok and "front floor" in why
+    finally:
+        inspect.set_client_factory(None)
