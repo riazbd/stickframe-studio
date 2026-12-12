@@ -18,6 +18,7 @@ SEED_VERIFIED_ON = "2026-12-09"
 NVIDIA_BASE = "https://integrate.api.nvidia.com/v1"
 OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 CLOUDFLARE_BASE = "https://api.cloudflare.com/client/v4"
+GROQ_BASE = "https://api.groq.com/openai/v1"
 
 PROVIDERS = [
     {"id": "nvidia", "name": "NVIDIA NIM (build.nvidia.com)", "kind": "text", "priority": 1, "base_url": NVIDIA_BASE,
@@ -29,6 +30,13 @@ PROVIDERS = [
     {"id": "cloudflare", "name": "Cloudflare Workers AI", "kind": "text", "priority": 3, "base_url": CLOUDFLARE_BASE,
      "config": {"notes": "Free allocation 10,000 Neurons/day (resets 00:00 UTC). On the Paid plan usage above that is "
                          "billed, so the app enforces a lower local ceiling (default 8,000)."}},
+    {"id": "gemini_text", "name": "Gemini (Google AI Studio free tier)", "kind": "text", "priority": 0,
+     "base_url": "https://generativelanguage.googleapis.com",
+     "config": {"notes": "Same key as the narration voice. Only models the pricing page lists as free of charge. Each "
+                         "model has its own daily cap; Google may use free-tier content to improve its products."}},
+    {"id": "groq", "name": "Groq (free plan)", "kind": "text", "priority": 1, "base_url": GROQ_BASE,
+     "config": {"notes": "Free plan, no card: about 30 requests a minute, 1,000 a day and 8,000 tokens a minute per "
+                         "model. Without billing on the Groq account nothing can be charged."}},
     {"id": "gemini", "name": "Gemini TTS (Google AI Studio)", "kind": "tts", "priority": 1,
      "base_url": "https://generativelanguage.googleapis.com",
      "config": {"notes": "Exclusive narration provider. Free tier: no charge; Google may use free-tier content to improve "
@@ -73,6 +81,27 @@ MODELS = [
     {"provider_id": "cloudflare", "model_id": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "display_name": "Llama 3.3 70B (fp8, fast)",
      "status": "UNKNOWN", "pricing_note": "Neuron rate not verified by this app; large models consume the daily allocation quickly.",
      "pricing_source": None, "capabilities": {"json": False, "priority": 1}},
+]
+
+# Text models the AI Studio pricing page listed as "Free of charge" on the free tier (checked 2026-12-12). The voice
+# uses its own TTS models, whose caps are separate.
+_GEMINI_FREE_NOTE = "Free tier: free of charge, daily cap per model; content may be used to improve Google products."
+GEMINI_TEXT_MODELS = [
+    {"provider_id": "gemini_text", "model_id": mid, "display_name": name, "status": "VERIFIED_FREE",
+     "pricing_note": _GEMINI_FREE_NOTE, "pricing_source": "aistudio.google.com/docs/pricing checked 2026-12-12",
+     "last_verified": "2026-12-12", "capabilities": {"priority": k}}
+    for k, (mid, name) in enumerate([("gemini-3.8-flash", "Gemini 3.8 Flash"), ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+                                     ("gemini-3.6-flash", "Gemini 3.6 Flash"), ("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite")])
+]
+
+# Groq free-plan chat models (console.groq.com/docs/models and /rate-limits, checked 2026-12-12).
+GROQ_MODELS = [
+    {"provider_id": "groq", "model_id": mid, "display_name": name, "status": "FREE_WITH_LIMITS",
+     "pricing_note": "Free plan: about 30 req/min, 1K req/day, 8K tokens/min per model; no card on the account.",
+     "pricing_source": "console.groq.com/docs/rate-limits checked 2026-12-12", "last_verified": "2026-12-12",
+     "capabilities": {"priority": k}}
+    for k, (mid, name) in enumerate([("openai/gpt-oss-120b", "GPT-OSS 120B"), ("qwen/qwen3.8-27b", "Qwen 3.8 27B"),
+                                     ("llama-3.3-70b-versatile", "Llama 3.3 70B")])
 ]
 
 GEMINI_TTS_MODELS = [

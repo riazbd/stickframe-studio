@@ -15,7 +15,7 @@ from ..database.repo import get_setting, log_activity
 from . import eligibility, quota
 from .base import (AuthError, ChatRequest, ChatResult, NotConfigured, PaymentRequired, ProviderError, QuotaExhausted,
                    ModelUnavailable, RateLimited)
-from .model_catalog import CLOUDFLARE_PAID_ONLY, GEMINI_TTS_MODELS, MODELS, RETIRED_MODELS, PROVIDERS as PROVIDER_SEEDS
+from .model_catalog import CLOUDFLARE_PAID_ONLY, GEMINI_TEXT_MODELS, GEMINI_TTS_MODELS, GROQ_MODELS, MODELS, RETIRED_MODELS, PROVIDERS as PROVIDER_SEEDS
 from .text_providers import PROVIDERS
 
 log = get_logger("providers")
@@ -56,7 +56,7 @@ def seed() -> None:
                 s.add(Provider(**p))
         s.flush()
         existing = {(m.provider_id, m.model_id) for m in s.execute(select(ProviderModel)).scalars()}
-        for m in MODELS + GEMINI_TTS_MODELS:
+        for m in MODELS + GEMINI_TEXT_MODELS + GROQ_MODELS + GEMINI_TTS_MODELS:
             if (m["provider_id"], m["model_id"]) in existing:
                 continue
             row = ProviderModel(provider_id=m["provider_id"], model_id=m["model_id"], display_name=m.get("display_name"),
@@ -225,6 +225,18 @@ def sync_models(pid: str) -> dict:
 
 
 # --------------------------------------------------------------------------- router
+# A muddled script from a weak free model went out on 2026-12-12. Scripts, ideas and the story check go to the
+# strongest free writers first; storyboards and other JSON keep the general order.
+WRITER_ORDER = ["gemini_text", "groq", "nvidia", "openrouter", "cloudflare"]
+WRITING_PURPOSES = ("script", "idea", "topic", "revise", "story", "agency", "packag")
+NVIDIA_TIMEOUT_S = 75.0  # NVIDIA's free endpoint can hold a request for many minutes; give up and move on
+
+
+def is_writing(purpose: str | None) -> bool:
+    p = str(purpose or "").lower()
+    return p.startswith(WRITING_PURPOSES) and not p.startswith("storyboard")
+
+
 def eligible_models(kind: str = "text") -> list[tuple[dict, dict]]:
     order = get_setting("provider_order", ["nvidia", "openrouter", "cloudflare"])
     out = []
@@ -243,6 +255,8 @@ def complete(req: ChatRequest, prefer: str | None = None, timeout: float | None 
     """Run a chat request through the free-only router. Raises AllProvidersFailed with every attempt."""
     timeout = timeout or float(get_setting("request_timeout_s", 120))
     cands = eligible_models("text")
+    if is_writing(req.purpose):  # the words people hear: the strongest free writers first (2026-12-12)
+        cands.sort(key=lambda pm: WRITER_ORDER.index(pm[0]["id"]) if pm[0]["id"] in WRITER_ORDER else len(WRITER_ORDER))
     if prefer:
         cands.sort(key=lambda pm: 0 if pm[0]["id"] == prefer else 1)
     attempts: list[dict] = []
@@ -276,7 +290,7 @@ def complete(req: ChatRequest, prefer: str | None = None, timeout: float | None 
             attempts.append({"provider": pid, "model": mid, "code": "busy", "message": "concurrency limit"})
             continue
         try:
-            res = prov.chat(m, req, timeout)
+            res = prov.chat(m, req, min(timeout, NVIDIA_TIMEOUT_S) if pid == "nvidia" else timeout)
         except ProviderError as e:
             quota.record(pid, mid, False, e.status, purpose=req.purpose, error=str(e))
             attempts.append({"provider": pid, "model": mid, **e.to_dict()})

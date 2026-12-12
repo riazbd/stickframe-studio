@@ -160,6 +160,7 @@ const KEY_HELP: Record<string, string> = {
   NVIDIA_API_KEY: "build.nvidia.com → API key (nvapi-…)",
   OPENROUTER_API_KEY: "openrouter.ai → Keys (sk-or-…)",
   GEMINI_API_KEY: "aistudio.google.com → Get API key",
+  GROQ_API_KEY: "Free, no card. console.groq.com → API Keys (gsk_…)",
   CLOUDFLARE_API_TOKEN: "Preferred. Dashboard → My Profile → API Tokens → token with Workers AI permission",
   CLOUDFLARE_ACCOUNT_ID: "Dashboard → Workers & Pages → Account ID",
   CLOUDFLARE_GLOBAL_API_KEY: "Legacy global key. Only if you cannot create a token; needs the email below",

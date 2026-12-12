@@ -98,3 +98,57 @@ def acceptable(img: Image.Image) -> tuple[bool, str]:
         return True, "unchecked"
     bad = [k for k in ("person", "text") if r[k]]
     return (not bad), ("clean" if not bad else "has " + " and ".join(bad))
+
+
+# ------------------------------------------------------------------ where people stand
+# 2026-12-12: figures stood at one fixed height in every painting, so in a room painted with a lower floor they hung
+# in the air, and in a long corridor they were the wrong size for where their feet were. A free vision model reads
+# where the open floor is; the reply is untrusted and only five clamped numbers are kept.
+FLOOR_PROMPT = (
+    "This is an empty set painted for an animation. Cartoon people will be drawn standing in front of it. Find the open "
+    "floor or ground near the front of the picture where a person could stand with both feet on the floor, not on "
+    "furniture, a rug edge, a bed, a table, a step or a wall. Give positions as fractions of the picture "
+    "(0 = top or left edge, 1 = bottom or right edge). Answer only with JSON: "
+    '{"feet_y": how far down that standing spot is, "person_h": how tall a normal adult standing there would look, as '
+    'a fraction of the picture height, "horizon": how far down the eye-level line is (where the floor would meet the '
+    'far distance), "clear_left": where that open floor starts across, "clear_right": where it ends}')
+
+
+def _floor_parse(text: str) -> dict | None:
+    m = re.search(r"\{.*?\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(0))
+        f = {k: float(d[k]) for k in ("feet_y", "person_h", "horizon", "clear_left", "clear_right")}
+    except (ValueError, TypeError, KeyError):
+        return None
+    if not (0.45 <= f["feet_y"] <= 0.97 and 0.12 <= f["person_h"] <= 0.85 and 0.0 <= f["horizon"] < f["feet_y"] - 0.08
+            and 0.0 <= f["clear_left"] < f["clear_right"] <= 1.0):
+        return None
+    return {k: round(v, 3) for k, v in f.items()}
+
+
+def floor(img: Image.Image) -> dict | None:
+    """{"feet_y", "person_h", "horizon", "clear_left", "clear_right", "model"} or None when no free model answered."""
+    try:
+        client = _client()
+    except Exception as e:  # noqa: BLE001
+        log.info("floor reading unavailable: %s", type(e).__name__)
+        return None
+    if client is None:
+        return None
+    from google.genai import types
+    data = _jpeg(img)
+    for model in MODELS:
+        try:
+            r = client.models.generate_content(
+                model=model, contents=[types.Part.from_bytes(data=data, mime_type="image/jpeg"), FLOOR_PROMPT],
+                config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json",
+                                                   max_output_tokens=300))
+            d = _floor_parse(getattr(r, "text", "") or "")
+            if d:
+                return {**d, "model": model}
+        except Exception as e:  # noqa: BLE001
+            log.info("floor reading %s failed: %s", model, type(e).__name__)
+    return None

@@ -19,6 +19,7 @@ CREDENTIAL_NAMES = [
     "NVIDIA_API_KEY",
     "OPENROUTER_API_KEY",
     "GEMINI_API_KEY",
+    "GROQ_API_KEY",           # Groq free plan: script writer behind Gemini (no card needed)
     "CLOUDFLARE_API_TOKEN",
     "CLOUDFLARE_ACCOUNT_ID",
     "CLOUDFLARE_GLOBAL_API_KEY",

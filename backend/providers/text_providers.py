@@ -1,4 +1,4 @@
-"""Text provider adapters: NVIDIA NIM, OpenRouter, Cloudflare Workers AI.
+"""Text provider adapters: Gemini (AI Studio free tier), Groq (free plan), NVIDIA NIM, OpenRouter, Cloudflare Workers AI.
 
 Adapters only talk HTTP. Budget policy, quotas, caching and fallback live in the router.
 """
@@ -7,8 +7,8 @@ from __future__ import annotations
 from ..core import secrets
 from ..core.ids import utcnow
 from . import http
-from .base import AuthError, BadResponse, ChatRequest, ChatResult, NotConfigured
-from .model_catalog import neuron_cost_from_price, CLOUDFLARE_BASE, CLOUDFLARE_PAID_ONLY, NVIDIA_BASE, OPENROUTER_BASE, cloudflare_neurons
+from .base import AuthError, BadResponse, ChatRequest, ChatResult, NotConfigured, ProviderTimeout, RateLimited, ServerError
+from .model_catalog import neuron_cost_from_price, CLOUDFLARE_BASE, CLOUDFLARE_PAID_ONLY, GROQ_BASE, NVIDIA_BASE, OPENROUTER_BASE, cloudflare_neurons
 
 
 def reasoning_cap(answer_tokens: int) -> int:
@@ -84,6 +84,43 @@ class NvidiaProvider(TextProvider):
 
     def sync_models(self) -> list[dict]:
         data, _, _ = http.request_json("GET", f"{NVIDIA_BASE}/models", self._headers(), self.id, timeout=30)
+        return [{"model_id": m["id"], "available": True} for m in data.get("data", []) if m.get("id")]
+
+
+class GroqProvider(TextProvider):
+    """Groq's free plan (OpenAI-compatible). Each model allows about 8,000 tokens a minute, so one request (prompt
+    plus answer) is kept under that or Groq refuses it outright."""
+    id = "groq"
+    secret_names = ("GROQ_API_KEY",)
+    TPM = 8000
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self._key('GROQ_API_KEY')}", "Accept": "application/json"}
+
+    def body(self, mid: str, req: ChatRequest) -> dict:
+        body = _openai_body(mid, req)
+        prompt = sum(len(str(m.get("content", ""))) for m in req.messages) // 3 + 50
+        body["max_tokens"] = max(256, min(int(req.max_tokens or 2048), self.TPM - 200 - prompt))
+        if mid.startswith("openai/gpt-oss"):
+            body["reasoning_effort"] = "low"
+            body["include_reasoning"] = False
+        return body
+
+    def chat(self, model: dict, req: ChatRequest, timeout: float = 120.0) -> ChatResult:
+        mid = model["model_id"]
+        data, _, lat = http.request_json("POST", f"{GROQ_BASE}/chat/completions", self._headers(), self.id, mid,
+                                         self.body(mid, req), timeout)
+        text, ti, to = _openai_parse(data, self.id, mid)
+        return ChatResult(text, self.id, mid, ti, to, 0.0, lat)
+
+    def test_connection(self) -> dict:
+        data, status, lat = http.request_json("GET", f"{GROQ_BASE}/models", self._headers(), self.id, timeout=30)
+        ids = [m.get("id") for m in data.get("data", []) if m.get("id")]
+        return {"ok": True, "status": status, "latency_ms": lat, "detail": f"Authenticated; {len(ids)} models listed.",
+                "models_listed": len(ids)}
+
+    def sync_models(self) -> list[dict]:
+        data, _, _ = http.request_json("GET", f"{GROQ_BASE}/models", self._headers(), self.id, timeout=30)
         return [{"model_id": m["id"], "available": True} for m in data.get("data", []) if m.get("id")]
 
 
@@ -267,4 +304,60 @@ class CloudflareProvider(TextProvider):
         return out
 
 
-PROVIDERS: dict[str, TextProvider] = {"nvidia": NvidiaProvider(), "openrouter": OpenRouterProvider(), "cloudflare": CloudflareProvider()}
+class GeminiTextProvider(TextProvider):
+    """Gemini through the AI Studio free tier (the same key as the narration voice). Only models the pricing page
+    lists as free of charge are seeded. Each model has its own daily cap, so a spent model fails alone and the router
+    moves to the next. Free-tier content may be used by Google to improve its products."""
+    id = "gemini_text"
+    secret_names = ("GEMINI_API_KEY",)
+    _client = None
+
+    def _genai(self):
+        from google import genai
+        from google.genai import types
+        if self._client is None:
+            self._client = genai.Client(api_key=self._key("GEMINI_API_KEY"),
+                                        http_options=types.HttpOptions(timeout=150_000, retry_options=types.HttpRetryOptions(attempts=1)))
+        return self._client, types
+
+    def chat(self, model: dict, req: ChatRequest, timeout: float = 120.0) -> ChatResult:
+        import time as _t
+        mid = model["model_id"]
+        client, types = self._genai()
+        system = "\n\n".join(str(m.get("content", "")) for m in req.messages if m.get("role") == "system")
+        turns = [types.Content(role="model" if m.get("role") == "assistant" else "user",
+                               parts=[types.Part.from_text(text=str(m.get("content", "")))])
+                 for m in req.messages if m.get("role") != "system"]
+        cfg = types.GenerateContentConfig(temperature=req.temperature, max_output_tokens=req.max_tokens,
+                                          system_instruction=system or None,
+                                          response_mime_type="application/json" if req.json_mode else None)
+        t0 = _t.time()
+        try:
+            r = client.models.generate_content(model=mid, contents=turns, config=cfg)
+        except Exception as e:  # noqa: BLE001 - map the SDK's errors onto the router's
+            msg = str(e)[:300]
+            code = getattr(e, "code", None) or getattr(e, "status_code", None)
+            if code == 429 or "RESOURCE_EXHAUSTED" in msg:
+                # caps are per model: a spent model must not stop the router trying the next Gemini model
+                raise RateLimited(msg, status=429, provider=self.id, model=mid) from e
+            if code in (401, 403):
+                raise AuthError(msg, status=code, provider=self.id, model=mid) from e
+            if "timed out" in msg.lower() or "timeout" in msg.lower():
+                raise ProviderTimeout(msg, provider=self.id, model=mid) from e
+            raise ServerError(msg, status=code if isinstance(code, int) else None, provider=self.id, model=mid) from e
+        text = (getattr(r, "text", None) or "").strip()
+        if not text:
+            raise BadResponse("Empty completion", provider=self.id, model=mid)
+        u = getattr(r, "usage_metadata", None)
+        ti = int(getattr(u, "prompt_token_count", 0) or 0) if u else 0
+        to = int(getattr(u, "candidates_token_count", 0) or 0) if u else 0
+        return ChatResult(text, self.id, mid, ti, to, 0.0, int((_t.time() - t0) * 1000))
+
+    def test_connection(self) -> dict:
+        client, _ = self._genai()
+        n = sum(1 for _ in client.models.list())
+        return {"ok": True, "detail": f"Authenticated; {n} models listed."}
+
+
+PROVIDERS: dict[str, TextProvider] = {"gemini_text": GeminiTextProvider(), "groq": GroqProvider(), "nvidia": NvidiaProvider(),
+                                      "openrouter": OpenRouterProvider(), "cloudflare": CloudflareProvider()}
