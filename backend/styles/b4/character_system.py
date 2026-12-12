@@ -94,10 +94,15 @@ def _limb(a, b, c, n: int = 8):
     return [a] + sketch.quad(p1, b, p2, n) + [c]
 
 
+# Phone-size readability: eyes and gloves were too small next to the large head.
+EYE_W, EYE_H = 0.082, 0.125
+GLOVE_R = 0.04
+
+
 def _glove(cv: Canvas, hand, elbow, H: float, facing: float, op: float, closed: bool = False) -> None:
     """Compact rounded white glove oriented along the forearm, thumb on the top side."""
     ang = math.degrees(math.atan2(hand[1] - elbow[1], hand[0] - elbow[0]))
-    r = H * 0.03
+    r = H * GLOVE_R
     cx, cy = hand[0] + math.cos(math.radians(ang)) * r * 0.55, hand[1] + math.sin(math.radians(ang)) * r * 0.55
     palm = sketch.rotate(sketch.ellipse_pts(cx, cy, r * 1.05, r * (0.8 if closed else 0.88), 22), ang, (cx, cy))
     side = -1 if facing >= 0 else 1
@@ -236,27 +241,29 @@ def _headwear(cv: Canvas, b: dict, hx, hy, r, f, H, op):
 def _face(cv: Canvas, fc: FaceState, hx, hy, r, f, H, op, talking: float, b: dict) -> None:
     side = abs(f)
     cx = hx + f * r * 0.3
-    sp = r * 0.36 * (1 - 0.3 * side)
+    sp = r * 0.4 * (1 - 0.3 * side)
     ey = hy - r * 0.03 + (r * 0.08 if b.get("hair") == "hat" else 0)
-    ew = r * 0.058 * fc.eye_scale
-    eh = r * 0.09 * fc.eye_scale * max(0.1, fc.eye_open) * (1 - 0.5 * fc.happy_eyes)
-    gx, gy = fc.pupil_dx * r * 0.05, fc.pupil_dy * r * 0.04
+    ew = r * EYE_W * fc.eye_scale
+    eh = r * EYE_H * fc.eye_scale * max(0.1, fc.eye_open) * (1 - 0.5 * fc.happy_eyes)
+    gx, gy = fc.pupil_dx * r * 0.06, fc.pupil_dy * r * 0.05
     lw = H * 0.0055
     for ex in (cx - sp / 2, cx + sp / 2):
         if fc.eye_open < 0.2:
             cv.ink([(ex - ew * 1.4, ey), (ex + ew * 1.4, ey)], CONTOUR, lw, opacity=op, taper=0.2)
         else:
             cv.ellipse(ex + gx, ey + gy, ew, eh, fill=CONTOUR, opacity=op)
+            # a small catch-light keeps the eyes alive at phone size
+            cv.ellipse(ex + gx - ew * 0.3, ey + gy - eh * 0.35, ew * 0.32, ew * 0.32, fill="#f4f1ea", opacity=op * 0.9)
     if abs(fc.brow_l) > 6 or fc.brow_y > 0.18:
         by = ey - r * 0.2 - fc.brow_y * r * 0.08
-        bl = r * 0.08
+        bl = r * 0.1
         for ex, ang, inner in ((cx - sp / 2, fc.brow_l, 1), (cx + sp / 2, fc.brow_r, -1)):
             a = math.radians(ang)
             cv.ink([(ex - inner * math.cos(a) * bl, by - math.sin(a) * bl), (ex + inner * math.cos(a) * bl, by + math.sin(a) * bl)],
                    CONTOUR, lw * 0.75, opacity=op * 0.9, taper=0.3)
     mo = max(fc.mouth_open, talking * 0.4)
     mx, my = cx + f * r * 0.02, hy + r * 0.36
-    w = r * 0.22 * fc.mouth_width
+    w = r * 0.27 * fc.mouth_width
     c = fc.mouth_curve
     if mo > 0.1:
         cv.ellipse(mx, my + r * 0.02, w * 0.45, r * 0.05 + mo * r * 0.1, fill="#2a1d1f", stroke=CONTOUR, width=lw * 0.6, opacity=op)

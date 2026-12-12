@@ -610,3 +610,9 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   clip and war news as "hot" titles, and those were fed to idea generation and packaging. Off-topic titles are now
   dropped at scan time and again when inspiration is read (so today's stored scan is filtered too).
 - Test: `test_research_keeps_only_titles_on_the_niche`.
+
+## 2026-12-12 Survival-look faces read at phone size (RV 1.0.31)
+
+- B4 eyes are about 40% larger (EYE_W 0.082, EYE_H 0.125 of head radius), set a little wider apart, with a small catch-light each. The mouth and brows are a touch longer.
+- B4 gloves are larger (GLOVE_R 0.04 of figure height, was 0.03), so hands read next to the large head.
+- Checked side by side on 720 px frames before and after. Test `test_b4_eyes_and_gloves_read_at_phone_size`.
