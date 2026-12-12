@@ -92,7 +92,7 @@ VERTICAL SHORT VISUAL RULES (viewers watch on a phone):
    Never keep the same room and pose for more than one segment.
 3. Scene 1 is the hook: one large, clear subject (prop scaled up 2-3x or a camera zoom on it) that matches the first line.
 4. Props that matter are scaled up (scale 1.8-3.0) and placed near the frame centre; tiny props on the floor are invisible.
-5. On-screen text: at most 4 words per scene, a keyword or number, never the full narration sentence (captions already show it).
+5. On-screen text only for a number or an amount ("3 AM", "$40"), at most 3 words. Captions already carry the words, so no keyword labels.
 6. Only use characters and props that the narration mentions. No unexplained figures, shadows or objects.
 7. Every scene has at least two visible actions (gesture, reaction, prop reveal/move, camera move).
 """
@@ -204,7 +204,7 @@ HORIZONTAL LONG VIDEO VISUAL RULES (16:9, watched on laptops and TVs as well as 
    for more than two segments.
 3. Scene 1 is the hook: one large, clear subject that matches the first line.
 4. Each chapter opens somewhere new (a new place or a fresh board), so the viewer feels the video move on.
-5. On-screen text: at most 6 words per scene, a keyword or number, never the narration sentence.
+5. On-screen text only for a number or an amount, at most 4 words. Captions carry the words, so no keyword labels.
 6. Only characters and props the narration mentions. No unexplained figures or objects.
 7. Every scene has at least two visible actions (gesture, reaction, prop reveal/move, camera move).
 """

@@ -160,3 +160,11 @@ def test_sanitize_reads_other_narration_keys_and_camera_moves():
     assert clean["scenes"][0]["narration_segment_ids"] == ["seg_001", "seg_002"]
     assert clean["scenes"][1]["narration_segment_ids"] == ["seg_003"]
     assert clean["scenes"][0]["camera"]["move"] == "push_in" and clean["scenes"][1]["camera"]["move"] == "static"
+
+
+def test_only_numbers_and_the_title_stay_as_words_on_the_picture():
+    from backend.storyboard.builder import keep_figure_texts
+    sc = {"texts": [{"ref": "t1", "text": "Whisper"}, {"ref": "t2", "text": "3 AM"}, {"ref": "open_setup", "text": "Never answer"},
+                    {"ref": "t3", "text": "$40 a month"}, {"ref": "t4", "text": "Flex"}]}
+    assert keep_figure_texts(sc) == ["Whisper", "Flex"]
+    assert [t["ref"] for t in sc["texts"]] == ["t2", "open_setup", "t3"]

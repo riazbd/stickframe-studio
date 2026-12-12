@@ -1527,6 +1527,21 @@ def drop_spoken_texts(scene: dict, narration: dict[str, str]) -> list[str]:
     return [str(t.get("text", "")) for t in dropped]
 
 
+_FIGURE = re.compile(r"[0-9$%\u20ac\u00a3]")
+
+
+def keep_figure_texts(scene: dict) -> list[str]:
+    """In a drawn scene, words on the picture are a number, an amount or the opening title, nothing else. The captions
+    carry the sentence. Keyword labels ("Whisper", "Vibrate", "Flex") sat on the captions and inside painted windows
+    and the reviewer rejected them in video after video (2026-12-12). Returns the dropped texts."""
+    keep, dropped = [], []
+    for t in scene.get("texts", []) or []:
+        ok = str(t.get("ref", "")).startswith("open_") or t.get("predrawn") or _FIGURE.search(str(t.get("text", "")))
+        (keep if ok else dropped).append(t)
+    scene["texts"] = keep
+    return [str(t.get("text", "")) for t in dropped]
+
+
 def hook_on_first_frame(scene: dict, style) -> None:
     """A Short's first frame is its preview in the feed (and the judge's first look): the opening question is already
     there, whole, instead of the first stroke of a pen. The answer line still writes on, so the opening still moves."""
@@ -1667,6 +1682,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
                            or (len(str(t.get("text", "")).split()) <= LONG_MAX_TEXT_WORDS
                                and not str(t.get("text", "")).rstrip().endswith(("...", "\u2026")))]
     if not getattr(st.traits, "canvas_continuation", False):
+        for sc in scenes:
+            keep_figure_texts(sc)
         fill_void_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
         tense = bool(narration) and story_tone(narration) == "tense"
         no_clones(scenes, tense)

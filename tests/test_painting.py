@@ -151,6 +151,10 @@ def test_static_set_pieces_hide_and_reach_the_prompt():
           "animation_events": [{"action": "prop_state", "target": "p2", "params": {"open": 1}}]}
     assert scene_fit.hidden_prop_refs(sc) == {"p1"}          # the door opens, the flashlight is handled: both stay drawn
     assert scene_fit.set_piece_words([sc]) == ["a floor lamp"]
+    # a shake, a glance or a label pinned to a window doesn't need a drawn window over the painted one
+    shaken = {"props": [{"ref": "w", "prop_id": "window"}],
+              "animation_events": [{"action": "prop_shake", "target": "w"}, {"action": "look", "target": "lead", "params": {"at": "w"}}]}
+    assert scene_fit.hidden_prop_refs(shaken) == {"w"}
     prompt = service.kit_for("B4").prompt("hallway", "", "night", "neutral", True, features=["a floor lamp"])
     assert "a floor lamp" in prompt and "eye level" in prompt
 

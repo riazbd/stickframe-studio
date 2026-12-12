@@ -33,9 +33,18 @@ DIM_STRENGTH = 0.82        # how far a painted lamp and its glow darken when the
 MAX_ANCHORS = 4
 
 
+# Events that change a set piece in a way the painting can't show: a door that opens, a lamp that goes off, a chair
+# that is pushed. A shake, a glow, a text pinned to it or a glance at it doesn't: frames 2026-12-12 showed a
+# code-drawn window floating over the painted room, in front of the lead's head, because the model shook it.
+CHANGES_A_SET_PIECE = {"prop_state", "prop_move", "prop_fall", "prop_hide", "prop_reveal", "light_on", "light_off",
+                       "light_flicker", "light_move", "pick_up", "drop", "give", "push", "pull", "transform", "drag"}
+
+
 def _touched_refs(scene: dict) -> set[str]:
     refs: set[str] = set()
     for ev in scene.get("animation_events") or []:
+        if ev.get("action") not in CHANGES_A_SET_PIECE:
+            continue
         if ev.get("target"):
             refs.add(str(ev["target"]))
         for v in (ev.get("params") or {}).values():
