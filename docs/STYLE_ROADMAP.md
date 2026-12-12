@@ -1,5 +1,8 @@
 # Style roadmap: all 18 styles
 
+> Superseded 2026-12-12 by phase 6 of `AGENCY_PLAN.md`: the remaining styles become looks on the shared cartoon
+> engine (realistic cartoon people, sets, weather), built in the order the strategist's results ask for.
+
 Goal (owner's request, 2026-12-09): every style of both reference engines (A1–A9 and B1–B9 from kaomei/stickman-video-director) is available in StickFrame Studio. Any video can use any style. The terms are:
 
 - Everything is free and local, with no credits and no paid service.

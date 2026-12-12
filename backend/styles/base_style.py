@@ -91,6 +91,7 @@ class StyleTraits:
     canvas_continuation: bool = False                  # scenes may keep the previous scene's finished drawing (pen styles)
     fixed_camera: bool = False                         # the frame never moves (no Shorts framing or close-ups)
     depth_25d: bool = False                            # painted rooms: camera moves travel through the room's depth
+    weather: bool = True                               # rain, snow, sun glare... drawn over the frame (rendering/weather.py)
                                                        # with parallax (rendering/depth.py), not a flat zoom or pan
     shorts_text_top: float = 0.3                       # Shorts: highest a scene text may sit (opening titles excepted)
     drop_spoken_text: bool = False                     # Shorts: drop on-screen texts that repeat the narration under them

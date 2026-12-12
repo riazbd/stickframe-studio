@@ -344,6 +344,20 @@ def sfx_lock_click():
     return out
 
 
+def sfx_thunder():
+    """A near crack then a long rolling rumble that swells and fades (about 5 s)."""
+    r = rng("thunder")
+    n = n_of(5.0)
+    t = t_of(n)
+    rumble = band(brown(n, r), 25, 320) * (np.exp(-t / 2.2) * (0.6 + 0.4 * np.sin(2 * np.pi * 0.9 * t + 1.0) ** 2))
+    swell = np.minimum(1.0, t / 0.25)
+    crack_n = n_of(0.4)
+    crack = band(r.standard_normal(crack_n), 300, 6000) * env_exp(crack_n, 0.002, 0.09) * 0.8
+    out = rumble * swell * 1.6
+    place(out, crack, 0)
+    return out
+
+
 SFX = {name[4:]: fn for name, fn in list(globals().items()) if name.startswith("sfx_") and callable(fn)}
 
 SFX_INFO = {
@@ -353,7 +367,7 @@ SFX_INFO = {
     "footstep_heavy": "two heavy footsteps", "door_creak_soft": "short door creak", "door_creak": "long door creak",
     "phone_buzz": "phone vibration", "switch_click": "light switch", "electric_buzz": "flickering electrical buzz",
     "sting_soft": "low dissonant swell", "cloth_rustle": "cloth rustle", "low_whoosh": "low whoosh", "ui_blip": "UI blip",
-    "clock_tick": "clock ticks", "tv_static": "TV static", "lock_click": "lock click",
+    "clock_tick": "clock ticks", "tv_static": "TV static", "lock_click": "lock click", "thunder": "thunder crack and rumble",
 }
 
 
@@ -404,13 +418,32 @@ def _amb_chunk(name: str, idx: int, n: int) -> np.ndarray:
     elif name == "amb_drone_low":
         x = (np.sin(2 * np.pi * 55 * t) + 0.7 * np.sin(2 * np.pi * 55.4 * t) + 0.25 * np.sin(2 * np.pi * 110.3 * t)) * 0.4 \
             + band(brown(n, r), 25, 300) * 0.3
+    elif name in ("amb_rain", "amb_storm"):
+        heavy = name == "amb_storm"
+        hiss = band(pink(n, r), 500, 9000) * (0.7 if heavy else 0.5)
+        body = band(brown(n, r), 60, 600) * (0.6 if heavy else 0.3)
+        mod = 0.8 + 0.2 * np.sin(2 * np.pi * (0.07 + 0.04 * r.random()) * t + r.random() * 6)
+        x = (hiss + body) * mod
+        for _ in range(int((60 if heavy else 35) * n / n_of(CHUNK))):  # drops on things close by
+            m = n_of(0.02)
+            f = 1500 + r.random() * 3000
+            drop = band(r.standard_normal(m), f, f * 2) * env_exp(m, 0.0005, 0.006) * (0.15 + 0.25 * r.random())
+            place(x, drop, int(r.random() * max(1, n - m)))
+    elif name == "amb_day_out":
+        x = band(pink(n, r), 150, 2500) * 0.25 + band(brown(n, r), 30, 250) * 0.3
+        for _ in range(int(2 + r.random() * 4)):  # birds
+            m = n_of(0.5)
+            tt = t_of(m)
+            f0 = 2600 + r.random() * 1800
+            chirp = sine(f0 + 600 * np.sin(2 * np.pi * (7 + r.random() * 5) * tt), m) * ((tt % 0.12) < 0.07) * env_bell(m, 0.5, 0.45) * 0.18
+            place(x, chirp, int(r.random() * max(1, n - m)))
     else:
         raise KeyError(f"unknown ambience '{name}'")
     return np.asarray(x, dtype=np.float64)
 
 
 AMBIENCES = ["amb_room_soft", "amb_room_night", "amb_city_night", "amb_wind", "amb_forest_night", "amb_hum",
-             "amb_basement", "amb_drone_low"]
+             "amb_basement", "amb_drone_low", "amb_rain", "amb_storm", "amb_day_out"]
 
 
 def ambience(name: str, dur: float) -> np.ndarray:

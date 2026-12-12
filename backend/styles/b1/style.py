@@ -220,7 +220,7 @@ class B1Style(StyleDefinition):
         return sound_design.plan(scene)
 
     def ambience_for(self, template: str) -> tuple[str, float]:
-        return sound_design.AMBIENCE["default"]
+        return sound_design.AMBIENCE.get(template, sound_design.AMBIENCE["default"])
 
     def music_profile(self) -> dict:
         return sound_design.MUSIC

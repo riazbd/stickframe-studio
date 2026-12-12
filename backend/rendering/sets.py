@@ -72,6 +72,25 @@ def dark(c, t: float):
     return shade(c, 1 - t)
 
 
+OVERCAST = {"rain", "drizzle", "storm", "snow", "fog"}
+OVERCAST_SKY = {
+    "grey": {"day": ("#8f99a6", "#c5cbd2"), "dusk": ("#6f6876", "#b09ea0"), "night": ("#161a22", "#262b35")},
+    "storm": {"day": ("#4c5464", "#7d8592"), "dusk": ("#3e3a48", "#6e6470"), "night": ("#0e1016", "#1c2029")},
+    "snow": {"day": ("#aeb7c2", "#e1e5ea"), "dusk": ("#8d8796", "#c9bfc2"), "night": ("#1e2330", "#34394a")},
+}
+
+
+def _snowy(look: dict) -> dict:
+    """The same place under snow: the ground goes white, roads and paths a little."""
+    lk = dict(look)
+    g = dict(look["ground"])
+    for k, v in g.items():
+        amt = 0.25 if k in ("road",) else 0.62
+        g[k] = "#%02x%02x%02x" % mix(rgb(v), (236, 241, 247), amt)
+    lk["ground"] = g
+    return lk
+
+
 def place_seed(spec: dict, salt: str = "") -> int:
     """One look per place: the template, the place's words and the view, plus the video's own salt."""
     key = "|".join([str(spec.get("template") or ""), str(spec.get("location") or "").lower(),
@@ -83,7 +102,9 @@ class Stage:
     def __init__(self, cv: Canvas, W: float, H: float, gy: float, ch: float, seed: int, look: dict, tod: str):
         self.cv, self.W, self.H, self.gy, self.ch = cv, W, H, gy, ch
         self.r = random.Random(seed)
+        self.r_sky = random.Random(seed ^ 0x5CA1AB1E)  # weather's own draws: the place itself looks the same in any weather
         self.look, self.tod = look, tod
+        self.wx = "clear"  # the weather (rendering/weather.py): a grey sky with no sun under rain, snow or fog
         self.ink = look["ink"]
         self.lw = min(W, H) * 0.0024 * look.get("line", 1.0)
         self.portrait = H > W
@@ -161,7 +182,14 @@ class Stage:
         return pts
 
     # ---- sky and window views ------------------------------------------------------------
+    @property
+    def overcast(self) -> bool:
+        return self.wx in OVERCAST
+
     def sky_cols(self):
+        if self.overcast:
+            key = "storm" if self.wx == "storm" else ("snow" if self.wx == "snow" else "grey")
+            return OVERCAST_SKY[key].get(self.tod, OVERCAST_SKY[key]["day"])
         return self.look["sky"].get(self.tod, self.look["sky"]["day"])
 
     def sky(self, y0, y1, x0=None, x1=None):
@@ -175,6 +203,15 @@ class Stage:
 
     def clouds(self, y0, y1, n=4, x0=0, x1=None, scale=1.0):
         x1 = self.W if x1 is None else x1
+        if self.overcast:  # a low, even cloud cover: many grey banks, no stars
+            top = rgb(self.sky_cols()[0])
+            for _ in range(n * 3):
+                cx, cy = self.r_sky.uniform(x0 - self.W * 0.1, x1 + self.W * 0.1), self.r_sky.uniform(y0, y1)
+                s = min(self.W, self.H) * self.r_sky.uniform(0.07, 0.13) * scale
+                for dx, dy, rr in ((-1.2, 0.2, 0.8), (-0.4, -0.15, 1.0), (0.5, 0.0, 0.9), (1.2, 0.25, 0.7)):
+                    self.cv.ellipse(cx + dx * s, cy + dy * s * 0.7, s * rr, s * rr * 0.5, fill=shade(top, self.r_sky.uniform(0.82, 1.08)),
+                                    opacity=0.55)
+            return
         if self.tod == "night":
             for _ in range(int(40 * (x1 - x0) / self.W)):
                 sx, sy = self.r.uniform(x0, x1), self.r.uniform(y0, y1)
@@ -192,6 +229,8 @@ class Stage:
                 self.cv.ellipse(cx + dx * s, cy + dy * s * 0.8, s * rr, s * rr * 0.62, fill=col, opacity=0.96)
 
     def sun_moon(self, x, y, r):
+        if self.overcast:
+            return
         if self.tod == "night":
             self.cv.ellipse(x, y, r * 1.9, r * 1.9, fill="#f6f0d0", opacity=0.12)
             self.cv.ellipse(x, y, r, r, fill="#f4efd6")
@@ -1546,9 +1585,13 @@ def render_set(spec: dict, w: int, h: int, design_w: int, design_h: int, gy: flo
     fn = SETS.get(tpl)
     if fn is None:
         fn = _room if tpl not in EXTERIORS else _street
+    wx = spec.get("weather") or "clear"
+    if wx == "snow" and tpl in EXTERIORS:
+        lk = _snowy(lk)
     img = Image.new("RGB", (w, h), rgb(lk["walls"][0]))
     cv = Canvas(img, design_w, design_h, screen_space=True)
     st = Stage(cv, design_w, design_h, gy, char_h, place_seed(spec, salt), lk, tod)
+    st.wx = wx
     fn(st)
     cv.flush()
     return _grade(img, st, w / design_w, tpl not in EXTERIORS)

@@ -6,7 +6,11 @@ music sits ~14 dB under the voice between lines and ~22 dB under it while speaki
 MUSIC = {"profile": "light", "volume_db": -14.0, "duck_db": -8.0, "fade_in": 1.0, "fade_out": 2.0,
          "description": "Gentle plucked major-key motif with soft pad (original procedural)."}
 
-AMBIENCE = {"default": ("amb_room_soft", -40.0)}
+AMBIENCE = {"default": ("amb_room_soft", -40.0),
+            # outdoors by day: air, distant life and birds; the rooftop is windy; indoors the soft room tone
+            "street": ("amb_day_out", -33.0), "city": ("amb_day_out", -33.0), "road": ("amb_day_out", -34.0),
+            "forest": ("amb_day_out", -30.0), "field": ("amb_day_out", -30.0), "beach": ("amb_wind", -32.0),
+            "rooftop": ("amb_wind", -33.0), "alley": ("amb_city_night", -36.0), "space": ("amb_drone_low", -36.0)}
 
 ACTION_SFX = {
     "draw_on": ("pencil_scribble", -18.0),

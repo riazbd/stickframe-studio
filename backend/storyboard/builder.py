@@ -511,6 +511,48 @@ def atmosphere_beats(scenes: list[dict], narration: dict[str, str]) -> list[str]
     return notes
 
 
+WEATHER_CUES = (  # first match wins: the stronger weather
+    ("storm", re.compile(r"\b(storm\w*|thunder\w*|lightning|tempest|hurricane|typhoon|cyclone)\b", re.I)),
+    ("snow", re.compile(r"\b(snow\w*|blizzard\w*|sleet|snowflake\w*)\b", re.I)),
+    ("rain", re.compile(r"\b(rain\w*|downpour|pouring|drench\w*|soaked|monsoon|umbrella)\b", re.I)),
+    ("drizzle", re.compile(r"\b(drizzl\w*|showers?)\b", re.I)),
+    ("fog", re.compile(r"\b(fog\w*|mist\w*|haze|hazy)\b", re.I)),
+    ("wind", re.compile(r"\b(wind(?:y|s)?|gusts?|breeze|gale|leaves (?:blow|swirl|fall)\w*)\b", re.I)),
+    ("sun", re.compile(r"\b(sunny|sunshine|sunlight|blazing sun|scorching|heatwave)\b", re.I)),
+)
+
+
+def weather_of(text: str) -> str | None:
+    for kind, rx in WEATHER_CUES:
+        if rx.search(text):
+            return kind
+    return None
+
+
+def weather_beats(scenes: list[dict], narration: dict[str, str]) -> list[str]:
+    """Rain, storms, snow, fog and wind the story talks about show up on screen and in the sound. The weather holds
+    while the story stays in the same place, and ends when the place changes or the words name other weather.
+    Night sun is moonlight; a scene that already names its weather keeps it."""
+    notes, cur, place = [], None, None
+    for sc in scenes:
+        bg = sc.setdefault("background", {})
+        here = (bg.get("template"), bg.get("location"))
+        text = " ".join(narration.get(i, "") for i in sc.get("narration_segment_ids") or [])
+        found = weather_of(text) if text else None
+        if here != place:
+            cur, place = None, here
+        if found:
+            cur = found
+        if bg.get("weather"):
+            cur = bg["weather"]
+            continue
+        if cur:
+            kind = "moon" if cur == "sun" and bg.get("time_of_day") == "night" else cur
+            bg["weather"] = kind
+            notes.append(f"{sc.get('scene_id')}: {kind}")
+    return notes
+
+
 WALL_PROPS = {"window", "clock", "calendar"}  # centre-anchored; the mirror stands on the floor
 WALL_LIFT = 0.26  # a wall prop's centre sits this far above the ground line: at head height
 
@@ -1285,6 +1327,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         lay_down_leads(scenes, narration, poses)
         tense_leads(scenes, narration, poses)
         atmosphere_beats(scenes, narration)
+    if narration and getattr(st.traits, "weather", True):
+        weather_beats(scenes, narration)
     prev_pose = None
     for i, sc in enumerate(scenes):
         if fmt == "short":

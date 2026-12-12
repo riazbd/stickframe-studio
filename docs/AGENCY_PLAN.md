@@ -1,5 +1,25 @@
 # Agency master plan (replaces the fixed style-phase order)
 
+## Final plan (2026-12-12)
+
+The owner's goal: a real code-drawn animated cartoon, realistic in bodies, faces, lip sync, movement, physics, places,
+weather, sound and music, with lots of variety and full-length videos, made every day for free. Eight phases, worked in
+order; a phase is done only after looking at rendered frames.
+
+| # | Phase | What | State |
+|---|-------|------|-------|
+| 1 | Movement and physics | Planted feet in walk and run (no sliding), body dip per step; weather and light in the air (`rendering/weather.py`: sun glare and lens flare, moonlight, rain with splashes, storms with lightning and thunder, snow, fog, wind-blown leaves); weight shifts, falling and bouncing objects, hair and clothes secondary motion | feet + weather done |
+| 2 | Faces and acting | Expressions that change smoothly with the words, blinks, eye darts, gestures matched to speech | next |
+| 3 | Sound | A bed for every place and weather (`synth` amb_rain, amb_storm, amb_day_out, thunder after each flash), music level and ducking | started |
+| 4 | Camera and editing | Shot sizes, close-ups, pushes, cuts on action, shot variety rules | |
+| 5 | Pictures | Kaggle as a free batch painter before Modal; library reuse when painters are out | library done, Kaggle probing |
+| 6 | Looks | The reference styles (A1-A9, B2-B8) rebuilt as looks on the shared cartoon engine, not separate engines: palette, line, light, era places and costumes. First candidates: Amber Noir (A6), Cozy Storytelling (A4), Historical (A5), Greek Myth (B8), Painted Breeze (A8), Retro TV (B3), Pixel (B7). Built in the order the strategist's results ask for | |
+| 7 | Stories and series | Recurring cast and arcs, five-second hooks, payoffs, 10-minute episodes, then 20-30 minutes once render time allows | lengths raised |
+| 8 | Growth | Thumbnail and title tests, up to 6 uploads a day (YouTube free quota), Shorts cut from long episodes, other platforms once the owner connects them | uploads raised |
+
+Styles today: B1 (bright cartoon) and B4 (night thriller) are live; B9 (whiteboard) is retired. The one-engine-per-style
+order in `STYLE_ROADMAP.md` is replaced by phase 6.
+
 Decided 2026-12-11. The agency is the product; the studio is its factory. Every piece of work is chosen by one question:
 **does it raise the channel's income?** `docs/STYLE_ROADMAP.md` is now a catalogue of looks the factory *can* build, not
 an order to follow. A new style is built only when research or our own analytics say that format wins.

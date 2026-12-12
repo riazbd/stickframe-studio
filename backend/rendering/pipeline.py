@@ -24,11 +24,11 @@ from ..config.settings import FORMATS
 from ..core.ids import sha256_file, sha256_json
 from ..core.logging_setup import get_logger
 from ..styles.registry import get_style
-from . import encoder
+from . import encoder, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.49"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
+RENDERER_VERSION = "1.0.50"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
 OPENING_SECONDS = 20.0
 
 
@@ -100,12 +100,29 @@ def plan_audio(req: RenderRequest, tl, end_time: float) -> dict:
         if req.auto_ambience:
             tmpl = sc.get("background", {}).get("template", "blank")
             name, vol = style.ambience_for(tmpl)
-            if ambience and ambience[-1]["name"] == name and abs(ambience[-1]["start"] + ambience[-1]["duration"] - s0) < 1e-3:
-                ambience[-1]["duration"] += d
+            last = next((a for a in reversed(ambience) if not a.get("weather")), None)
+            if last and last["name"] == name and abs(last["start"] + last["duration"] - s0) < 1e-3:
+                last["duration"] += d
             else:
                 ambience.append({"name": name, "start": s0, "duration": d, "volume_db": vol, "fade_in": 0.4, "fade_out": 0.4,
                                  "duck": True, "scene_id": sc["scene_id"]})
+            wx = (sc.get("background") or {}).get("weather")
+            if wx in weather.SOUND:
+                from .sets import EXTERIORS
+                wname, wvol = weather.SOUND[wx]
+                outdoor = tmpl in EXTERIORS
+                wvol += 0.0 if outdoor else weather.INDOOR_DB
+                prev = next((a for a in reversed(ambience) if a.get("weather")), None)
+                if prev and prev["name"] == wname and prev["volume_db"] == wvol and abs(prev["start"] + prev["duration"] - s0) < 1e-3:
+                    prev["duration"] += d
+                else:
+                    ambience.append({"name": wname, "start": s0, "duration": d, "volume_db": wvol, "fade_in": 1.0,
+                                     "fade_out": 1.0, "duck": True, "scene_id": sc["scene_id"], "weather": wx})
         cues = list(sc.get("audio_cues", []))
+        if req.auto_ambience and (sc.get("background") or {}).get("weather") == "storm":
+            from .sets import EXTERIORS
+            cues += weather.thunder_cues(str(sc.get("scene_id", "scene")), d,
+                                         (sc.get("background") or {}).get("template") in EXTERIORS)
         if req.auto_sfx:
             have = {c.get("event_id") for c in cues if c.get("event_id")}
             cues += [c for c in style.sound_plan(sc, s0) if c.get("event_id") not in have]

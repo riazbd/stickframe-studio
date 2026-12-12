@@ -35,6 +35,7 @@ VISUAL_RULES = {
 
 TRAITS = StyleTraits(
     engine="code",
+    weather=False,  # a whiteboard has no sky
     look={"paper": "#ffffff", "ink": "#1b1b1b", "accent": "#d23a2e"},
     char_height=(600.0, 580.0),  # long: the figure filled under half the board, leaving its top bare
     lit=False,
