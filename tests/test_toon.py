@@ -7,7 +7,7 @@ from backend.animation.state import FaceState
 from backend.animation.timeline import cast_seed_of
 from backend.rendering import toon
 from backend.rendering.canvas import Canvas
-from backend.styles.b4 import character_system as cs
+from backend.styles.cartoon import character_system as cs
 
 
 def _render(look, pose="stand", facing=0.4, face=None):
@@ -54,15 +54,15 @@ def test_eyes_read_at_phone_size():
 
 
 def test_each_video_dresses_its_own_cast_and_keeps_it():
-    a = cs.look_for("b4_rowan", "seed-one")
-    assert a == cs.look_for("b4_rowan", "seed-one")
-    looks = {cs.look_for("b4_rowan", f"video-{i}") for i in range(12)}
+    a = cs.look_for("rowan", "seed-one")
+    assert a == cs.look_for("rowan", "seed-one")
+    looks = {cs.look_for("rowan", f"video-{i}") for i in range(12)}
     assert len(looks) >= 10
     # roles stay readable whatever the seed
     for i in range(8):
-        st = cs.look_for("b4_stranger", f"v{i}")
+        st = cs.look_for("stranger", f"v{i}")
         assert st.hair_style == "hat" and st.top_style == "coat"
-        assert cs.look_for("b4_officer", f"v{i}").top_style == "uniform"
+        assert cs.look_for("officer", f"v{i}").top_style == "uniform"
 
 
 def test_cast_seed_comes_from_the_story():
@@ -77,7 +77,7 @@ def test_walking_into_the_room_shrinks_and_rises():
     from backend.styles.registry import get_style
     st = get_style("B4")
     scene = {"scene_id": "dw", "duration": 4.0, "background": {"template": "hallway"}, "camera": {"move": "static"},
-             "characters": [{"ref": "a", "character_id": "b4_rowan", "x": 0.5, "depth": 0.7, "facing": "right", "pose": "stand"}],
+             "characters": [{"ref": "a", "character_id": "rowan", "x": 0.5, "depth": 0.7, "facing": "right", "pose": "stand"}],
              "props": [], "texts": [],
              "animation_events": [{"id": "w", "action": "walk_to", "target": "a", "start": 0.2, "duration": 3.0, "params": {"x": 0.6, "depth": 0.0}}]}
     rt = SceneRuntime(scene, st, "short", 1080, 1920, 24, 0.0)

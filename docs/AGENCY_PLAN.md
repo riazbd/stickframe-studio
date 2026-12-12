@@ -17,11 +17,13 @@ order; a phase is done only after looking at rendered frames.
 | 7 | Stories and series | Recurring cast and arcs, five-second hooks, payoffs, 10-minute episodes, then 20-30 minutes once render time allows | lengths raised |
 | 8 | Growth | Thumbnail and title tests, up to 6 uploads a day (YouTube free quota), Shorts cut from long episodes, other platforms once the owner connects them | uploads raised |
 
-Styles (agreed with the owner 2026-12-12): there is one cartoon engine (toon people, lip sync, rig with planted feet,
-`sets.py` places, `weather.py`), and every improvement goes into it. B1 is its **Bright** look (day, friendly: Psychology
-and Money channels); B4 is its **Thriller** look (night, tense: Survival Rules). Call them Bright and Thriller with the
-owner. B9 (whiteboard) is retired for good. A1-A9 and B2-B8 are never built as separate stick-figure engines; their
-best ideas return in phase 6 as looks on the same engine. The one-engine-per-style order in `STYLE_ROADMAP.md` is void.
+Styles (owner's decision 2026-12-12, replaces the Bright/Thriller split): **there are no built-in styles.** There is
+one cartoon engine, `backend/styles/cartoon` (id `CARTOON`): one cast, 22 places, one rig, `weather.py`, lip sync. Each
+scene's own time of day, mood and weather choose its look (`backend/rendering/mood.py`): night, storm, fog or a tense mood
+gives the dark palette and tension sounds; anything else gives the bright palette. The story's words choose the music and
+whether the storyboard builds suspense (`story_tone`, `film_tone`). Channels choose topics only. Old ids B1, B4 and B9
+open in the engine through `registry.canonical()`, so older projects still render. A1-A9 and B2-B8 never return as
+separate engines; their best ideas become scene options (palette, era places, costume) inside the same engine.
 
 Decided 2026-12-11. The agency is the product; the studio is its factory. Every piece of work is chosen by one question:
 **does it raise the channel's income?** `docs/STYLE_ROADMAP.md` is now a catalogue of looks the factory *can* build, not

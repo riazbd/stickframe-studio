@@ -192,7 +192,7 @@ function Painter() {
           <label className="check"><input type="checkbox" checked={p.enabled !== false} onChange={(e) => put({ enabled: e.target.checked }, e.target.checked ? "Painting on" : "Painting off")} />Paint backgrounds</label>
         </div>
         <p className="small muted">Paints the scenery behind your characters, once per place and time of day. Characters are always drawn by StickFrame, so they stay on-model.
-          If every painter is out of budget, the style's hand-built background is used and the video still renders. Styles without a painting kit (B1) are never painted.</p>
+          If every painter is out of budget, the hand-built background is used and the video still renders.</p>
         <h3 style={{ marginTop: 12 }}>Painter order</h3>
         <div className="list">{["modal", "cloudflare"].map((id) => {
           const i = order.indexOf(id);

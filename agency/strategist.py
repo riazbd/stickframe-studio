@@ -239,24 +239,23 @@ def _learn(factory: Factory, perf: list[dict]) -> list[str]:
 
 
 def _new_niche(factory: Factory) -> str | None:
-    styles = [s for s in factory.styles_ready() if s["id"] not in playbook.RETIRED_STYLES]
     tried = [n["name"] for n in niches(False)]
     prompt = ("Propose ONE new niche for a faceless animated English YouTube Shorts channel with high RPM and proven "
-              f"demand, that one of these animation styles can show well: {json.dumps(styles)}. Already tried: {tried}. "
-              "Return ONLY JSON: {\"id\": \"short_slug\", \"name\": \"...\", \"style\": \"style id from the list\", "
+              "demand, that a cartoon with people, real places, weather and day or night scenes can show well. "
+              f"Already tried: {tried}. "
+              "Return ONLY JSON: {\"id\": \"short_slug\", \"name\": \"...\", "
               "\"pillar\": \"...\", \"audience\": \"...\", \"topic\": \"...\", \"direction\": \"2 sentences on what each "
               "video does\", \"queries\": [\"3 YouTube search queries for this niche\"]}")
     try:
         d = factory.ask_json(prompt, 600)
-        ids = {s["id"] for s in styles}
-        if d.get("style") not in ids or not d.get("id"):
+        if not d.get("id"):
             return None
         nid = "".join(ch for ch in str(d["id"]).lower() if ch.isalnum() or ch == "_")[:24]
         if not nid or db.rows("SELECT id FROM niches WHERE id=?", (nid,)):
             return None
         db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                   (nid, str(d["name"])[:60], d["style"], str(d.get("pillar", ""))[:60], str(d.get("audience", ""))[:80],
+                   (nid, str(d["name"])[:60], playbook.ENGINE, str(d.get("pillar", ""))[:60], str(d.get("audience", ""))[:80],
                     str(d.get("topic", ""))[:200], str(d.get("direction", ""))[:600],
                     json.dumps([str(q)[:80] for q in d.get("queries", [])][:4]), "testing", 1.0, time.time()))
         return str(d["name"])[:60]

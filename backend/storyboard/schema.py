@@ -258,7 +258,7 @@ class SceneSpec(_M):
     duration: float = Field(gt=0.3, le=120)
     duration_locked: bool = False
     narration_segment_ids: list[str] = Field(default_factory=list)
-    visual_style: str = Field(pattern=r"^[AB][1-9]$")
+    visual_style: str = Field(pattern=r"^[A-Z][A-Z0-9]{1,15}$")
     shot_type: str = "medium"
     summary: str = ""
     main_action: str = ""
@@ -300,15 +300,15 @@ class SceneSpec(_M):
 
 class Storyboard(_M):
     schema_version: str = SCHEMA_VERSION
-    style: str = Field(pattern=r"^[AB][1-9]$")
+    style: str = Field(pattern=r"^[A-Z][A-Z0-9]{1,15}$")
     format: Literal["short", "long"]
     scenes: list[SceneSpec]
 
     @field_validator("style")
     @classmethod
     def _known_style(cls, v: str) -> str:
-        from ..styles.registry import style_ids  # lazy: styles import storyboard helpers
-        if v not in style_ids():
+        from ..styles.registry import known  # lazy: styles import storyboard helpers
+        if not known(v):
             raise ValueError(f"unknown style '{v}'")
         return v
 

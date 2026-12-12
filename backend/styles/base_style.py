@@ -1,5 +1,4 @@
-"""Stable style interface. B1 and B4 implement it with fully independent configuration,
-character libraries, pose systems, typography, lighting, sound and quality rules.
+"""Stable engine interface. The cartoon engine (styles/cartoon) implements it; its look follows each story.
 The shared renderer only calls these methods; it never hardcodes a style decision."""
 from __future__ import annotations
 
@@ -221,7 +220,8 @@ class StyleDefinition(ABC):
         """Ambience/SFX cues implied by the scene (bed, action-synced effects)."""
 
     @abstractmethod
-    def music_profile(self) -> dict: ...
+    def music_profile(self, scenes: list[dict] | None = None) -> dict:
+        """The music for a film (its scenes let the engine follow the story's tone)."""
 
     @abstractmethod
     def validate_scene(self, scene: dict, fmt: str) -> list[dict]:

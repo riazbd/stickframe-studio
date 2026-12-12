@@ -473,6 +473,10 @@ class SceneRuntime:
         self.lights: dict[str, LightActor] = {l["ref"]: LightActor(l, self) for l in scene.get("lights", [])}
         bg = scene.get("background", {})
         default_amb = {"night": 0.42, "dusk": 0.66, "day": 0.95}.get(bg.get("time_of_day", "day"), 0.9)
+        if bg.get("time_of_day", "day") != "night":
+            from ..rendering.mood import scene_look
+            if scene_look(bg) == "dark":  # a tense or stormy scene by day is dimmer than a calm one
+                default_amb = min(default_amb, 0.7)
         amb = bg.get("ambient", 1.0)
         self.ambient = Track(min(default_amb, amb) if style.traits.lit else 1.0)
         self.cam = TrackSet({"zoom": 1.0, "dx": 0.0, "dy": 0.0, "shake": 0.0})

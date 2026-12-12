@@ -19,26 +19,16 @@ def _board(style):
 
 
 def test_money_lines_draw_different_things():
-    for style in ("B1", "B4", "B9"):
+    for style in ("CARTOON",):
         ids = [p["prop_id"] for sc in _board(style)["scenes"] for p in sc.get("props", []) if p["prop_id"] != "arrow"]
         assert len(set(ids)) >= 4, (style, ids)
         assert ids.count("coin") <= 1, (style, ids)
-
-
-def test_whiteboard_is_never_empty():
-    for sc in _board("B9")["scenes"]:
-        assert sc.get("props") or sc.get("texts"), sc["scene_id"]
 
 
 def test_money_props_have_drawings():
     for pid in NEW:
         prims = PROPS[pid].draw(dict(PROPS[pid].defaults))
         assert len([p for p in prims if p.stroke]) >= 3, pid
-
-
-def test_board_labels_name_what_is_drawn():
-    labels = [t["text"] for sc in _board("B9")["scenes"] for t in sc.get("texts", []) if t.get("role") == "label"]
-    assert "cheap" in labels and "looked" not in labels, labels
 
 
 def test_inflation_metaphor_props_are_drawn():
@@ -61,27 +51,6 @@ def test_a_line_naming_two_things_draws_the_new_one():
         {"id": "s2", "text": "The ruler shrinks while prices climb on every tag.", "beat": "setup"}]}
     sb = build_rule_based(doc, "B1", "short")["storyboard"]
     assert [sc["props"][0]["prop_id"] for sc in sb["scenes"]] == ["ruler", "price_tag"]
-
-
-def test_b9_long_flat_props_stay_on_the_board():
-    from backend.styles.b9.rule_layout import _slot
-    from backend.styles.registry import get_style
-    st = get_style("B9")
-    for which in ("A", "B"):
-        sl = _slot("short", st, which, "ruler")
-        assert sl["scale"] * 60 <= 90.5
-
-
-def test_b9_figures_stand_on_two_legs_and_show_both_arms():
-    """A whiteboard pose that leaves the legs alone used to draw them as one fused line, and a back arm hanging
-    straight down hid behind the body: the figure read as a stick with a head."""
-    from backend.styles.b9.character_system import POSES
-    for name, p in POSES.items():
-        if name in ("lying", "fall", "sit", "jump_prep", "land"):  # side-on bent legs read as a pair
-            continue
-        assert abs(p["fh"] - p["bh"]) >= 8, f"{name}: legs fused ({p['fh']}, {p['bh']})"
-    for name in ("point", "talk", "give", "stand", "idle"):
-        assert POSES[name]["bs"] <= -14, f"{name}: back arm hides behind the body"
 
 
 def test_a_note_that_reads_is_not_a_book():

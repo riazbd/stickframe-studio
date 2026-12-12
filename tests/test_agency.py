@@ -112,7 +112,7 @@ def test_frame_sheets_are_validated_and_capped(tmp_path, monkeypatch):
 @pytest.mark.parametrize("lights", [[], [{"ref": "l1", "kind": "point", "x": 0.5, "y": 0.3, "on": True}]])
 def test_b4_density_fills_scenes_without_characters(lights):
     from backend.animation.motion_analysis import motion_report, static_gaps
-    from backend.styles.b4 import motion_rules
+    from backend.styles.cartoon import motion_rules
     sc = {"scene_id": "scene_002", "duration": 4.0, "characters": [], "lights": lights,
           "props": [{"ref": "p1", "prop_id": "streetlight", "x": 0.5, "visible": True}],
           "animation_events": [{"id": "e1", "action": "light_flicker", "target": "p1", "start": 0.0, "duration": 4.0}]}
@@ -382,10 +382,10 @@ def test_every_series_has_one_recurring_host():
     for host, style in hosts.values():
         assert host in get_style(style).characters()
     sb = builder.build_rule_based(SCRIPTS["phone"], "B4", "short")["storyboard"]
-    sb["scenes"][0]["characters"].append({"ref": "other", "character_id": "b4_mara", "x": 0.8})
-    lead = builder.cast_host(sb, "b4_mara", "B4")
+    sb["scenes"][0]["characters"].append({"ref": "other", "character_id": "mara", "x": 0.8})
+    lead = builder.cast_host(sb, "mara", "B4")
     ids = {c["ref"]: c["character_id"] for sc in sb["scenes"] for c in sc.get("characters", [])}
-    assert ids[lead] == "b4_mara" and ids["other"] != "b4_mara"
+    assert ids[lead] == "mara" and ids["other"] != "mara"
     assert builder.cast_host(sb, "b9_lena", "B4") is None  # a host from another style is ignored
 
 

@@ -439,7 +439,7 @@ function LayerInspector({ sel, d, voc, t, commit, addEvent, openKeyframe, onDele
       <Field label="Time of day"><select value={d.background.time_of_day} onChange={(e) => commit((n) => { n.background.time_of_day = e.target.value; })}>{["day", "dusk", "night"].map((b) => <option key={b}>{b}</option>)}</select></Field>
       <Num label="Variant" value={d.background.variant} step={1} min={0} onChange={(v) => commit((n) => { n.background.variant = v ?? 0; })} />
       <Field label="Mood"><input value={d.background.mood} onChange={(e) => commit((n) => { n.background.mood = e.target.value; })} /></Field>
-      <Num label="Ambient light (B4)" value={d.background.ambient} min={0} max={1} step={0.05} onChange={(v) => commit((n) => { n.background.ambient = v ?? 1; })} />
+      <Num label="Ambient light" value={d.background.ambient} min={0} max={1} step={0.05} onChange={(v) => commit((n) => { n.background.ambient = v ?? 1; })} />
     </div>
   );
   if (sel.kind === "camera") return (

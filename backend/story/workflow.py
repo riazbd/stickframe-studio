@@ -176,13 +176,18 @@ def latest_storyboard(pid: str, approved_only: bool = False) -> dict | None:
 
 
 def assert_single_style(scene: dict, style_id: str) -> None:
-    """B1 and B4 are never mixed: reject a scene labelled with, or using characters/backgrounds of, another style."""
+    """Reject a scene labelled with, or using characters/backgrounds of, an engine the project does not use. The retired
+    labels (B1, B4, B9) all mean the one cartoon engine, and old cast ids map onto its cast."""
+    from ..styles.registry import canonical, get_style
     key = scene.get("scene_id", "scene")
-    if scene.get("visual_style") not in (None, style_id):
+    if scene.get("visual_style") is not None and canonical(scene.get("visual_style")) != canonical(style_id):
         raise WorkflowError(f"{key}: scene style {scene.get('visual_style')} differs from the project style {style_id}. "
                             "Styles are never mixed.")
     vocab = builder.vocabulary(style_id)
+    canon = getattr(get_style(style_id), "canonical_character", lambda x: x)
     for c in scene.get("characters", []) or []:
+        if c.get("character_id"):
+            c["character_id"] = canon(c["character_id"])
         cid = c.get("character_id")
         if cid and cid not in vocab["characters"]:
             raise WorkflowError(f"{key}: character '{cid}' is not part of style {style_id}. Styles are never mixed.")

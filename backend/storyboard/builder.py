@@ -22,6 +22,7 @@ from ..audio.narration import estimate_duration, strip_tags
 from ..assets.prop_geometry import PROPS
 from ..config.settings import FORMATS
 from ..content.engine import GenerationFailed, _ask_json, load_prompt
+from ..rendering.mood import story_tone
 from ..styles.registry import get_style
 from .schema import ACTIONS, CAMERA_MOVES, EXPRESSIONS, SCHEMA_VERSION, STYLE_ONLY_ACTIONS, TEXT_ROLES, TRANSITIONS, Storyboard
 
@@ -40,6 +41,7 @@ def sanitize(data: dict, style_id: str, fmt: str) -> tuple[dict, list[str]]:
     """Coerce near-misses to valid vocabulary; report what was changed. Unknown ids that cannot be
     mapped are left for validation to reject."""
     voc = vocabulary(style_id)
+    canon = getattr(get_style(style_id), "canonical_character", lambda x: x)
     notes = []
     data = copy.deepcopy(data)
     data["style"], data["format"] = style_id, fmt
@@ -56,6 +58,8 @@ def sanitize(data: dict, style_id: str, fmt: str) -> tuple[dict, list[str]]:
             notes.append(f"{sc['scene_id']}: background '{bg.get('template')}' -> 'blank'")
             bg["template"] = "blank"
         for c in sc.get("characters", []):
+            if c.get("character_id"):
+                c["character_id"] = canon(c["character_id"])
             if c.get("character_id") not in voc["characters"]:
                 fallback = list(voc["characters"])[0]
                 notes.append(f"{sc['scene_id']}: character '{c.get('character_id')}' -> '{fallback}'")
@@ -883,8 +887,10 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
     hero = cast[0]
     friend = cast[1] if len(cast) > 1 else cast[0]
     scenes = []
-    # "thriller": one lone hero, a threat in every shot, no headline text, night; "explainer": B1-like teaching shots
-    thriller = st.traits.rule_profile == "thriller"
+    # "thriller": one lone hero, a threat in every shot, no headline text, night; "explainer": teaching shots.
+    # "auto" (the cartoon engine): the story's own words decide.
+    thriller = st.traits.rule_profile == "thriller" or (
+        st.traits.rule_profile == "auto" and story_tone([s.get("text", "") for s in script["segments"]]) == "tense")
     prev_bg = "room"
     prev_prop = None
     held = 0
@@ -991,7 +997,7 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
                           "y": 0.14 if fmt == "short" else 0.15, "start": 0.2, "emphasis": _emphasis(_headline(seg["text"])),
                           "underline": seg.get("beat") == "payoff"})
         lights = []
-        tod = st.traits.default_time_of_day
+        tod = "night" if thriller and st.traits.rule_profile == "auto" else st.traits.default_time_of_day
         if st.traits.lit:
             lights.append({"ref": "key", "kind": "point", "x": 0.2, "y": 0.25, "radius": 0.45, "intensity": 0.85, "color": "#ffd28a"})
         if (i + int(hashlib.sha1(text.encode()).hexdigest()[:6], 16)) % 2:
@@ -1008,7 +1014,7 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
                     prm["x"] = round(1.0 - prm["x"], 3)
         scenes.append({"scene_id": f"scene_{i:03d}", "sequence": i, "duration": dur, "narration_segment_ids": [seg["id"]],
                        "visual_style": style_id, "summary": strip_tags(seg["text"])[:140], "main_action": action or "idle",
-                       "background": {"template": bg, "time_of_day": tod}, "characters": chars, "props": props, "lights": lights,
+                       "background": {"template": bg, "time_of_day": tod, **({"mood": "tense"} if thriller else {})}, "characters": chars, "props": props, "lights": lights,
                        "texts": texts, "animation_events": [e for e in evs if e["start"] < dur],
                        "camera": {"move": "push_in" if i % 2 else "drift", "intensity": 0.04},
                        "transition": {"type": "cut"}})
@@ -1381,10 +1387,12 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     poses = getattr(st, "poses", None)
     poses = poses() if callable(poses) else poses
     poses = set(poses) if isinstance(poses, (dict, list, set)) else None
-    if narration and getattr(st.traits, "rule_profile", "") == "thriller":
+    profile = getattr(st.traits, "rule_profile", "")
+    if narration and (profile == "thriller" or (profile == "auto" and story_tone(narration) == "tense")):
         lay_down_leads(scenes, narration, poses)
         tense_leads(scenes, narration, poses)
-        atmosphere_beats(scenes, narration)
+    if narration and profile in ("thriller", "auto"):
+        atmosphere_beats(scenes, narration)  # a room that shudders shakes in any story
     if narration and getattr(st.traits, "weather", True):
         weather_beats(scenes, narration)
     if narration:

@@ -1,17 +1,28 @@
-"""Style registry. Styles are selected explicitly per project and never mixed in an episode."""
+"""Style registry. There is one engine (owner, 2026-12-12: "We should not have any built style"): the cartoon engine,
+whose look follows each story (rendering/mood.py). The retired labels B1, B4 and B9 still resolve to it, so older
+projects, storyboards and paintings keep working."""
 from __future__ import annotations
 
 from .base_style import StyleDefinition
-from .b1.style import B1Style
-from .b4.style import B4Style
-from .b9.style import B9Style
+from .cartoon.style import CartoonStyle
 
-_STYLES: dict[str, StyleDefinition] = {"B1": B1Style(), "B4": B4Style(), "B9": B9Style()}
+ENGINE = "CARTOON"
+_STYLES: dict[str, StyleDefinition] = {ENGINE: CartoonStyle()}
+ALIASES = {"B1": ENGINE, "B4": ENGINE, "B9": ENGINE}
 
 
-def get_style(style_id: str, variant: str | None = None) -> StyleDefinition:
+def canonical(style_id: str | None) -> str:
+    sid = str(style_id or ENGINE)
+    return ALIASES.get(sid, sid)
+
+
+def known(style_id: str | None) -> bool:
+    return canonical(style_id) in _STYLES
+
+
+def get_style(style_id: str | None, variant: str | None = None) -> StyleDefinition:
     try:
-        st = _STYLES[style_id]
+        st = _STYLES[canonical(style_id)]
     except KeyError as exc:
         raise ValueError(f"Unknown style '{style_id}'. Available: {', '.join(_STYLES)}") from exc
     return st.with_variant(variant) if variant is not None else st

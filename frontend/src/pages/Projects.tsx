@@ -5,10 +5,9 @@ import { Empty, Field, Modal, StyleBadge, useAction, useApp, useLoad } from "../
 export default function Projects() {
   const { setProjectId, go, projectId } = useApp();
   const [q, setQ] = useState("");
-  const [style, setStyle] = useState("");
   const [format, setFormat] = useState("");
   const [archived, setArchived] = useState(false);
-  const list = useLoad<Any[]>(`/projects?${qs({ q, style, format, archived })}`);
+  const list = useLoad<Any[]>(`/projects?${qs({ q, format, archived })}`);
   const [sel, setSel] = useState<Any | null>(null);
   const [modal, setModal] = useState<"rename" | "delete" | "versions" | null>(null);
   const [text, setText] = useState("");
@@ -22,7 +21,7 @@ export default function Projects() {
   return (
     <>
       <div className="pagehead">
-        <div><h1>Projects</h1><p>Every episode, its style and where it stands.</p></div>
+        <div><h1>Projects</h1><p>Every episode and where it stands.</p></div>
         <div className="row">
           <button onClick={() => fileRef.current?.click()} disabled={!!busy}>Import project</button>
           <input ref={fileRef} type="file" accept=".zip" hidden onChange={(e) => {
@@ -43,13 +42,12 @@ export default function Projects() {
       <div className="panel">
         <div className="row" style={{ marginBottom: 10 }}>
           <input placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 240 }} aria-label="Search projects" />
-          <select value={style} onChange={(e) => setStyle(e.target.value)} aria-label="Style"><option value="">All styles</option><option>B1</option><option>B4</option></select>
           <select value={format} onChange={(e) => setFormat(e.target.value)} aria-label="Format"><option value="">All formats</option><option value="short">Shorts</option><option value="long">Long-form</option></select>
           <label className="check"><input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />Show archived</label>
         </div>
         {list.data && list.data.length === 0 ? (
-          <Empty title={q || style || format ? "No matches" : "No projects yet"} action={<button className="primary" onClick={() => go("create")}>Create an episode</button>}>
-            {q || style || format ? "Try a different search or filter." : "Projects hold the script, storyboard, narration and renders of one episode."}
+          <Empty title={q || format ? "No matches" : "No projects yet"} action={<button className="primary" onClick={() => go("create")}>Create an episode</button>}>
+            {q || format ? "Try a different search or filter." : "Projects hold the script, storyboard, narration and renders of one episode."}
           </Empty>
         ) : (
           <table className="data">

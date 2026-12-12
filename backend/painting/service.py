@@ -23,7 +23,8 @@ from ..core.paths import PROJECTS_DIR, project_dir, rel_to_root, from_root, reso
 from ..database.db import session_scope
 from ..database.models import Asset, AssetLicense
 from ..database.repo import log_activity
-from ..styles.registry import get_style
+from ..rendering.mood import scene_look
+from ..styles.registry import canonical, get_style
 from . import budget, cloudflare_painter, modal_app, modal_client, picture_check, scene_fit
 
 log = get_logger("stickframe.painter")
@@ -331,8 +332,10 @@ def _from_library(pid: str, style_id: str, g: dict, w: int, h: int, painted: lis
         rows = s.execute(select(Asset).where(Asset.kind == "painting", Asset.project_id != pid)).scalars().all()
         for a in rows:
             m = dict(a.meta or {})
-            if m.get("style_id") != style_id or not m.get("active", True) or m.get("library_from"):
+            if canonical(m.get("style_id")) != canonical(style_id) or not m.get("active", True) or m.get("library_from"):
                 continue
+            if scene_look({"time_of_day": m.get("time_of_day"), "mood": m.get("mood")}) != scene_look(g):
+                continue  # a bright painting never stands in for a tense scene, or the other way round
             if a.created_at is None or a.created_at.isoformat() < LIBRARY_SINCE:
                 continue
             if bool((m.get("height") or 0) > (m.get("width") or 0)) != want_portrait:

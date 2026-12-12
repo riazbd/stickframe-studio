@@ -69,11 +69,11 @@ def test_workflow_to_studio_and_portability(client, style):
         {"action": "transform", "target": scene["characters"][0]["ref"], "start": 0.0, "end": 1.0, "params": {"x": 0.6}}]
     r = c.post(f"/api/projects/{pid}/studio/frame", json={"scene": scene, "t": 0.5, "w": 360}, headers=H)
     assert r.status_code == 200 and r.content[:2] == b"\xff\xd8"
-    # style mixing is refused
-    bad = dict(scene, visual_style="B4" if style == "B1" else "B1")
+    # a scene from an engine the project does not use is refused (the retired labels all mean the cartoon engine)
+    bad = dict(scene, visual_style="A7")
     assert c.post(f"/api/projects/{pid}/studio/frame", json={"scene": bad, "t": 0.5, "w": 360}, headers=H).status_code == 400
     foreign = json.loads(json.dumps(scene))
-    foreign["characters"][0]["character_id"] = "b4_rowan" if style == "B1" else "b1_pip"
+    foreign["characters"][0]["character_id"] = "zorblax_the_unknown"
     assert c.post(f"/api/projects/{pid}/studio/frame", json={"scene": foreign, "t": 0.5, "w": 360}, headers=H).status_code == 400
     assert c.put(f"/api/projects/{pid}/storyboard/scenes/{key}", json=foreign, headers=H).status_code == 400
     ex = ok(c.post(f"/api/projects/{pid}/export", headers=H))

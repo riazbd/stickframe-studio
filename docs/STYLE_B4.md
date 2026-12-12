@@ -1,5 +1,8 @@
 # Style B4: Survival Thriller
 
+> Superseded 2026-12-12: StickFrame has no built-in styles any more. One cartoon engine (`backend/styles/cartoon`)
+> picks each scene's look from its time of day, mood and weather. See `AGENCY_PLAN.md`. Kept for history.
+
 *Cinematic suspense with stark light and shadow.* Version 1.0.0, in `backend/styles/b4/`.
 
 Ordinary places become dangerous. Original round-headed characters move through painted, outlined 2D environments lit by practical lights, while threats emerge from the dark. It suits:

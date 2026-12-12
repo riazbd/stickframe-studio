@@ -34,7 +34,7 @@ def _doc(title, lines):
 
 
 SAMPLES = [
-    {"id": "prj_sample_b1", "style": "B1", "name": "Sample (B1): Why your brain loves unfinished tasks",
+    {"id": "prj_sample_b1", "style": "CARTOON", "name": "Sample (calm): Why your brain loves unfinished tasks",
      "settings": {"topic": "why unfinished tasks stick in your mind", "pillar": "Psychology", "audience": "curious adults",
                   "premise": "An open task is an open note your mind keeps re-reading.",
                   "opening_setup": "Unfinished tasks", "opening_payoff": "follow you around"},
@@ -45,7 +45,7 @@ SAMPLES = [
          "That nagging feeling is your memory trying to help you, not trying to annoy you.",
          "So when a worry will not leave, write the next small step on paper, and your mind can finally let it rest.",
          "Try it tonight, and follow for more brain quirks."])},
-    {"id": "prj_sample_b4", "style": "B4", "name": "Sample (B4): If the hallway light flickers three times",
+    {"id": "prj_sample_b4", "style": "CARTOON", "name": "Sample (tense): If the hallway light flickers three times",
      "settings": {"topic": "a night-time survival rule at home", "pillar": "Survival rules", "audience": "suspense fans",
                   "premise": "A simple house rule that only makes sense at the very end.",
                   "opening_setup": "If the light flickers three times", "opening_payoff": "stay in your room"},
@@ -56,7 +56,7 @@ SAMPLES = [
          "Grab the flashlight, but do not turn it on. The light shows them where you are.",
          "Stay still and count to sixty. When the lamp comes back on, the footsteps are gone.",
          "Follow if you would have stayed in your room."])},
-    {"id": "prj_sample_b9", "style": "B9", "name": "Sample (B9): How a small saving snowballs",
+    {"id": "prj_sample_b9", "style": "CARTOON", "name": "Sample (money): How a small saving snowballs",
      "settings": {"topic": "how compound growth turns small savings into a lot", "pillar": "Money basics", "audience": "beginners",
                   "premise": "Growth that grows on itself starts slow, then runs away.",
                   "opening_setup": "Save one coin a day", "opening_payoff": "watch it snowball"},

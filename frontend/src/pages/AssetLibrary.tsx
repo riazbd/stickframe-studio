@@ -109,7 +109,7 @@ function Sounds() {
       <div className="panel"><h2>Effects</h2><div className="list">{s.data.sfx.map((x: Any) => <Item key={x.id} kind="sfx" id={x.id} label={x.label} />)}</div></div>
       <div>
         <div className="panel"><h2>Ambience</h2><div className="list">{s.data.ambience.map((x: string) => <Item key={x} kind="ambience" id={x} label={x.replace("amb_", "").replace(/_/g, " ")} />)}</div></div>
-        <div className="panel"><h2>Music beds</h2><div className="list">{s.data.music.map((x: string) => <Item key={x} kind="music" id={x} label={x === "light" ? "Light (B1 default)" : "Tension (B4 default)"} />)}</div>
+        <div className="panel"><h2>Music beds</h2><div className="list">{s.data.music.map((x: string) => <Item key={x} kind="music" id={x} label={x === "light" ? "Light (calm and bright stories)" : "Tension (tense and night stories)"} />)}</div>
           <p className="small muted" style={{ marginTop: 8 }}>{s.data.note}</p></div>
       </div>
     </div>

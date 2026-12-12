@@ -138,7 +138,7 @@ def test_long_storyboard_is_asked_in_parts_and_keeps_one_lead(monkeypatch):
             for c in sc["characters"]:
                 if c["ref"] == "hero":
                     c["ref"] = f"lead{calls['n']}"
-                    c["character_id"] = "b1_juno" if calls["n"] % 2 else "b1_pip"
+                    c["character_id"] = "juno" if calls["n"] % 2 else "pip"
             for e in sc["animation_events"]:
                 if e.get("target") == "hero":
                     e["target"] = f"lead{calls['n']}"
@@ -152,7 +152,7 @@ def test_long_storyboard_is_asked_in_parts_and_keeps_one_lead(monkeypatch):
     assert sorted(covered) == [s["id"] for s in segs]
     assert [sc["scene_id"] for sc in scenes] == [f"scene_{k:03d}" for k in range(1, len(scenes) + 1)]
     leads = {(c["ref"], c["character_id"]) for sc in scenes for c in sc["characters"] if c["ref"] != "pal"}
-    assert leads == {("lead1", "b1_juno")}, leads
+    assert leads == {("lead1", "juno")}, leads
     assert "4/5 parts" in out["source"] and any("part 3" in n for n in out["sanitized"])
     assert all(e.get("target") in {c["ref"] for c in sc["characters"]} | {p["ref"] for p in sc.get("props", [])}
                | {t["ref"] for t in sc.get("texts", [])} | {"camera", "scene", ""} for sc in scenes for e in sc["animation_events"])

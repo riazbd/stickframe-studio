@@ -58,7 +58,6 @@ def test_kit_prompt_is_scenery_only():
                     features=["a stranger", "a clock"])
     assert not re.search(r"\b(people|persons?|characters?|figures?|crowded|shoppers?|strangers?|adult)\b", p + p2, re.I)
     assert "a clock" in p2
-    assert get_style("B9").paint_kit() is None  # B9 stays a whiteboard, never painted
     assert get_style("B1").paint_kit() is not None  # B1 story scenes get painted daytime places
 
 
@@ -314,7 +313,7 @@ def test_prop_state_words_never_crash_a_render():
 
 
 def test_indoor_places_get_a_ceiling_not_sky():
-    from backend.styles.b4.paint_kit import kit
+    from backend.styles.cartoon.paint_kit import kit
     k = kit()
     hall = k.prompt("hallway", "", "night", "", True)
     assert "sky" not in hall.lower() and "ceiling" in hall.lower()
@@ -325,7 +324,7 @@ def test_indoor_places_get_a_ceiling_not_sky():
 def test_rooms_are_framed_like_sets_passages_keep_their_depth():
     """Live 2026-12-12: every place came back as a corridor under a night sky, bedrooms included."""
     from backend.painting.kit import STAGE
-    from backend.styles.b4.paint_kit import kit
+    from backend.styles.cartoon.paint_kit import kit
     k = kit()
     assert STAGE in k.prompt("bedroom", "bedroom", "night", "", True)
     assert STAGE not in k.prompt("hallway", "the hallway", "night", "", True)

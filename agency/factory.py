@@ -173,7 +173,7 @@ class Factory:
         host = (getattr(playbook, "SERIES", {}).get(niche.get("id")) or {}).get("host")
         if host:
             settings["host"] = host  # the studio gives the storyboard's lead this look
-        p = self.post("/projects", {"name": name[:190], "format": fmt, "style_id": niche["style"], "settings": settings})
+        p = self.post("/projects", {"name": name[:190], "format": fmt, "style_id": playbook.ENGINE, "settings": settings})
         pid = p["id"]
         log(f"project {pid} ({niche['style']})")
         try:

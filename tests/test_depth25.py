@@ -64,7 +64,7 @@ def test_painted_b4_scene_renders_with_a_depth_camera(monkeypatch):
     monkeypatch.setattr(ps, "load_for_render", lambda pid, w, h: src.resize((w, h)))
     scene = {"scene_id": "d25", "duration": 2.0, "background": {"template": "hallway", "painting": "p1"},
              "camera": {"move": "push_in", "intensity": 0.08}, "shots": [],
-             "characters": [{"ref": "a", "character_id": "b4_rowan", "x": 0.45, "y": None, "scale": 1.0,
+             "characters": [{"ref": "a", "character_id": "rowan", "x": 0.45, "y": None, "scale": 1.0,
                              "facing": "right", "pose": "stand", "visible": True}],
              "props": [], "texts": [], "animation_events": []}
     r = SceneRenderer(scene, get_style("B4"), "short", out_w=270, fps=10)

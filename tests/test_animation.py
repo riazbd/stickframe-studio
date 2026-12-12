@@ -25,10 +25,10 @@ def test_transform_keyframe(style):
 @pytest.mark.parametrize("fmt", ["short", "long"])
 def test_b4_shots_keep_face_above_captions(fmt):
     """Regression: close shots that framed a light pushed the lead's face into the caption band."""
-    from backend.styles.b4.camera_rules import GEOMETRY, _head_of, _screen_y, plan_shots
+    from backend.styles.cartoon.camera_rules import GEOMETRY, _head_of, _screen_y, plan_shots
     g = GEOMETRY[fmt]
     sc = {"duration": 8.0, "camera": {"move": "static"},
-          "characters": [{"ref": "hero", "character_id": "b4_rowan", "x": 0.4, "scale": 1.0}],
+          "characters": [{"ref": "hero", "character_id": "rowan", "x": 0.4, "scale": 1.0}],
           "props": [{"ref": "p1", "prop_id": "door", "x": 0.66}],
           "lights": [{"ref": "key", "x": 0.2, "y": 0.25}],
           "animation_events": [{"action": "prop_state", "target": "p1", "start": 2.2},
@@ -81,10 +81,10 @@ def test_walking_feet_stay_planted_and_bones_keep_their_length():
     import math
     from backend.animation.scene_runtime import SceneRuntime
     from backend.styles.registry import get_style
-    from backend.styles.b4 import character_system as cs
+    from backend.styles.cartoon import character_system as cs
     st = get_style("B4")
     scene = {"scene_id": "wk", "duration": 4.0, "background": {"template": "street"}, "camera": {"move": "static"},
-             "characters": [{"ref": "a", "character_id": "b4_rowan", "x": 0.2, "facing": "right", "pose": "stand"}],
+             "characters": [{"ref": "a", "character_id": "rowan", "x": 0.2, "facing": "right", "pose": "stand"}],
              "props": [], "texts": [],
              "animation_events": [{"id": "w", "action": "walk_to", "target": "a", "start": 0.2, "duration": 3.4, "params": {"x": 0.8}}]}
     rt = SceneRuntime(scene, st, "long", 1920, 1080, 24, 0.0)
@@ -112,7 +112,7 @@ def test_the_face_follows_the_words_and_the_eyes_glance_around():
     from backend.storyboard.builder import expression_beats
     from backend.animation.scene_runtime import _saccade
     sc = {"scene_id": "f", "duration": 9.0, "narration_segment_ids": ["1"],
-          "characters": [{"ref": "a", "character_id": "b1_pip", "expression": "neutral"}], "animation_events": []}
+          "characters": [{"ref": "a", "character_id": "pip", "expression": "neutral"}], "animation_events": []}
     narr = {"1": "Mia opened the box. She was terrified of what was inside. Then she laughed, it was only a cat. Why was it there?"}
     expression_beats([sc], narr, {"afraid", "happy", "curious", "neutral"})
     faces = [(e["start"], e["params"]["expression"]) for e in sc["animation_events"]]

@@ -45,21 +45,22 @@ PINNED_COMMENTS = {
     "default": "What would you have done? Tell me below.",
 }
 
-# Styles the agency no longer uses. B9 is the whiteboard: the owner rejected "a single canvas paper" as not being
-# video (2026-12-12). It stays in the studio for hand-made projects; agency niches never land on it.
+# Owner (2026-12-12): "We should not have any built style." Every video is made by the one cartoon engine, whose look
+# follows the story (mood, time of day, weather). A niche chooses topics only; its old "style" field is kept for the
+# database and history but no longer decides anything.
+ENGINE = "CARTOON"
 RETIRED_STYLES = {"B9"}
-DEFAULT_STYLE = "B1"
+DEFAULT_STYLE = ENGINE
 
-# Starting niche portfolio. Each maps to a StickFrame style that exists today; the review kills losers and
-# boosts winners. `queries` drive the trend research (YouTube search for what is getting views right now).
+# Starting niche portfolio. The review kills losers and boosts winners. `queries` drive the trend research (YouTube search for what is getting views right now).
 NICHES = [
-    {"id": "psych", "name": "Psychology quirks", "style": "B1", "pillar": "Psychology",
+    {"id": "psych", "name": "Psychology quirks", "style": ENGINE, "pillar": "Psychology",
      "audience": "curious adults 18-35", "topic": "surprising everyday psychology: why your brain does weird things",
      "direction": "Explain one real, well-known psychology effect through a relatable everyday moment. "
                   "Name the effect at the payoff. Make the viewer recognise themselves.",
      "keywords": ["psychology", "psychological", "brain", "mind", "effect", "bias", "habit", "memory", "think", "why you", "why we", "people who", "trick", "behavior", "behaviour", "personality", "mental", "fact"],
      "queries": ["psychology facts shorts", "why your brain does this", "psychology trick shorts"]},
-    {"id": "rules", "name": "Survival rule stories", "style": "B4", "pillar": "Survival rules",
+    {"id": "rules", "name": "Survival rule stories", "style": ENGINE, "pillar": "Survival rules",
      "audience": "suspense and creepy-story fans 16-30", "topic": "eerie rule-based mini horror stories at night",
      "direction": "A second-person mini horror story built around one strange rule ('If X happens, never do Y'). "
                   "Escalate fast, end on a twist that re-frames the rule. Spooky, not gory.",
@@ -68,7 +69,7 @@ NICHES = [
     # Owner (2026-12-12): "why always whiteboard and a single canvas paper... is this video?" The whiteboard style
     # showed a nearly empty page most of the time (a long video rejected 3.82 for it). Money now uses the drawn
     # style with places, props and colour.
-    {"id": "money", "name": "Money explained simply", "style": "B1", "pillar": "Money basics",
+    {"id": "money", "name": "Money explained simply", "style": ENGINE, "pillar": "Money basics",
      "audience": "young adults starting out", "topic": "money and economics ideas explained with drawings",
      "direction": "Explain one money/economics idea (inflation, compound growth, opportunity cost, scarcity, "
                   "how banks create money...) with a tiny story and a drawing. No investment advice, no products.",
@@ -78,11 +79,11 @@ NICHES = [
 
 # Each niche is one named, numbered series, so a viewer who likes one video finds the next ("Rules of the Night #4").
 # The CTA is the series' own follow line (at most 5 words, rule 8). `host` is the series' recurring lead: the same
-# original figure (a character id of the niche's style) stars in every episode, so the channel has a face.
+# original figure (a character id of the cast) stars in every episode, so the channel has a face.
 SERIES = {
-    "psych": {"name": "Brain Glitches", "cta": "Follow for more brain glitches.", "host": "b1_juno"},
-    "rules": {"name": "Rules of the Night", "cta": "Follow for tomorrow night's rule.", "host": "b4_rowan"},
-    "money": {"name": "Money Made Simple", "cta": "Follow for more money basics.", "host": "b1_ada"},
+    "psych": {"name": "Brain Glitches", "cta": "Follow for more brain glitches.", "host": "juno"},
+    "rules": {"name": "Rules of the Night", "cta": "Follow for tomorrow night's rule.", "host": "rowan"},
+    "money": {"name": "Money Made Simple", "cta": "Follow for more money basics.", "host": "ada"},
 }
 
 # Owner's decision (2026-12-11): English only; audience mainly the US, then UK and worldwide.

@@ -28,7 +28,7 @@ from . import encoder, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.51"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
+RENDERER_VERSION = "1.0.52"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
 OPENING_SECONDS = 20.0
 
 
@@ -86,7 +86,7 @@ def plan_audio(req: RenderRequest, tl, end_time: float) -> dict:
         if seg.get("path") and Path(seg["path"]).exists() and p.start < end_time:
             narration.append({"path": seg["path"], "start": p.start, "volume_db": float(seg.get("volume_db", 0) or 0),
                               "segment_id": p.segment_id})
-    prof = dict(style.music_profile())
+    prof = dict(style.music_profile(tl.scenes))
     music = {"enabled": True, "profile": prof["profile"], "volume_db": prof["volume_db"], "duck_db": prof["duck_db"],
              "fade_in": prof.get("fade_in", 1.0), "fade_out": prof.get("fade_out", 2.0), "seed": req.project_id}
     if req.music:
@@ -99,7 +99,7 @@ def plan_audio(req: RenderRequest, tl, end_time: float) -> dict:
         d = min(sc["duration"], end_time - s0)
         if req.auto_ambience:
             tmpl = sc.get("background", {}).get("template", "blank")
-            name, vol = style.ambience_for(tmpl)
+            name, vol = style.ambience_for(tmpl, sc.get("background") or {})
             last = next((a for a in reversed(ambience) if not a.get("weather")), None)
             if last and last["name"] == name and abs(last["start"] + last["duration"] - s0) < 1e-3:
                 last["duration"] += d

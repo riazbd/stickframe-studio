@@ -1,4 +1,5 @@
 """JSON repair, script checks, storyboard schema and style isolation (no network)."""
+from backend.styles.registry import get_style
 import pytest
 
 from backend.content.jsonfix import JSONRepairError, extract_json
@@ -43,12 +44,12 @@ def test_rule_storyboard_is_valid(style):
 
 def test_sanitize_drops_unknown_vocabulary():
     data = {"scenes": [{"scene_id": "scene_001", "sequence": 1, "duration": 3, "visual_style": "B1",
-                        "background": {"template": "volcano_lair"}, "characters": [{"ref": "a", "character_id": "b4_rowan"}],
+                        "background": {"template": "volcano_lair"}, "characters": [{"ref": "a", "character_id": "rowan"}],
                         "props": [{"ref": "p", "prop_id": "lightsaber"}], "animation_events": [{"action": "hack_mainframe", "target": "a"}]}]}
     clean, notes = sanitize(data, "B1", "short")
     sc = clean["scenes"][0]
     assert sc["background"]["template"] != "volcano_lair"
-    assert all(c["character_id"].startswith("b1_") for c in sc["characters"])
+    assert all(c["character_id"] in get_style("B1").characters() for c in sc["characters"])
     assert not sc["props"] and not sc["animation_events"]
     assert notes
 

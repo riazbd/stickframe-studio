@@ -1,5 +1,8 @@
 # Adding a style
 
+> Superseded 2026-12-12: StickFrame has no built-in styles any more. One cartoon engine (`backend/styles/cartoon`)
+> picks each scene's look from its time of day, mood and weather. See `AGENCY_PLAN.md`. Kept for history.
+
 A style is one package, `backend/styles/<id>/`, plus one line in `backend/styles/registry.py`. Nothing else in the platform branches on a style id. `tests/test_platform.py` fails if a quoted id such as `"B4"` appears outside `backend/styles/` or in the UI.
 
 ## The package

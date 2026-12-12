@@ -1,5 +1,8 @@
 # Style B1: Minimal Line Art
 
+> Superseded 2026-12-12: StickFrame has no built-in styles any more. One cartoon engine (`backend/styles/cartoon`)
+> picks each scene's look from its time of day, mood and weather. See `AGENCY_PLAN.md`. Kept for history.
+
 *Hand-drawn visual explanations on warm paper.* Version 1.0.0, in `backend/styles/b1/`.
 
 B1 builds an idea step by step. A few expressive stick figures act it out, marker-coloured props carry the meaning, and large hand-lettered scene text names the point. It suits:
