@@ -56,9 +56,9 @@ class Widths:
     knee: float = 0.03
     ankle: float = 0.021
     neck: float = 0.022
-    hand: float = 0.024
-    foot_len: float = 0.072
-    foot_h: float = 0.03
+    hand: float = 0.046                # hand length unit: the open hand is about 1.7 of these long
+    foot_len: float = 0.094
+    foot_h: float = 0.038
 
 
 def toon_proportions(height: float, head_r: float = 0.09, kid: bool = False) -> RigProportions:
@@ -90,6 +90,62 @@ def capsule(a: Pt, b: Pt, wa: float, wb: float, n: int = 7) -> list[Pt]:
         t = math.radians(ang - 90 - 180 * i / n)
         pts.append((a[0] + math.cos(t) * wa, a[1] + math.sin(t) * wa))
     return pts
+
+
+def _bump(t: float, at: float, width: float = 0.3) -> float:
+    return math.exp(-((t - at) / width) ** 2)
+
+
+def shaped(a: Pt, b: Pt, wa: float, wb: float, bulge: tuple[float, float] = (0.0, 0.0), at: float = 0.35,
+           n: int = 10) -> list[Pt]:
+    """Like capsule(), but with muscle: each side swells by bulge[i] times the larger end width around `at`
+    (side 0 is the left normal (-dy, dx) of a->b, side 1 the right). Round ends."""
+    dx, dy = _norm(b[0] - a[0], b[1] - a[1])
+    nx, ny = -dy, dx
+    wm = max(wa, wb)
+    ang = math.degrees(math.atan2(dy, dx))
+    left, right = [], []
+    for i in range(n + 1):
+        t = i / n
+        base = wa + (wb - wa) * t
+        cx, cy = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+        e = _bump(t, at) * (1 - (1 - 2 * t) ** 8)  # no swelling right at the joints
+        wl = base + bulge[0] * wm * e
+        wr = base + bulge[1] * wm * e
+        left.append((cx + nx * wl, cy + ny * wl))
+        right.append((cx - nx * wr, cy - ny * wr))
+    cap_b = [(b[0] + math.cos(math.radians(ang + 90 - 180 * i / 6)) * wb, b[1] + math.sin(math.radians(ang + 90 - 180 * i / 6)) * wb)
+             for i in range(1, 6)]
+    cap_a = [(a[0] + math.cos(math.radians(ang - 90 - 180 * i / 6)) * wa, a[1] + math.sin(math.radians(ang - 90 - 180 * i / 6)) * wa)
+             for i in range(1, 6)]
+    return left + cap_b + right[::-1] + cap_a
+
+
+def shaped_band(a: Pt, b: Pt, wa: float, wb: float, sx: float, bulge: tuple[float, float] = (0.0, 0.0), at: float = 0.35,
+                frac: float = 0.42, n: int = 10, cap_a: bool = False) -> list[Pt]:
+    """The shaded strip of a shaped() limb, following its outline."""
+    s = _shade_side(a, b, sx)
+    dx, dy = _norm(b[0] - a[0], b[1] - a[1])
+    nx, ny = -dy * s, dx * s
+    bl = bulge[0] if s > 0 else bulge[1]
+    wm = max(wa, wb)
+    k = 1 - 2 * frac
+    edge, inner = [], []
+    if cap_a:  # shade the round end at a too (it sits over the bone before it, at a joint)
+        for i in range(4):
+            u = (4 - i) / 4
+            wc_ = wa * math.sqrt(max(0.0, 1 - u * u))
+            cx, cy = a[0] - dx * wa * u, a[1] - dy * wa * u
+            edge.append((cx + nx * wc_, cy + ny * wc_))
+            inner.append((cx + nx * wc_ * k, cy + ny * wc_ * k))
+    for i in range(n + 1):
+        t = i / n
+        base = wa + (wb - wa) * t
+        cx, cy = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+        w_ = base + bl * wm * _bump(t, at) * (1 - (1 - 2 * t) ** 8)
+        edge.append((cx + nx * w_, cy + ny * w_))
+        inner.append((cx + nx * base * k, cy + ny * base * k))
+    return edge + inner[::-1]
 
 
 def _shade_side(a: Pt, b: Pt, sx: float) -> float:
@@ -144,6 +200,7 @@ class Part:
     shade: list[Pt] | None = None
     shade_fill: str | None = None
     outline: bool = True
+    ink: list[list[Pt]] | None = None    # detail lines drawn over the fill (finger gaps, knuckles)
 
 
 @dataclass
@@ -164,17 +221,43 @@ def draw_group(cv: Canvas, g: Group, line: str, lw: float) -> None:
         cv.polygon(p.pts, fill=p.fill, opacity=g.opacity)
         if p.shade:
             cv.polygon(p.shade, fill=p.shade_fill or shade(p.fill, 0.78), opacity=g.opacity)
+        for ln in p.ink or ():
+            cv.ink(ln, line, lw * 0.75, opacity=g.opacity, taper=0.45)
 
 
 # ------------------------------------------------------------------------------------------------ the body
+def _muscle(a: Pt, b: Pt, amount: float, back: float, facing: float, side: float, at: float) -> tuple[tuple[float, float], float]:
+    """Swelling per side of bone a->b: `amount` on both sides, plus `back` on the side away from the facing
+    (calves, the back of the forearm) as the figure turns to profile."""
+    dx, dy = _norm(b[0] - a[0], b[1] - a[1])
+    lx = -dy  # x of the left normal
+    d = 1.0 if facing >= 0 else -1.0
+    left_back = lx * d < 0
+    extra = back * side
+    return ((amount + (extra if left_back else 0.0)), (amount + (0.0 if left_back else extra))), at
+
+
 def _limb_parts(a: Pt, b: Pt, c: Pt, w: tuple[float, float, float], fills: tuple[str, str], sx: float, k: float,
-                cut: float | None = None, cut_fill: str | None = None) -> list[Part]:
+                cut: float | None = None, cut_fill: str | None = None, kind: str = "", facing: float = 1.0,
+                loose: float = 0.0) -> list[Part]:
     """Two-bone limb a-b-c. fills = (upper, lower). `cut`: fraction of the lower bone covered by the upper fill
-    (long sleeves end at the wrist with cut = 1; shorts end above the knee with cut < 0)."""
+    (long sleeves end at the wrist with cut = 1; shorts end above the knee with cut < 0). `kind` "arm" or "leg"
+    gives the limb its muscle shape (biceps and forearm; thigh and calf); `loose` (0..1) is cloth over it, which
+    smooths the shape out."""
     wa, wb, wc = w
     up, lo = fills
-    parts = [Part(capsule(a, b, wa, wb), up, shade_band(a, b, wa, wb, sx), shade(up, k))]
-    parts.append(Part(capsule(b, c, wb * 0.98, wc), lo, shade_band(b, c, wb * 0.98, wc, sx), shade(lo, k)))
+    side = abs(facing)
+    tight = 1 - 0.65 * loose
+    if kind == "arm":
+        bu, au = _muscle(a, b, 0.12 * tight, 0.05 * tight, facing, side, 0.38)
+        bl, al = _muscle(b, c, 0.13 * tight, 0.06 * tight, -facing, side, 0.22)  # forearm swells at the back
+    elif kind == "leg":
+        bu, au = _muscle(a, b, 0.1 * tight, 0.04 * tight, -facing, side, 0.26)
+        bl, al = _muscle(b, c, 0.15 * tight * (1 - 0.5 * side), 0.26 * tight, facing, side, 0.27)  # the calf, at the back
+    else:
+        bu, au, bl, al = (0.0, 0.0), 0.35, (0.0, 0.0), 0.35
+    parts = [Part(shaped(a, b, wa, wb, bu, au), up, shaped_band(a, b, wa, wb, sx, bu, au), shade(up, k))]
+    parts.append(Part(shaped(b, c, wb * 0.98, wc, bl, al), lo, shaped_band(b, c, wb * 0.98, wc, sx, bl, al, cap_a=True), shade(lo, k)))
     if cut is not None and cut_fill is not None and cut > 0:
         m = sketch.lerp_pt(b, c, min(1.0, cut))
         wm = wb + (wc - wb) * min(1.0, cut)
@@ -183,18 +266,59 @@ def _limb_parts(a: Pt, b: Pt, c: Pt, w: tuple[float, float, float], fills: tuple
     return parts
 
 
-def _hand(cx: float, cy: float, ang: float, r: float, skin: str, sx: float, k: float, closed: bool) -> list[Part]:
-    """A simple cartoon hand: a rounded palm along the forearm with a thumb."""
-    palm = sketch.rotate(sketch.ellipse_pts(cx, cy, r * 1.05, r * (0.78 if closed else 0.85), 18), ang, (cx, cy))
-    t = math.radians(ang - 65)
-    tx, ty = cx + math.cos(t) * r * 0.62, cy + math.sin(t) * r * 0.62
-    thumb = sketch.rotate(sketch.ellipse_pts(tx, ty, r * 0.48, r * 0.27, 12), ang - 40, (tx, ty))
-    return [Part(thumb, skin), Part(palm, skin)]
+def _hand(wx: float, wy: float, ang: float, r: float, skin: str, sx: float, k: float, closed: bool,
+          thumb_side: float = -1.0) -> list[Part]:
+    """A cartoon hand with four fingers and a thumb, starting at the wrist (wx, wy) and pointing along `ang`
+    (degrees, the forearm's direction). `r` is the hand unit: an open hand is about 1.7 r long and 0.9 r wide.
+    Open: the fingers held together with the gaps between them drawn in, the middle finger longest. Closed: a fist
+    with its knuckles and the thumb folded across. `thumb_side` -1 or +1: which side of the hand the thumb is on."""
+    ca, sa = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+    ts = thumb_side
+
+    def P(x: float, y: float) -> Pt:  # local hand frame (x along the hand, y across, thumb at y*ts>0) -> screen
+        y *= ts
+        return (wx + (x * ca - y * sa) * r, wy + (x * sa + y * ca) * r)
+
+    if closed == "point":  # a fist with the index finger out along the arm, the thumb resting on top
+        pts = [P(0.0, -0.34), P(0.45, -0.47), P(0.85, -0.46), P(1.05, -0.34), P(1.08, -0.05), P(1.0, 0.16)]
+        for a_ in range(-90, 91, 30):  # index finger, round tip
+            t = math.radians(a_)
+            pts.append(P(1.78 + math.cos(t) * 0.11, 0.3 + math.sin(t) * 0.11))
+        pts += [P(0.85, 0.44), P(0.45, 0.47), P(0.0, 0.34)]
+        pts = pts[:6] + [P(1.02, 0.19)] + pts[6:]
+        ink_ = [[P(0.82, -0.36), P(0.9, -0.05), P(0.9, 0.16)], [P(1.0, -0.12), P(0.84, -0.12)]]
+        thumb = capsule(P(0.35, 0.44), P(0.95, 0.5), 0.15 * r, 0.13 * r, 5)
+        return [Part(pts, skin, None, None, True, ink_), Part(thumb, skin)]
+    if closed:
+        knuckles = [(-0.33, 1.08), (-0.11, 1.15), (0.11, 1.14), (0.33, 1.06)]
+        pts = [P(0.0, -0.34), P(0.45, -0.47), P(0.85, -0.47)]
+        for i, (y, x) in enumerate(knuckles):  # bumps round the front of the fist
+            for u in (-0.1, 0.0, 0.1):
+                pts.append(P(x - 0.06 * abs(u) / 0.1, y + u))
+        pts += [P(0.85, 0.47), P(0.45, 0.47), P(0.0, 0.34)]
+        fold = [[P(0.82, -0.36), P(0.86, -0.05), P(0.82, 0.3)]]
+        gaps = [[P(x - 0.02, y + 0.11), P(x - 0.2, y + 0.11)] for y, x in knuckles[:-1]]
+        thumb = capsule(P(0.3, 0.42), P(0.78, 0.08), 0.15 * r, 0.14 * r, 5)
+        return [Part(pts, skin, None, None, True, fold + gaps), Part(thumb, skin)]
+    fingers = [(-0.31, 1.5, 0.11), (-0.1, 1.72, 0.115), (0.11, 1.66, 0.115), (0.31, 1.46, 0.11)]  # (across, tip, half-width)
+    pts = [P(0.0, -0.33), P(0.5, -0.46), P(0.92, -0.44)]
+    for i, (y, tip, hw) in enumerate(fingers):
+        if i:  # a soft notch between two fingertips (a sharp one makes a spike in the outline)
+            py, ptip, _ = fingers[i - 1]
+            pts.append(P(min(tip, ptip) - 0.2, (y + py) / 2))
+        for a_ in range(20, 161, 35):  # round fingertip
+            t = math.radians(a_)
+            pts.append(P(tip - hw * 1.1 + math.sin(t) * hw * 1.1, y - math.cos(t) * hw))
+    pts += [P(0.92, 0.44), P(0.5, 0.46), P(0.0, 0.33)]
+    gaps = [[P(0.98, (fingers[i][0] + fingers[i + 1][0]) / 2), P(min(fingers[i][1], fingers[i + 1][1]) - 0.12,
+                                                              (fingers[i][0] + fingers[i + 1][0]) / 2)] for i in range(3)]
+    thumb = capsule(P(0.25, 0.36), P(0.95, 0.7), 0.17 * r, 0.13 * r, 6)
+    return [Part(thumb, skin), Part(pts, skin, None, None, True, gaps)]
 
 
 def _foot(ankle: Pt, d: float, side: float, L: float, h: float, color: str, k: float, sole: str) -> list[Part]:
     """A cartoon shoe under the ankle, pointing d (screen direction); short and round seen from the front."""
-    L = L * (0.5 + 0.5 * side)
+    L = L * (0.7 + 0.3 * side)
     x0, y0 = ankle[0] - d * L * 0.22, ankle[1] + h * 0.15
     pts = [(x0 - d * L * 0.06, y0 + h * 0.55), (x0 - d * L * 0.1, y0 - h * 0.15), (x0 + d * L * 0.12, y0 - h * 0.75),
            (x0 + d * L * 0.5, y0 - h * 0.62), (x0 + d * L * 0.88, y0 - h * 0.25), (x0 + d * L * 1.02, y0 + h * 0.2),
@@ -221,9 +345,10 @@ def _torso(j: dict, f: float, side: float, H: float, w: Widths, build: float) ->
     rows = [  # (distance up from the pelvis, half-width, forward offset in profile)
         (-0.02, half(w.hip, w.hip * 0.82), 0.0),
         (0.30, half(w.waist, w.chest_depth * 0.82), 0.004),
-        (0.62, half(w.shoulder * 0.9, w.chest_depth), 0.012),
-        (0.86, half(w.shoulder, w.chest_depth * 0.95), 0.006),
-        (1.0, half(w.shoulder * 0.72, w.chest_depth * 0.6), 0.0),
+        (0.62, half(w.shoulder * 0.92, w.chest_depth), 0.012),
+        (0.84, half(w.shoulder, w.chest_depth * 0.95), 0.006),
+        (0.94, half(w.shoulder * 0.9, w.chest_depth * 0.8), 0.003),   # round over the shoulder
+        (1.0, half(w.shoulder * 0.52, w.chest_depth * 0.55), 0.0),    # slope up to the neck
     ]
     right, left = [], []
     for t, hw, fwd in rows:
@@ -271,19 +396,18 @@ def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face
         fills = (top_col, top_col if long_sleeve else skin)
         g = Group(opacity=op * o)
         if long_sleeve:
-            g.add(*_limb_parts(a, el, hd, wa, fills, sx, k))
+            g.add(*_limb_parts(a, el, hd, wa, fills, sx, k, kind="arm", facing=f, loose=0.7))
             cuff_a = sketch.lerp_pt(el, hd, 0.86)
             g.add(Part(capsule(cuff_a, hd, wa[2] * 1.12, wa[2] * 1.12, 5), shade(top_col, 0.9), outline=False))
         else:
             # short sleeve over the upper half of the upper arm, bare skin below
-            g.add(*_limb_parts(a, el, hd, wa, (skin, skin), sx, k))
+            g.add(*_limb_parts(a, el, hd, wa, (skin, skin), sx, k, kind="arm", facing=f))
             m = sketch.lerp_pt(a, el, 0.55)
             g.add(Part(capsule(a, m, wa[0] * 1.18, wa[0] * 1.1), top_col, shade_band(a, m, wa[0] * 1.18, wa[0] * 1.1, sx),
                        shade(top_col, k)))
         ang = math.degrees(math.atan2(hd[1] - el[1], hd[0] - el[0]))
-        r = w.hand * H
-        hx, hy = hd[0] + math.cos(math.radians(ang)) * r * 0.55, hd[1] + math.sin(math.radians(ang)) * r * 0.55
-        g.add(*_hand(hx, hy, ang, r, skin, sx, k, closed_hands[0 if limb == "f" else 1]))
+        closed = closed_hands[0 if limb == "f" else 1]
+        g.add(*_hand(*_wrist(hd, ang, w.hand * H, closed), ang, w.hand * H, skin, sx, k, closed, _thumb_side(f, limb)))
         return g
 
     def leg_group(limb: str, o: float) -> Group:
@@ -291,13 +415,13 @@ def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face
         wl = (w.thigh * b * H, w.knee * b * H, w.ankle * b * H)
         g = Group(opacity=op * o)
         if shorts or skirt:
-            g.add(*_limb_parts(hp, kn, ft, wl, (skin, skin), sx, k))
+            g.add(*_limb_parts(hp, kn, ft, wl, (skin, skin), sx, k, kind="leg", facing=f))
             if shorts:
                 m = sketch.lerp_pt(hp, kn, 0.62)
                 g.add(Part(capsule(hp, m, wl[0] * 1.12, wl[0] * 1.06), look.bottom,
                            shade_band(hp, m, wl[0] * 1.12, wl[0] * 1.06, sx), shade(look.bottom, k)))
         else:
-            g.add(*_limb_parts(hp, kn, ft, wl, (look.bottom, look.bottom), sx, k))
+            g.add(*_limb_parts(hp, kn, ft, wl, (look.bottom, look.bottom), sx, k, kind="leg", facing=f, loose=0.75))
         toe = j[f"{limb}_toe"]
         fd = 1.0 if toe[0] >= ft[0] else -1.0
         if side < 0.3:
@@ -398,14 +522,28 @@ def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face
     draw_group(cv, arm_group("f", 1.0), look.line, lw)
 
 
+def _wrist(hand: Pt, ang: float, r: float, closed: bool) -> Pt:
+    """Where the hand starts: a little before the hand joint, so a fist's middle (where a held prop sits) and an
+    open palm's middle land near the joint."""
+    back = r * (0.55 if closed else 0.3)
+    return hand[0] - math.cos(math.radians(ang)) * back, hand[1] - math.sin(math.radians(ang)) * back
+
+
+def _thumb_side(facing: float, limb: str) -> float:
+    """Thumbs point the way the figure faces; seen from the front, each thumb points in toward the body."""
+    if abs(facing) >= 0.3:
+        return -1.0 if facing >= 0 else 1.0
+    return -1.0 if limb == "b" else 1.0
+
+
 def draw_hand(cv: Canvas, hand: Pt, elbow: Pt, H: float, look: Look, op: float, closed: bool = True,
-              widths: Widths | None = None) -> None:
+              widths: Widths | None = None, thumb_side: float = -1.0) -> None:
     """One hand on its own (drawn again over a held prop so the fingers wrap the handle)."""
     w = widths or Widths()
     ang = math.degrees(math.atan2(hand[1] - elbow[1], hand[0] - elbow[0]))
     r = w.hand * H
-    hx, hy = hand[0] + math.cos(math.radians(ang)) * r * 0.55, hand[1] + math.sin(math.radians(ang)) * r * 0.55
-    draw_group(cv, Group(opacity=op).add(*_hand(hx, hy, ang, r, look.skin, 1.0, look.shade, closed)), look.line, H * look.line_w)
+    draw_group(cv, Group(opacity=op).add(*_hand(*_wrist(hand, ang, r, closed), ang, r, look.skin, 1.0, look.shade, closed,
+                                                thumb_side)), look.line, H * look.line_w)
 
 
 # ------------------------------------------------------------------------------------------------ the head

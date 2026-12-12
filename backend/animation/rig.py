@@ -15,9 +15,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-POSE_KEYS = ("lean", "head", "fs", "fe", "bs", "be", "fh", "fk", "bh", "bk", "crouch", "lift", "sx", "sy")
+POSE_KEYS = ("lean", "head", "fs", "fe", "bs", "be", "fh", "fk", "bh", "bk", "crouch", "lift", "sx", "sy", "fpt", "chin")
 POSE_DEFAULTS = {"lean": 0.0, "head": 0.0, "fs": 8.0, "fe": 6.0, "bs": -8.0, "be": 6.0,
-                 "fh": 2.0, "fk": 2.0, "bh": -2.0, "bk": 2.0, "crouch": 0.0, "lift": 0.0, "sx": 1.0, "sy": 1.0}
+                 "fh": 2.0, "fk": 2.0, "bh": -2.0, "bk": 2.0, "crouch": 0.0, "lift": 0.0, "sx": 1.0, "sy": 1.0,
+                 "fpt": 0.0, "chin": 0.0}
+# fpt: the near hand points its index finger (0..1); chin: the near hand rests under the chin (thinking), by IK
 
 Pose = dict[str, float]
 
@@ -185,6 +187,53 @@ def apply_hand_ik(sk: Skeleton, prop: RigProportions, limb: str, target: tuple[f
     sk.joints[f"{limb}_elbow"] = (e0[0] + (elbow[0] - e0[0]) * w, e0[1] + (elbow[1] - e0[1]) * w)
     sk.joints[f"{limb}_hand"] = (h0[0] + (end[0] - h0[0]) * w, h0[1] + (end[1] - h0[1]) * w)
     return reached
+
+
+def chin_point(sk: Skeleton, prop: RigProportions) -> tuple[float, float]:
+    """Where a fist rests under the chin: just below the jaw, a little toward the face."""
+    hx, hy = sk.joints["head"]
+    r = prop.head_r * prop.height * sk.scale
+    return hx + sk.facing * r * 0.38, hy + r * 1.18
+
+
+def _reach_low_elbow(sk: Skeleton, prop: RigProportions, limb: str, target: tuple[float, float], weight: float) -> None:
+    """IK that picks the natural one of the two ways an arm can bend to a point: seen from the front the lower
+    elbow, turned the elbow forward, so a hand raised to the face never flings its elbow up or back."""
+    H = prop.height * sk.scale
+    root = sk.joints[f"{limb}_shoulder"]
+    best, best_score = None, -1e18
+    for bend in (1.0, -1.0):
+        elbow, end, _ = solve_two_bone(root, target, prop.upper_arm * H, prop.forearm * H, bend)
+        # turned: the elbow comes forward, in front of the chest; seen from the front: the lower elbow
+        score = (elbow[0] - root[0]) * sk.facing if abs(sk.facing) >= 0.3 else elbow[1]
+        if score > best_score:
+            best, best_score = (elbow, end), score
+    elbow, end = best
+    w = max(0.0, min(1.0, weight))
+    e0, h0 = sk.joints[f"{limb}_elbow"], sk.joints[f"{limb}_hand"]
+    sk.joints[f"{limb}_elbow"] = (e0[0] + (elbow[0] - e0[0]) * w, e0[1] + (elbow[1] - e0[1]) * w)
+    sk.joints[f"{limb}_hand"] = (h0[0] + (end[0] - h0[0]) * w, h0[1] + (end[1] - h0[1]) * w)
+
+
+def hand_to_chin(sk: Skeleton, prop: RigProportions, weight: float) -> None:
+    """The thinking gesture, in any facing: the near hand comes up under the chin with the elbow down, and the
+    other forearm folds across the body to hold that elbow."""
+    if weight <= 0.01:
+        return
+    H = prop.height * sk.scale
+    chin = chin_point(sk, prop)
+    if 0.3 <= abs(sk.facing) <= 0.8:
+        # three-quarter view: the elbow points toward the camera, so the upper arm is seen end-on (foreshortened)
+        # and the forearm stands up from the elbow to the chin
+        w = max(0.0, min(1.0, weight))
+        elbow = (chin[0] + sk.facing * H * 0.02, chin[1] + prop.forearm * H * 0.94)
+        e0, h0 = sk.joints["f_elbow"], sk.joints["f_hand"]
+        sk.joints["f_elbow"] = (e0[0] + (elbow[0] - e0[0]) * w, e0[1] + (elbow[1] - e0[1]) * w)
+        sk.joints["f_hand"] = (h0[0] + (chin[0] - h0[0]) * w, h0[1] + (chin[1] - h0[1]) * w)
+    else:
+        _reach_low_elbow(sk, prop, "f", chin, weight)
+    ex, ey = sk.joints["f_elbow"]
+    _reach_low_elbow(sk, prop, "b", (ex - sk.facing * H * 0.01, ey + H * 0.018), weight)
 
 
 def bone_lengths_ok(sk: Skeleton, prop: RigProportions, tol: float = 0.02) -> bool:

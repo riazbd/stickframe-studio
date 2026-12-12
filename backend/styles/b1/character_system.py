@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import random
 
-from ...animation.rig import Pose, RigProportions, apply_hand_ik, make_pose, solve_skeleton
+from ...animation.rig import Pose, RigProportions, apply_hand_ik, hand_to_chin, make_pose, solve_skeleton
 from ...animation.state import CharacterState
 from ...rendering import toon
 from ...rendering.canvas import Canvas
@@ -76,8 +76,8 @@ def proportions(character_id: str, fmt: str) -> RigProportions:
 POSES: dict[str, Pose] = {
     "stand": make_pose(fs=10, fe=8, bs=-10, be=8, fh=3, fk=2, bh=-3, bk=2),
     "idle": make_pose(fs=6, fe=12, bs=-8, be=10, fh=4, fk=3, bh=-4, bk=2, head=-3),
-    "think": make_pose(fs=32, fe=128, bs=26, be=92, head=-10, lean=-4),
-    "point": make_pose(fs=88, fe=0, bs=-14, be=16, lean=5, fh=8, bh=-6),
+    "think": make_pose(fs=78, fe=138, bs=-4, be=100, head=-10, lean=-3, chin=1),
+    "point": make_pose(fs=88, fe=0, bs=-14, be=16, lean=5, fh=8, bh=-6, fpt=1),
     "reach": make_pose(fs=72, fe=6, bs=28, be=24, lean=14, fh=14, fk=6, bh=-16, bk=4),
     "hold": make_pose(fs=46, fe=62, bs=40, be=66, lean=2),
     "push": make_pose(fs=82, fe=12, bs=76, be=18, lean=22, fh=22, fk=12, bh=-28, bk=6),
@@ -119,9 +119,10 @@ GAIT = {
 def draw(cv: Canvas, st: CharacterState, boil: int, fmt: str, light_dir: float = -1.0, cast_seed: str | None = None) -> None:
     prop = proportions(st.character_id, fmt)
     sk = solve_skeleton(st.pose, prop, st.x, st.y, st.scale, st.facing, st.grounded)
+    hand_to_chin(sk, prop, st.pose.get("chin", 0.0))
     for limb, (target, w) in st.ik.items():
         apply_hand_ik(sk, prop, limb, target, w)
     look = look_for(st.character_id, cast_seed)
     toon.draw_person(cv, sk, prop, look, st.face, st.talking, op=st.opacity, light_dir=light_dir, shadow=st.shadow, mouth_shape=st.mouth_shape,
                      grounded=st.grounded, lift=st.pose.get("lift", 0),
-                     closed_hands=(st.pose.get("fe", 0) > 100, st.pose.get("be", 0) > 100))
+                     closed_hands=("point" if st.pose.get("fpt", 0) > 0.5 else st.pose.get("fe", 0) > 100, st.pose.get("be", 0) > 100))

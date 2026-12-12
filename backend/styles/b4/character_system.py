@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import random
 
-from ...animation.rig import Pose, RigProportions, apply_hand_ik, make_pose, solve_skeleton
+from ...animation.rig import Pose, RigProportions, apply_hand_ik, hand_to_chin, make_pose, solve_skeleton
 from ...animation.state import CharacterState
 from ...rendering import toon
 from ...rendering.canvas import Canvas
@@ -88,8 +88,8 @@ POSES: dict[str, Pose] = {
     "stand": make_pose(fs=6, fe=10, bs=-6, be=10, fh=2, fk=2, bh=-2, bk=2),
     "idle": make_pose(fs=4, fe=14, bs=-5, be=12, fh=3, fk=3, bh=-3, bk=3, lean=3, head=4),
     "cautious": make_pose(fs=24, fe=40, bs=12, be=36, lean=9, head=6, fh=10, fk=10, bh=-8, bk=8),
-    "think": make_pose(fs=26, fe=118, bs=20, be=80, head=-4),
-    "point": make_pose(fs=82, fe=2, bs=-8, be=14, lean=3),
+    "think": make_pose(fs=78, fe=138, bs=-4, be=100, head=-6, chin=1),
+    "point": make_pose(fs=82, fe=2, bs=-8, be=14, lean=3, fpt=1),
     "reach": make_pose(fs=60, fe=10, bs=14, be=26, lean=10, fh=10, fk=6, bh=-10, bk=4),
     "hold": make_pose(fs=36, fe=64, bs=30, be=66, lean=3),
     "aim": make_pose(fs=86, fe=0, bs=56, be=40, lean=4),
@@ -127,6 +127,7 @@ GAIT = {
 def _solve(st: CharacterState, fmt: str):
     prop = proportions(st.character_id, fmt)
     sk = solve_skeleton(st.pose, prop, st.x, st.y, st.scale, st.facing, st.grounded)
+    hand_to_chin(sk, prop, st.pose.get("chin", 0.0))
     for limb, (target, w) in st.ik.items():
         apply_hand_ik(sk, prop, limb, target, w)
     return prop, sk
@@ -142,6 +143,6 @@ def draw_grip(cv: Canvas, st: CharacterState, limb: str, fmt: str, cast_seed: st
 def draw(cv: Canvas, st: CharacterState, fmt: str, light_dir: float = -1.0, cast_seed: str | None = None) -> None:
     prop, sk = _solve(st, fmt)
     look = look_for(st.character_id, cast_seed)
-    closed = (st.pose.get("fe", 0) > 100, st.pose.get("be", 0) > 100)
+    closed = ("point" if st.pose.get("fpt", 0) > 0.5 else st.pose.get("fe", 0) > 100, st.pose.get("be", 0) > 100)
     toon.draw_person(cv, sk, prop, look, st.face, st.talking, op=st.opacity, light_dir=light_dir, shadow=st.shadow, mouth_shape=st.mouth_shape,
                      grounded=st.grounded, lift=st.pose.get("lift", 0), closed_hands=closed)
