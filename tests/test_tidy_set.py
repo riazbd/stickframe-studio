@@ -67,3 +67,22 @@ def test_a_campfire_is_never_drawn_through_the_person():
 def test_a_board_close_up_is_repainted():
     from backend.painting import picture_check as pc
     assert pc._parse('{"person": false, "text": false, "no_place": true}')["no_place"] is True
+
+
+def test_a_far_off_view_with_no_near_ground_is_repainted(monkeypatch):
+    from PIL import Image
+    from backend.painting import picture_check as pc
+    assert pc._parse('{"person": false, "text": false, "no_ground": true}')["no_ground"] is True
+    monkeypatch.setattr(pc, "check", lambda img: {"person": False, "text": False, "no_ground": True})
+    ok, why = pc.acceptable(Image.new("RGB", (8, 8)))
+    assert not ok and "near ground" in why
+
+
+def test_groq_reads_the_picture_when_gemini_cannot(monkeypatch):
+    from PIL import Image
+    from backend.painting import picture_check as pc
+    monkeypatch.setattr(pc, "_groq_ask", lambda img, prompt, n: '```json\n{"person": false, "text": true}\n```')
+    monkeypatch.setattr(pc, "_client", lambda: None)
+    monkeypatch.setattr(pc, "_testing", lambda: False)
+    r = pc.check(Image.new("RGB", (8, 8)))
+    assert r["text"] is True and r["model"] == pc.GROQ_VISION

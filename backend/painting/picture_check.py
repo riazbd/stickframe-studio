@@ -25,7 +25,10 @@ PROMPT = ("This picture must be an empty background set for an animation. Look c
           '"floor_blocked": true or false (a bed, sofa, table, counter or other big furniture fills the front of the '
           'floor along the bottom of the picture, so a person standing at the front would stand on it), '
           '"no_place": true or false (no readable place: a close-up of boards, a wall, ground or a texture fills the '
-          'picture, with no far side, no horizon and nothing to show where it is)}')
+          'picture, with no far side, no horizon and nothing to show where it is), '
+          '"no_ground": true or false (the bottom third has no near floor or ground to stand on at eye level: it is a '
+          'far-off view of mountains, a lake, treetops, rooftops or a valley seen from above, so a person drawn there '
+          'would stand on something far away)}')
 
 _client_factory = None  # tests replace this
 
@@ -69,7 +72,41 @@ def _parse(text: str) -> dict | None:
     if not isinstance(d, dict) or not isinstance(d.get("person"), bool) or not isinstance(d.get("text"), bool):
         return None
     return {"person": d["person"], "text": d["text"], "floor_blocked": d.get("floor_blocked") is True,
-            "no_place": d.get("no_place") is True}
+            "no_place": d.get("no_place") is True, "no_ground": d.get("no_ground") is True}
+
+
+# 2026-12-12: once Gemini's free daily quota ran out every check failed, every painting went through unchecked and
+# the floor was never read, so people stood on far-off shacks and lakes. Groq's free plan has a model that reads
+# pictures; it is the second opinion when Gemini can't answer.
+GROQ_VISION = "qwen/qwen3.8-27b"
+
+
+def _groq_ask(img: Image.Image, prompt: str, max_tokens: int) -> str | None:
+    if _testing():
+        return None  # tests never call a real model
+    import base64
+    from ..providers import http
+    from ..providers.text_providers import GROQ_BASE, PROVIDERS
+    p = PROVIDERS.get("groq")
+    try:
+        if p is None or not p._key("GROQ_API_KEY"):
+            return None
+    except Exception:  # noqa: BLE001 - no key set
+        return None
+    im = img.convert("RGB")
+    im.thumbnail((512, 512))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=85)
+    url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    body = {"model": GROQ_VISION, "temperature": 0, "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": [{"type": "text", "text": prompt},
+                                                      {"type": "image_url", "image_url": {"url": url}}]}]}
+    try:
+        data, _, _ = http.request_json("POST", f"{GROQ_BASE}/chat/completions", p._headers(), "groq", GROQ_VISION, body, 60)
+        return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+    except Exception as e:  # noqa: BLE001 - quota, network
+        log.info("groq picture reading failed: %s", type(e).__name__)
+        return None
 
 
 def check(img: Image.Image) -> dict | None:
@@ -80,7 +117,7 @@ def check(img: Image.Image) -> dict | None:
         log.info("painting check unavailable: %s", type(e).__name__)
         return None
     if client is None:
-        return None
+        return _groq_check(img) if _client_factory is None and not _testing() else None
     from google.genai import types
     data = _jpeg(img)
     for model in MODELS:
@@ -94,7 +131,12 @@ def check(img: Image.Image) -> dict | None:
                 return {**d, "model": model}
         except Exception as e:  # noqa: BLE001 - quota, overload, network: next model
             log.info("painting check %s failed: %s", model, type(e).__name__)
-    return None
+    return _groq_check(img)
+
+
+def _groq_check(img: Image.Image) -> dict | None:
+    d = _parse(_groq_ask(img, PROMPT, 200) or "")
+    return {**d, "model": GROQ_VISION} if d else None
 
 
 def acceptable(img: Image.Image) -> tuple[bool, str]:
@@ -105,6 +147,8 @@ def acceptable(img: Image.Image) -> tuple[bool, str]:
     bad = [k for k in ("person", "text") if r[k]] + (["furniture across the front floor"] if r.get("floor_blocked") else [])
     if r.get("no_place"):  # 2026-12-12: two campfire scenes were bare wooden boards, the person floating on them
         bad.append("no readable place, only a surface")
+    if r.get("no_ground"):  # 2026-12-12: mountain vistas with no near ground; the man stood on a far-off shack
+        bad.append("no near ground to stand on")
     return (not bad), ("clean" if not bad else "has " + " and ".join(bad))
 
 
@@ -145,7 +189,7 @@ def floor(img: Image.Image) -> dict | None:
         log.info("floor reading unavailable: %s", type(e).__name__)
         return None
     if client is None:
-        return None
+        return _groq_floor(img) if _client_factory is None and not _testing() else None
     from google.genai import types
     data = _jpeg(img)
     for model in MODELS:
@@ -159,4 +203,14 @@ def floor(img: Image.Image) -> dict | None:
                 return {**d, "model": model}
         except Exception as e:  # noqa: BLE001
             log.info("floor reading %s failed: %s", model, type(e).__name__)
-    return None
+    return _groq_floor(img)
+
+
+def _groq_floor(img: Image.Image) -> dict | None:
+    d = _floor_parse(_groq_ask(img, FLOOR_PROMPT, 300) or "")
+    return {**d, "model": GROQ_VISION} if d else None
+
+
+def _testing() -> bool:
+    import os
+    return os.environ.get("STICKFRAME_TEST_SECRETS") == "1"
