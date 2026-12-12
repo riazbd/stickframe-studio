@@ -37,18 +37,19 @@ docker run --rm --cpus 1 -m 1200m -u 0 -v $D/build:/src -w /src -e PYTHONDONTWRI
     || { echo "TESTS FAILED - production untouched"; exit 1; }
 
 # A swap restarts the server and kills a running agency tick (its video is lost). Ask ticks not to start a video
-# (agency.hold), then wait up to 25 min for a running one to finish. A lock older than 3 h is stale.
+# (agency.hold), then wait up to 75 min for a running one to finish (a long video takes 40-60 min; at 25 min the
+# swap killed it). A lock older than 3 h is stale.
 HOLD=$D/work/data/agency.hold
 LOCKF=$D/work/data/agency.lock
 touch "$HOLD"
 trap 'rm -f "$HOLD"' EXIT
-for i in $(seq 1 150); do
+for i in $(seq 1 450); do
     [ -e "$LOCKF" ] || break
     [ -n "$(find "$LOCKF" -mmin +180 2>/dev/null)" ] && break
     [ "$i" = 1 ] && echo "-- waiting for the running agency tick to finish"
     sleep 10
 done
-[ -e "$LOCKF" ] && echo "-- tick still running after 25 min: swapping anyway"
+[ -e "$LOCKF" ] && echo "-- tick still running after 75 min: swapping anyway"
 
 echo "-- swap"
 docker tag stickframe:latest stickframe:previous 2>/dev/null || true
