@@ -117,7 +117,7 @@ def no_half_face(shot: dict, head_x: float) -> dict:
 INSERT_MIN_ZOOM = 1.3
 
 
-def keep_head_clear(shot: dict, head_y: float, g: dict, head_x: float | None = None) -> dict:
+def keep_head_clear(shot: dict, head_y: float, g: dict, head_x: float | None = None, lying: bool = False) -> dict:
     """Shift the shot (or widen it) so the lead's face sits above the caption band and inside the frame."""
     z, fy = float(shot["zoom"]), float(shot["focus_y"])
     for _ in range(3):
@@ -131,7 +131,9 @@ def keep_head_clear(shot: dict, head_y: float, g: dict, head_x: float | None = N
         if not g["head_min"] - 1e-3 <= _screen_y(head_y, fy, z) <= g["head_max"] + 1e-3:
             z = max(1.0, z - 0.22)  # cannot be fixed by moving: widen and try again
     shot["focus_y"], shot["zoom"] = round(fy, 3), round(z, 3)
-    if head_x is not None and shot.get("label") != "insert":  # an insert frames a thing on its own, on purpose
+    # an insert frames a thing on its own, on purpose; but a lead lying in bed stretches across it, and an insert that
+    # dropped their head showed a headless body on the mattress (2026-12-12), so that face stays in
+    if head_x is not None and (shot.get("label") != "insert" or lying):
         shot = keep_head_in_width(shot, head_x)
         z = float(shot["zoom"])
     elif head_x is not None:
@@ -211,7 +213,7 @@ def plan_shots(scene: dict, fmt: str = "short") -> dict:
     lead = scene.get("characters", [None])[0] if scene.get("characters") else None
     if lead:
         hx, hy = _head_of(lead, g)
-        fixed = [keep_head_clear(sh, hy, g, hx) for sh in fixed]
+        fixed = [keep_head_clear(sh, hy, g, hx, lying=lead.get("pose") == "lying") for sh in fixed]
     scene["shots"] = fixed
     return scene
 

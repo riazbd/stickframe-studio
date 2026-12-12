@@ -589,3 +589,11 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - `camera_rules.no_half_face` now keeps the lead's whole body (x ± 0.18, head included) fully in or fully out of an
   insert, widening down to zoom 1.3 when needed.
 - Tests: `test_a_line_that_says_do_not_run_does_not_draw_a_sprint`, `test_a_horror_lead_looks_worried_and_changes_pose`.
+
+## 2026-12-12 Inserts keep a lying face; stage words draw nothing (RV 1.0.29)
+
+- `keep_head_clear(..., lying=True)`: an insert in a scene whose lead lies in bed keeps their face in frame (a
+  headless body on the mattress showed in the pillow-tag rerun).
+- PROP_KEYWORDS: ruler no longer matches "inches" ("fingers inches away" drew a ruler on the floor); phone matches
+  "texting"/"text message", not "text" ("Text overlay" in a segment's visual note drew a phone).
+- Test: `test_an_insert_keeps_a_lying_face_and_stage_words_draw_nothing`.

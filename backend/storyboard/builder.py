@@ -462,7 +462,7 @@ def repeats_narration(text: str, narration: str, share: float = 0.6) -> bool:
 
 
 PROP_KEYWORDS = {
-    "phone": ["phone", "call", "text", "message", "app", "scroll", "notification"], "clock": ["clock", "late", "minute", "hour", "deadline", "o'clock"],
+    "phone": ["phone", "call", "texting", "texted", "text message", "message", "app", "scroll", "notification"], "clock": ["clock", "late", "minute", "hour", "deadline", "o'clock"],
     "door": ["door", "knock", "enter"], "lamp": ["lamp", "light"], "flashlight": ["flashlight", "torch"], "key": ["key", "lock"],
     "book": ["book", "novel", "textbook", "studying", "study"], "cup": ["coffee", "tea", "cup", "drink"], "laptop": ["laptop", "computer", "email", "screen"],
     "note": ["note", "sticky note", "post-it", "list", "paper", "write"], "coin": ["coin", "penny", "pennies", "cents", "spare change"],
@@ -480,7 +480,8 @@ PROP_KEYWORDS = {
     # judge 2026-12-12: "imagery fails to depict the pillow, the eyes, the window reflection"
     "bed": ["bed", "pillow", "mattress", "blanket", "sheets"], "window": ["window", "glass", "curtain", "pane"],
     "mirror": ["mirror", "reflection"],
-    "ruler": ["ruler", "inch", "inches", "yardstick", "measure"], "scissors": ["scissors", "snip", "trim"],
+    # not "inches": "fingers inches away" drew a ruler on the floor (2026-12-12)
+    "ruler": ["ruler", "yardstick", "measure"], "scissors": ["scissors", "snip", "trim"],
     "printer": ["printer", "printing", "print money"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
     "question_mark": ["why", "what", "?"], "exclamation": ["!"],
 }

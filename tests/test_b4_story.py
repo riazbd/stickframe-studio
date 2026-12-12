@@ -268,3 +268,13 @@ def test_a_horror_lead_looks_worried_and_changes_pose():
     assert leads[-1]["expression"] == "afraid"
     poses = [c["pose"] for c in leads]
     assert all(a != b for a, b in zip(poses, poses[1:])) and not {"talk", "point"} & set(poses)
+
+
+def test_an_insert_keeps_a_lying_face_and_stage_words_draw_nothing():
+    from backend.styles.b4 import camera_rules as cr
+    assert "ruler" not in builder._ranked("fingers inches away", builder.PROP_KEYWORDS)
+    assert "phone" not in builder._ranked("text overlay: follow for more", builder.PROP_KEYWORDS)
+    g = cr.GEOMETRY["short"]
+    shot = {"start": 0, "focus_x": 0.85, "focus_y": 0.6, "zoom": 1.7, "label": "insert"}
+    out = cr.keep_head_clear(dict(shot), 0.68, g, 0.2, lying=True)
+    assert cr.HEAD_X_MARGIN - 0.01 <= cr._screen_x(0.2, out["focus_x"], out["zoom"]) <= 1 - cr.HEAD_X_MARGIN + 0.01
