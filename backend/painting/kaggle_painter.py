@@ -235,7 +235,21 @@ def _push(src: str, client: httpx.Client) -> None:
     if err:
         if "quota" in str(err).lower():
             _pause(_next_quota_reset(), str(err))
+        elif "session count" in str(err).lower():
+            _pause(1.0, str(err))  # earlier runs still hold Kaggle's two GPU places: try again in an hour
         raise PainterUnavailable(f"Kaggle refused the job: {str(err)[:200]}")
+
+
+def _drop_queued(client: httpx.Client) -> None:
+    """A run we gave up on would stay in Kaggle's queue and hold one of the account's two GPU places, so the next
+    jobs were refused ("Maximum batch GPU session count of 2 reached", 2026-12-12). Kaggle's API cancels a run only
+    by a session id it never hands out, so the painter notebook itself is removed; it holds nothing but the
+    generated painting script, and the next job creates it again."""
+    user = _creds()[0]
+    try:
+        _call(client, "DeleteKernel", {"userName": user, "kernelSlug": KERNEL_SLUG}, 60)
+    except httpx.HTTPError:
+        pass
 
 
 def _norm_status(raw) -> str:
@@ -294,6 +308,7 @@ def paint(jobs: list[dict]) -> dict:
                 break
             started = started or st == "running"
             if not started and time.time() - t0 > QUEUE_LIMIT_S:
+                _drop_queued(c)
                 raise PainterUnavailable(f"Kaggle had no free GPU for {QUEUE_LIMIT_S // 60} minutes.")
             time.sleep(POLL_S)
         if st != "complete":

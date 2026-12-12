@@ -30,3 +30,34 @@ def test_kernel_source_compiles_and_loads_no_peft():
     compile(src, "kernel", "exec")
     assert "load_lora_weights" not in src  # Kaggle's peft refuses its torchao; the full Lightning UNet is used
     assert "sdxl_lightning_8step_unet.safetensors" in src
+
+
+def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkeypatch):
+    """2026-12-12: runs we stopped waiting for stayed queued and held both of Kaggle's GPU places, so every later job
+    was refused. A run given up in the queue removes the painter notebook; a refusal for the session count pauses."""
+    calls = []
+    monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
+    monkeypatch.setattr(k, "KERNEL_TEMPLATE", "x")
+    monkeypatch.setattr(k, "_state", lambda: {})
+    paused = {}
+    monkeypatch.setattr(k, "_pause", lambda h, why: paused.update(h=h, why=why))
+    monkeypatch.setattr(k, "build_source", lambda jobs: "src")
+    monkeypatch.setattr(k, "LOCK_PATH", "/tmp/sf-kaggle-test.lock")
+    monkeypatch.setattr(k, "POLL_S", 0)
+    monkeypatch.setattr(k, "QUEUE_LIMIT_S", -1)
+    clock = iter(range(0, 10**6, 1))
+    monkeypatch.setattr(k.time, "time", lambda: next(clock))
+    monkeypatch.setattr(k.time, "sleep", lambda s: None)
+
+    def call(client, name, body, timeout=60):
+        calls.append(name)
+        return 200, {}
+    monkeypatch.setattr(k, "_call", call)
+    import pytest
+    with pytest.raises(k.PainterUnavailable):
+        k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
+    assert calls[0] == "SaveKernel" and calls[-1] == "DeleteKernel"
+    monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (400, {"error": {"message": "Maximum batch GPU session count of 2 reached."}}))
+    with pytest.raises(k.PainterUnavailable):
+        k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
+    assert paused["h"] == 1.0 and "session count" in paused["why"]
