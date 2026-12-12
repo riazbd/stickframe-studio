@@ -247,6 +247,9 @@ class B4Style(StyleDefinition):
     def ground_y(self, fmt: str) -> float:
         return 0.70 if fmt == "short" else 0.82
 
+    def place_neighbours(self) -> dict[str, list[tuple[str, str]]]:
+        return backgrounds.NEIGHBOURS
+
     def storyboard_notes(self) -> str:
         # Judge 2026-12-11: B4 videos lost points for one place in every shot and for places that contradicted the voice.
         return (self.info.animation_summary + " Places: take each scene's place from what its narration says (a "

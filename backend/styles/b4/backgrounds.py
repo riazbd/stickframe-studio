@@ -350,6 +350,25 @@ _DRAW = {"blank": _blank, "street": _street, "alley": _alley, "hallway": _hallwa
          "basement": _basement, "elevator": _elevator, "stairwell": _stairwell, "parking": _parking, "store": _store}
 
 
+# Places next to each place, in the order a story walks into them (builder.vary_places).
+NEIGHBOURS: dict[str, list[tuple[str, str]]] = {
+    "bedroom": [("hallway", "the dark hallway outside the bedroom"), ("room", "the living room at night")],
+    "room": [("hallway", "the hallway"), ("kitchen", "the kitchen")],
+    "kitchen": [("room", "the living room"), ("hallway", "the hallway")],
+    "hallway": [("room", "the room at the end of the hallway"), ("stairwell", "the stairwell")],
+    "office": [("hallway", "the office hallway"), ("elevator", "the office elevator")],
+    "street": [("alley", "the alley off the street"), ("parking", "the parking lot")],
+    "alley": [("street", "the empty street"), ("parking", "the parking garage")],
+    "forest": [("road", "the road through the forest"), ("parking", "the trailhead parking lot")],
+    "road": [("forest", "the trees beside the road"), ("parking", "a rest stop parking lot")],
+    "basement": [("stairwell", "the basement stairs"), ("hallway", "the hallway upstairs")],
+    "elevator": [("hallway", "the hallway outside the elevator"), ("stairwell", "the stairwell")],
+    "stairwell": [("hallway", "the hallway"), ("basement", "the basement")],
+    "parking": [("elevator", "the parking garage elevator"), ("street", "the street")],
+    "store": [("parking", "the store parking lot"), ("street", "the street outside")],
+    "rooftop": [("stairwell", "the roof stairwell"), ("street", "the street below")],
+}
+
 # ----------------------------------------------------------------------------------------------- painted places
 PAINT_CONTRAST = 0.95      # contrast kept around mid-grey (the prompt already asks for a calm picture)
 PAINT_LIFT = {"day": 0.0, "dusk": 4.0, "night": 6.0}   # shadow lift in 0..255

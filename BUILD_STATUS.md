@@ -483,3 +483,12 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   the narration word that chose the drawing (`drawn_word`), never the object's own name, and amounts still come first.
   "looked/feels/seems" are weak words.
 - Frames checked (B1, B4, B9 prop sheet; B9 money short). RENDERER_VERSION 1.0.18. Fast 134 passed, slow 2 passed.
+
+### B4 videos never stay in one place (2026-12-12, Claude Duet)
+- Live: an AI B4 storyboard put 10 of 10 scenes in one bedroom with one clock, although the notes ask for two to four
+  places; the judge rejected every B4 short for "nearly identical backgrounds".
+- `builder.vary_places` (after ground_places, AI and rule-based): when a style offers `place_neighbours()` and every
+  scene shares one place, later stretches move to neighbouring places (B4 `backgrounds.NEIGHBOURS`: bedroom -> the
+  hallway outside it -> the living room). A line that names its own place keeps it. Two places from 4 scenes, three
+  from 6. Painting cost: one cold start per batch, a few extra seconds per place, still under the Modal guard.
+- Frames checked (procedural). RENDERER_VERSION 1.0.19. Test `test_one_room_videos_move_to_neighbouring_places`.

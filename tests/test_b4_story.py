@@ -114,3 +114,21 @@ def test_scenes_do_not_all_open_on_the_same_framing():
     sb = finish(build_rule_based(SCRIPTS["phone"], "B4", "short")["storyboard"], "B4", "short", "", "")["storyboard"]
     firsts = [(sc["shots"][0]["label"], round(sc["shots"][0]["zoom"], 2)) for sc in sb["scenes"]]
     assert len(set(firsts)) >= 3, firsts
+
+
+def test_one_room_videos_move_to_neighbouring_places():
+    # live 2026-12-12: the AI kept 10 of 10 B4 scenes in one bedroom; the judge rejected "nearly identical backgrounds"
+    from backend.storyboard.builder import vary_places
+    lines = ["You hear a knock at 3 AM.", "Do not answer it.", "The knocking moves along the wall.",
+             "Go back to your bedroom and lock it.", "Count to one hundred.", "Only open it when the sun is up."]
+    script = {"segments": [{"id": f"s{i}", "text": t} for i, t in enumerate(lines)]}
+    data = {"scenes": [{"scene_id": f"scene_{i}", "narration_segment_ids": [f"s{i}"],
+                        "background": {"template": "bedroom", "location": "bedroom"}} for i in range(6)]}
+    import copy
+    out, notes = vary_places(copy.deepcopy(data), script, "B4")
+    places = [sc["background"]["location"] for sc in out["scenes"]]
+    assert len(set(places)) == 3, places
+    assert places[0] == places[1] == "bedroom"
+    assert out["scenes"][3]["background"]["template"] == "bedroom"  # the line names its own place
+    assert vary_places(out, script, "B4")[1] == []  # already varied: left alone
+    assert vary_places(data, script, "B1")[1] == []  # only styles with place neighbours

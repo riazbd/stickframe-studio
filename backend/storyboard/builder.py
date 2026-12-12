@@ -147,7 +147,8 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
     def _validate(d):
         clean, notes = sanitize(d if isinstance(d, dict) else {"scenes": d}, style_id, fmt)
         clean, placed = ground_places(clean, script, style_id)
-        notes_holder[:] = notes + placed
+        clean, varied = vary_places(clean, script, style_id)
+        notes_holder[:] = notes + placed + varied
         # A storyboard that drops narration renders a 5-second video that passes every other check.
         # A few dropped segments are attached to the scene of the segment before them; most dropped -> invalid.
         order = [s["id"] for s in segs]
@@ -267,6 +268,42 @@ def ground_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[s
             bg["location"] = loc
         elif len(loc) > len(cur_loc) and " " in loc:
             bg["location"] = loc  # the narration describes it better ("with no windows")
+    return data, notes
+
+
+def vary_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str]]:
+    """A style with place neighbours never keeps a whole video in one place: the judge rejected every B4 short with
+    "nearly identical backgrounds", and the AI kept 10 of 10 scenes in one bedroom though told to use two to four places.
+    Later stretches move to a neighbouring place (bedroom -> the hallway outside it), never on a line that names its
+    own place. Returns (data, notes)."""
+    st = get_style(style_id)
+    neighbours = getattr(st, "place_neighbours", lambda: {})() or {}
+    scenes = data.get("scenes") or []
+    if not neighbours or len(scenes) < 4:
+        return data, []
+    keys = {(str((sc.get("background") or {}).get("template")), str((sc.get("background") or {}).get("location") or "").lower())
+            for sc in scenes}
+    if len(keys) > 1:
+        return data, []
+    bg0 = scenes[0].get("background") or {}
+    templates = set(st.background_templates())
+    options = [n for n in neighbours.get(str(bg0.get("template")), []) if n[0] in templates]
+    if not options:
+        return data, []
+    acts = min(1 + len(options), 1 + len(scenes) // 3)  # two places from 4 scenes, three from 6
+    seg_text = {s.get("id"): strip_tags(s.get("text", "")) for s in (script or {}).get("segments") or []}
+    notes = []
+    for i, sc in enumerate(scenes):
+        act = i * acts // len(scenes)
+        if act == 0:
+            continue
+        text = " ".join(seg_text.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        if narration_place(text, list(templates)):
+            continue  # the line names its own place
+        tmpl, loc = options[act - 1]
+        bg = sc.setdefault("background", {})
+        bg["template"], bg["location"] = tmpl, loc
+        notes.append(f"{sc.get('scene_id')}: one place for the whole video -> {loc}")
     return data, notes
 
 
@@ -430,6 +467,7 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
     st.rule_draft(scenes, script, fmt)  # the style's own composition rules for an offline draft
     data = {"schema_version": SCHEMA_VERSION, "style": style_id, "format": fmt, "scenes": scenes}
     data, _ = ground_places(data, script, style_id)
+    data, _ = vary_places(data, script, style_id)
     data, notes = sanitize(data, style_id, fmt)
     sb = validate(data)
     return {"storyboard": sb.model_dump(), "source": "rule-based draft", "sanitized": notes}
