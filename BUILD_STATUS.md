@@ -648,3 +648,11 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   the board's top is no longer bare; a grown drawing's label follows its real top edge; B1 long figures 540. A large "?"
   kept losing its dot (judged a colour field at drawn size); dots are now judged at scale 1 and drawn solid.
 - Tests: `test_long_videos_twice_a_week_in_their_own_slot`, `test_long_whiteboard_drawings_fill_the_board_and_keep_their_dots`.
+
+## 2026-12-12 Explainer Shorts: places, props and acting (RV 1.0.34)
+
+The offline (rule) storyboard for explainer styles stood one neutral figure beside a tiny floor prop in the same room for most scenes.
+- **Places:** a line's own place words pick the background (cafe → kitchen, puzzle → classroom, to-do → office, show → room); after two scenes in one place without a cue, the draft moves on through a fixed list of everyday places.
+- **Feeling and pose:** the line's words pick an expression (`EXPLAINER_MOODS`), the expression picks a pose, and no scene repeats the last scene's pose (holding a prop aside). Long videos get this too, since they skip the Shorts pose picker.
+- **Props:** small props that carry the idea grow toward 46 units on their long side (cap 1.9×); furniture keeps its size. Handheld props are held at chest height (`held_by`, pose `hold`) unless the line says "pick up".
+- Looked at: `tools/psych.json` and `tools/pillow.json` sheets on B1. Test: `test_explainer_rule_draft_varies_place_pose_and_shows_props_big`.

@@ -183,16 +183,57 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
 
 # ------------------------------------------------------------------ rule-based path
 BG_KEYWORDS = {
-    "office": ["work", "boss", "office", "meeting", "email", "job", "desk"], "kitchen": ["cook", "food", "kitchen", "eat", "coffee"],
-    "bedroom": ["sleep", "bed", "night", "dream", "wake", "alarm", "pillow", "blanket", "mattress"], "classroom": ["school", "class", "learn", "teacher", "exam", "study"],
+    "office": ["work", "boss", "office", "meeting", "email", "job", "desk", "task", "to-do", "deadline", "project"], "kitchen": ["cook", "food", "kitchen", "eat", "coffee", "cafe", "café", "restaurant", "waiter", "dinner", "lunch", "breakfast"],
+    "bedroom": ["sleep", "bed", "night", "dream", "wake", "alarm", "pillow", "blanket", "mattress"], "classroom": ["school", "class", "learn", "teacher", "exam", "study", "puzzle", "quiz", "homework"],
     "street": ["street", "walk", "outside", "city", "car", "road"], "forest": ["forest", "tree", "woods", "hike"],
     "store": ["buy", "shop", "store", "money", "price"], "lab": ["science", "experiment", "brain", "test", "research"],
     "space": ["space", "planet", "rocket", "star"], "beach": ["beach", "sea", "ocean", "sun"],
     "alley": ["alley", "follow", "footsteps", "behind"], "hallway": ["hallway", "corridor", "door"],
     "basement": ["basement", "stairs", "below", "downstairs"], "elevator": ["elevator", "lift", "floor"],
     "parking": ["parking", "garage"], "road": ["highway", "drive", "road"], "rooftop": ["roof", "rooftop", "skyline"],
-    "room": ["home", "room", "house", "living"],
+    "room": ["home", "room", "house", "living", "sofa", "couch", "show", "binge", "netflix", "tv"],
 }
+# Explainers (not thrillers): each line is a new example, so a line that names no place of its own keeps the last place
+# for at most this many scenes and then moves on, in this order. Psych sheet 2026-12-12: all ten scenes were one lab.
+EXPLAINER_HOLD = 2
+EXPLAINER_PLACES = ["room", "office", "kitchen", "street", "classroom", "store", "bedroom", "city", "field"]
+# Explainer acting: a rule draft left every lead "neutral", so the Shorts pose picker only ever chose talk or point and
+# ten scenes read as one. The line's own words pick the feeling (first match wins); the pose follows the feeling.
+EXPLAINER_MOODS = [
+    ("shocked", re.compile(r"\b(shock|wow|whoa|unbelievable|insane)")),
+    ("surprised", re.compile(r"\b(surpris|turns out|actually|secret|weird|strange|odd)")),
+    ("confused", re.compile(r"\b(confus|why|how come|makes no sense|puzzl|riddle)")),
+    ("worried", re.compile(r"\b(didn.t finish|never finish|stuck|nag|can't stop|cannot stop|unfinished|anxi|stress|worr|itch|bugg|haunt)")),
+    ("exhausted", re.compile(r"\b(tired|exhaust|burn(ed|t)? out|drain)")),
+    ("relieved", re.compile(r"\b(relie|finally|finish|done|calm|let go|free)")),
+    ("determined", re.compile(r"\b(try|start|write|plan|trick|fix|next time|step|tip|instead)")),
+    ("happy", re.compile(r"\b(win|better|love|great|good news|smile)")),
+    ("curious", re.compile(r"\?|\b(wonder|ever notice|imagine|what if|here's)")),
+]
+EXPLAINER_PROP_SCALE = 1.9      # props that carry the idea fill a phone screen; at 1.0 a brain was a speck on the floor
+EXPLAINER_PROP_UNITS = 46       # ...but only small things grow: a prop is scaled toward this many units on its long side
+EXPLAINER_HELD_SCALE = 1.8      # a held prop sits in the hand at chest height
+EXPLAINER_HELD_UNITS = 30
+# a neutral line still gets its own body language, never the last scene's
+EXPLAINER_NEUTRAL_POSES = ["talk", "think", "point", "lean_in", "shrug"]
+
+
+def explainer_scale(prop_id: str, held: bool = False) -> float:
+    """Small props grow so they read on a phone; furniture and big things keep their size."""
+    if prop_id in SHORTS_PROP_FIXTURES or prop_id not in PROPS:
+        return 1.0
+    side = max(PROPS[prop_id].size) or 1
+    units, cap = (EXPLAINER_HELD_UNITS, EXPLAINER_HELD_SCALE) if held else (EXPLAINER_PROP_UNITS, EXPLAINER_PROP_SCALE)
+    return round(min(cap, max(1.0, units / side)), 2)
+
+
+def explainer_mood(text: str, avail, prev: str | None = None) -> str:
+    """The feeling a teaching line plays, from its words. A second hit replaces a repeat of the last scene's feeling."""
+    low = text.lower()
+    hits = [m for m, rx in EXPLAINER_MOODS if m in avail and rx.search(low)]
+    if not hits:
+        return "neutral"
+    return next((m for m in hits if m != prev), hits[0])
 # Words that name a place outright. Only these move a story to a new place after its first scene; the cues above
 # ("footsteps", "door", "night") are too weak and would scatter one house story across an alley and a street.
 PLACE_NOUNS = {
@@ -496,18 +537,18 @@ def repeats_narration(text: str, narration: str, share: float = 0.6) -> bool:
 PROP_KEYWORDS = {
     "phone": ["phone", "call", "texting", "texted", "text message", "message", "app", "scroll", "notification"], "clock": ["clock", "late", "minute", "hour", "deadline", "o'clock"],
     "door": ["door", "knock", "enter"], "lamp": ["lamp", "light"], "flashlight": ["flashlight", "torch"], "key": ["key", "lock"],
-    "book": ["book", "novel", "textbook", "studying", "study"], "cup": ["coffee", "tea", "cup", "drink"], "laptop": ["laptop", "computer", "email", "screen"],
+    "book": ["book", "novel", "textbook", "studying", "study"], "cup": ["coffee", "tea", "cup", "drink", "cafe", "café"], "laptop": ["laptop", "computer", "email", "screen"],
     "note": ["note", "sticky note", "post-it", "list", "paper", "write"], "coin": ["coin", "penny", "pennies", "cents", "spare change"],
     "cash": ["cash", "money", "dollar", "salary", "paycheck", "income", "earn", "wage", "dollar bill"],
     "wallet": ["wallet", "spend", "spending", "pocket"], "credit_card": ["credit card", "card", "credit", "debt", "swipe"],
-    "piggy_bank": ["save", "saving", "savings", "piggy", "emergency fund"], "receipt": ["receipt", "bill", "expense", "fee"],
+    "piggy_bank": ["save", "saving", "savings", "piggy", "emergency fund"], "receipt": ["receipt", "bill", "expense", "fee", "order", "orders"],
     "shopping_cart": ["buy", "bought", "shop", "shopping", "cart", "grocery", "groceries", "store"],
     "price_tag": ["price", "cost", "sale", "discount", "cheap", "expensive", "deal", "pay"],
     "calculator": ["budget", "calculate", "math", "percent", "tax", "taxes"], "bank": ["bank", "interest", "loan", "account", "invest"], "brain": ["brain", "think", "mind", "memory"],
     "calendar": ["day", "week", "calendar", "habit", "routine"], "battery": ["energy", "tired", "battery", "charge"],
     "heart": ["love", "heart", "care"], "chart": ["growth", "progress", "chart", "grow"], "hourglass": ["wait", "patience"],
     "map": ["map", "lost", "direction"], "backpack": ["backpack", "pack", "supplies"], "radio": ["radio", "signal"],
-    "candle": ["candle", "power outage", "blackout"], "tv": ["tv", "television", "news"], "shadow_figure": ["someone", "stranger", "figure", "shadow"],
+    "candle": ["candle", "power outage", "blackout"], "tv": ["tv", "television", "news", "show", "episode", "series", "binge", "netflix"], "shadow_figure": ["someone", "stranger", "figure", "shadow"],
     "footprints": ["footprints", "tracks"], "eye": ["watching", "eyes", "stare"],
     # judge 2026-12-12: "imagery fails to depict the pillow, the eyes, the window reflection"
     "bed": ["bed", "pillow", "mattress", "blanket", "sheets"], "window": ["window", "glass", "curtain", "pane"],
@@ -604,19 +645,42 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
     thriller = st.traits.rule_profile == "thriller"
     prev_bg = "room"
     prev_prop = None
+    held = 0
+    prev_mood = None
+    prev_pose = None
+    moods = set(st.expressions())
+    poses = set(st.poses())
     for i, seg in enumerate(script["segments"], start=1):
         text = strip_tags(seg["text"]) + " " + (seg.get("visual") or "")
         dur = round(max(2.0, estimate_duration(seg["text"]) + 0.6), 2)
         bg = _pick(text, PLACE_NOUNS, None)
         if bg not in st.background_templates():
             bg = None
+        if bg is None and not thriller and i > 1:
+            cue = _pick(text, BG_KEYWORDS, None)
+            if cue in st.background_templates():
+                bg = cue
+            elif held >= EXPLAINER_HOLD:
+                order = [b for b in EXPLAINER_PLACES if b in st.background_templates()]
+                if order:
+                    bg = order[(order.index(prev_bg) + 1) % len(order)] if prev_bg in order else order[i % len(order)]
         if bg is None:
             bg = (_pick(text, BG_KEYWORDS, None) or prev_bg) if i == 1 else prev_bg
         if bg not in st.background_templates():
             bg = "room" if "room" in st.background_templates() else st.background_templates()[0]
+        held = held + 1 if bg == prev_bg and i > 1 else 1
         prev_bg = bg
+        mood = "neutral" if thriller else explainer_mood(strip_tags(seg["text"]), moods, prev_mood)
+        prev_mood = mood
         chars = [{"ref": "hero", "character_id": hero, "x": 0.34 if not thriller else 0.4, "facing": "right", "pose": "stand",
-                  "expression": "neutral"}]
+                  "expression": mood}]
+        if not thriller:
+            # the feeling's own poses first (long videos never pass through the Shorts pose picker), then any other
+            own = EXPLAINER_NEUTRAL_POSES if mood == "neutral" else SHORTS_POSES.get(mood, EXPLAINER_NEUTRAL_POSES)
+            cycle = [q for q in own if q in poses and q != prev_pose] or \
+                [q for q in EXPLAINER_NEUTRAL_POSES if q in poses and q != prev_pose]
+            if cycle:
+                chars[0]["pose"] = cycle[i % len(cycle)]
         low = text.lower()
         two = any(w in low for w in ("friend", "they", "someone", "other", "both", "we ")) and not thriller
         if two:
@@ -630,12 +694,21 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
             prop_id = THREATS[i % len(THREATS)]
         if prop_id and prop_id in PROPS:
             pd = PROPS[prop_id]
-            if pd.handheld and not thriller:
+            if pd.handheld and not thriller and narration_action(text.lower()) != "pick_up" and "hold" in poses:
+                # in the hand at chest height, where the eye already is, not a speck beside the feet
+                props.append({"ref": "p1", "prop_id": prop_id, "x": 0.5, "visible": True, "held_by": "hero.f",
+                              "scale": explainer_scale(prop_id, held=True)})
+                chars[0]["pose"] = "hold"
+            elif pd.handheld and not thriller:
                 props.append({"ref": "p1", "prop_id": prop_id, "x": 0.56, "visible": True})
             elif prop_id in THREATS:
                 props.append({"ref": "p1", "prop_id": prop_id, "x": 0.84, "visible": False, "scale": 1.0})
-            else:
+            elif thriller:
                 props.append({"ref": "p1", "prop_id": prop_id, "x": 0.66 if not two else 0.55, "visible": True})
+            else:
+                props.append({"ref": "p1", "prop_id": prop_id, "x": 0.68 if not two else 0.55, "visible": True,
+                              "scale": explainer_scale(prop_id) if not two else round(max(1.0, explainer_scale(prop_id) * 0.8), 2)})
+        prev_pose = chars[0]["pose"]
         evs = []
         # word starts only: "white-headed" is not "head", "showers" is not "show"
         action = narration_action(low)
