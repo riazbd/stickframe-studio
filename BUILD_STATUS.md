@@ -472,3 +472,14 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - After Gemini answers "daily quota exhausted", `check_allowed` refuses Gemini until the reset, so later videos go
   straight to Kokoro instead of spending a failed call each (6 wasted 429s on 12-12 before 05:00 UTC).
 - Live free tier for gemini-3.8-flash-tts: 10 requests/day, one per segment, so about one video a day gets Gemini.
+
+### Money drawings: nine new objects, labels name what is drawn, no empty board (2026-12-12, Claude Duet)
+- Owner: "same coin drawing every place". The 50 shared props had only a coin and a chart for money, and the rule
+  board mapped money, price, cost and pay all to the coin.
+- New props (all styles): wallet, credit_card, cash, piggy_bank, receipt, shopping_cart, price_tag, calculator, bank.
+  PROP_KEYWORDS split across them (paycheck -> cash, groceries -> cart, price -> tag, swipe -> card, budget ->
+  calculator, savings -> piggy bank...). The AI storyboard sees them through the catalog automatically.
+- B9 rule board: a first scene with no matching object draws a note card instead of an empty board; the label prefers
+  the narration word that chose the drawing (`drawn_word`), never the object's own name, and amounts still come first.
+  "looked/feels/seems" are weak words.
+- Frames checked (B1, B4, B9 prop sheet; B9 money short). RENDERER_VERSION 1.0.18. Fast 134 passed, slow 2 passed.

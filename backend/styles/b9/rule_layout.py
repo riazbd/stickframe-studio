@@ -27,7 +27,7 @@ _AMOUNT = re.compile(r"\$?\d[\d,.]*%?(?:\s+(?:days?|weeks?|months?|years?|percen
                      re.IGNORECASE)
 
 
-_WEAK = {"about", "would", "could", "should", "there", "these", "those", "because", "really", "never", "always", "other",
+_WEAK = {"looked", "looks", "seemed", "seems", "feels", "felt", "about", "would", "could", "should", "there", "these", "those", "because", "really", "never", "always", "other",
          "being", "where", "while", "think", "thing", "things", "makes", "means", "before", "after", "right", "little",
          "something", "anything", "everything", "actually", "almost", "already", "maybe", "which", "whose", "share",
          "follow", "against", "along", "behind", "itself", "yourself", "through", "someone", "everyone", "anyone",
@@ -51,6 +51,19 @@ def keyword_label(text: str, fallback: str, avoid: str = "") -> str:
         if len(w) >= 5 and w.isalpha() and w not in STOP and w not in _WEAK and not w.endswith("ly") and w != fallback and w != avoid:
             words.append(w)
     return max(words, key=len)[:18] if words else fallback
+
+
+def drawn_word(text: str, prop_id: str, avoid: str = "") -> str:
+    """The narration's word that made the board draw this object ('price' under a price tag), else ''."""
+    from ...storyboard.builder import PROP_KEYWORDS, _word_re  # local: the builder imports the styles
+    if _AMOUNT.search(strip_tags(text or "")):
+        return ""  # a number or amount says more ("30 days")
+    shown = set(PROPS[prop_id].name.lower().split()) | set(prop_id.split("_"))  # the drawing already says these
+    low = (text or "").lower()
+    for w in sorted(PROP_KEYWORDS.get(prop_id, []), key=len, reverse=True):
+        if len(w) >= 4 and w != avoid and not set(w.split()) & shown and _word_re(w).search(low):
+            return w[:18]
+    return ""
 
 
 def _ink_box(prop_id: str, x: float, y: float, scale: float, rot: float, fmt: str, style) -> tuple[float, float, float, float]:
@@ -105,6 +118,8 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
                        and e.get("action") not in ("walk_to", "run_to", "pick_up", "give", "drop")]
         p1 = next((p for p in sc.get("props", []) if p["ref"] == "p1"), None)
         prop_id = p1["prop_id"] if p1 else (prev_prop if not first else None)
+        if prop_id is None:
+            prop_id = "note"  # never an empty board: a note card carrying the line's keyword
         sc["props"], sc["texts"], evs = [], [], keep_events
         if prop_id:
             which = "A" if first else "B"
@@ -133,8 +148,9 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
             evs.append({"id": f"{ref}_on", "action": "draw_on", "target": ref, "start": on, "duration": 0.8,
                         "intent": "rule: draw the object when the narration names it"})
             name = PROPS[prop_id].name.lower().split()[-1][:18]
-            label = keyword_label(seg.get("text", ""), name if first or prop_id != prev_prop else f"more {name}s",
-                                  avoid="" if first else prev_label)
+            label = drawn_word(seg.get("text", ""), prop_id, avoid="" if first else prev_label) or \
+                keyword_label(seg.get("text", ""), name if first or prop_id != prev_prop else f"more {name}s",
+                              avoid="" if first else prev_label)
             prev_label = label
             sc["texts"].append({"ref": "lab" if first else "lab2", "text": label, "role": "label", "x": sl["x"], "y": sl["label_y"],
                                 "start": round(min(d - 0.8, on + 1.0), 2)})

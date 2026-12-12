@@ -203,7 +203,7 @@ def test_rule_labels_come_from_the_narration():
     assert keyword_label("Moving charge leaves heat behind.", "chart", avoid="moving") == "charge"
     sb = build_rule_based(SCRIPTS["phone"], "B9", "short")["storyboard"]
     labels = [t["text"] for sc in sb["scenes"] for t in sc["texts"] if t.get("role") == "label"]
-    assert "millions" in labels and "electric" in labels
+    assert "millions" in labels and "charge" in labels  # the word that drew the battery
     assert all(not lab.startswith("more ") for lab in labels)
 
 

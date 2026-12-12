@@ -451,6 +451,73 @@ def streetlight(p):
             P([(10, -160), (28, -160), (24, -152), (14, -152)], "glow" if on > 0.5 else "dark")]
 
 
+# ----------------------------------------------------------------------------- money
+# Owner 2026-12-12: "same coin drawing every place" - money videos had only a coin and a chart to draw.
+def wallet(p):
+    return [P(rect_pts(-8, -21, 14, 6), "paper"), L([(-5, -18), (2, -18)], "ink", width=0.5),
+            P(round_rect_pts(-12, -16, 24, 16, 2.2), "dark"), L([(-12, -10), (12, -10)], "ink", width=0.6),
+            P(round_rect_pts(5, -12.5, 7, 5, 1.2), "accent")]
+
+
+def credit_card(p):
+    return [P(round_rect_pts(-13, -17, 26, 17, 2), "accent"), P(rect_pts(-13, -14, 26, 3), "dark", stroke=False),
+            P(round_rect_pts(-10, -9.5, 5, 4, 0.8), "metal"),
+            L([(-10, -3.5), (3, -3.5)], "ink", width=0.6), L([(6, -3.5), (10, -3.5)], "ink", width=0.6)]
+
+
+def cash(p):
+    out = []
+    for dx, dy, role in ((-4, -6, "paper"), (-2, -3, "paper"), (0, 0, "accent")):
+        out.append(P(rect_pts(-15 + dx, -16 + dy, 30, 16), role))
+    out += [E(0, -8, 5, 4.5, "paper"), E(-11, -12.5, 1.4, 1.4, "ink", stroke=False), E(11, -3.5, 1.4, 1.4, "ink", stroke=False),
+            L([(-12, -8), (-7, -8)], "ink", width=0.5), L([(7, -8), (12, -8)], "ink", width=0.5)]
+    return out
+
+
+def piggy_bank(p):
+    return [L(cubic((-13, -13), (-17, -13), (-17, -18), (-14, -18), 6), "ink", width=0.7),
+            P(rect_pts(-8, -6, 4, 6), "accent"), P(rect_pts(4, -6, 4, 6), "accent"),
+            E(0, -13, 13, 9, "accent"), P([(3, -20), (6, -26), (9, -19)], "accent"),
+            E(13.5, -13, 3, 3.2, "accent"), E(12.8, -13.6, 0.5, 0.7, "dark", stroke=False), E(14.4, -13.6, 0.5, 0.7, "dark", stroke=False),
+            E(7, -16, 0.9, 0.9, "dark", stroke=False), L([(-7, -21.4), (-1.5, -21.4)], "dark", width=1.3)]
+
+
+def receipt(p):
+    zig = [(8, -3)] + [(8 - 2 * i, -3 + (1.6 if i % 2 else 0)) for i in range(1, 9)]
+    return [P([(-8, -26), (8, -26)] + zig, "paper"),
+            L([(-5, -22), (5, -22)], "ink", width=0.5), L([(-5, -18.5), (3, -18.5)], "ink", width=0.5),
+            L([(-5, -15), (4, -15)], "ink", width=0.5), L([(-5, -11.5), (2, -11.5)], "ink", width=0.5),
+            L([(-5, -7.5), (5, -7.5)], "accent", width=1.0)]
+
+
+def shopping_cart(p):
+    out = [L([(-18, -30), (-13, -27), (-9, -11), (13, -11)], "dark", width=1.1),
+           P([(-13, -27), (17, -27), (13, -14), (-10, -14)], "metal")]
+    out += [L([(x, -27), (x - 0.8 * (x > 0) + 0.4, -14)], "ink", width=0.45) for x in (-6, 0, 6, 12)]
+    out += [L([(-9, -11), (-11, -6), (13, -6)], "dark", width=1.0), E(-7, -3, 2.6, 2.6, "dark"), E(10, -3, 2.6, 2.6, "dark")]
+    return out
+
+
+def price_tag(p):
+    return [P([(-12, -16), (5, -16), (12, -9), (5, -2), (-12, -2)], "accent"), E(5, -9, 1.6, 1.6, "paper"),
+            L(quad((6.5, -9), (12, -16), (17, -14), 6), "ink", width=0.6),
+            L([(-8, -11), (0, -11)], "ink", width=0.7), L([(-8, -7), (-2, -7)], "ink", width=0.7)]
+
+
+def calculator(p):
+    out = [P(round_rect_pts(-8, -24, 16, 24, 1.6), "dark"), P(rect_pts(-6, -22, 12, 5), "glass", shade=False)]
+    for r in range(3):
+        for c in range(3):
+            out.append(P(rect_pts(-6 + c * 4.3, -14.5 + r * 4.3, 3.2, 3), "accent" if (r, c) == (2, 2) else "paper"))
+    return out
+
+
+def bank(p):
+    out = [P([(-25, -27), (0, -38), (25, -27)], "accent"), P(rect_pts(-23, -27, 46, 3), "paper"), P(rect_pts(-24, -4, 48, 4), "paper")]
+    out += [P(rect_pts(x, -24, 4.5, 20), "paper") for x in (-19, -9.5, 5, 14.5)]
+    return out
+
+
 PROPS: dict[str, PropDef] = {}
 
 
@@ -508,6 +575,16 @@ _reg("crates", "Crates", "bottom", (40, 36), crate_stack, {}, {}, tags=("object"
 _reg("car", "Car", "bottom", (92, 36), car, {"lights": 0}, {"lights": "0/1"}, tags=("vehicle",), light="lights")
 _reg("phone_booth", "Phone booth", "bottom", (32, 100), phone_booth, {}, {}, tags=("street",))
 _reg("streetlight", "Street light", "bottom", (30, 160), streetlight, {"on": 1}, {"on": "0/1"}, tags=("street",), light="on")
+
+_reg("wallet", "Wallet", "grip", (24, 21), wallet, {}, {}, (0, -8), True, ("money",))
+_reg("credit_card", "Credit card", "grip", (26, 17), credit_card, {}, {}, (0, -8), True, ("money",))
+_reg("cash", "Stack of cash", "bottom", (34, 22), cash, {}, {}, (0, -8), False, ("money",))
+_reg("piggy_bank", "Piggy bank", "bottom", (34, 26), piggy_bank, {}, {}, tags=("money",))
+_reg("receipt", "Receipt", "grip", (16, 26), receipt, {}, {}, (0, -14), True, ("money", "clue"))
+_reg("shopping_cart", "Shopping cart", "bottom", (36, 30), shopping_cart, {}, {}, tags=("money",))
+_reg("price_tag", "Price tag", "center", (29, 14), price_tag, {}, {}, tags=("money",))
+_reg("calculator", "Calculator", "grip", (16, 24), calculator, {}, {}, (0, -12), True, ("money",))
+_reg("bank", "Bank", "bottom", (50, 38), bank, {}, {}, tags=("money",))
 
 
 def prop_catalog() -> list[dict]:
