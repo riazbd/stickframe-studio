@@ -32,6 +32,11 @@ def _text_img(text: str, font: str, size: int, color: str, outline: str, stroke:
 ACTOR_LIGHT = 0.35
 
 
+def _wears(scene: dict | None, cid: str) -> str:
+    w = (scene or {}).get("cast_wear") or {}
+    return str(w.get(cid) or w.get(character_system.canon(cid)) or "") if isinstance(w, dict) else ""
+
+
 class CartoonStyle(StyleDefinition):
     info = INFO
     traits = TRAITS
@@ -83,10 +88,11 @@ class CartoonStyle(StyleDefinition):
 
     def draw_character(self, cv: Canvas, st: CharacterState, ctx: RenderContext) -> None:
         character_system.draw(cv, st, ctx.fmt, light_dir=ctx.scene.get("_key_light_dir", -1.0),
-                              cast_seed=ctx.scene.get("cast_seed"))
+                              cast_seed=ctx.scene.get("cast_seed"), wears=_wears(ctx.scene, st.character_id))
 
     def draw_grip(self, cv: Canvas, st: CharacterState, limb: str, ctx: RenderContext) -> None:
-        character_system.draw_grip(cv, st, limb, ctx.fmt, cast_seed=ctx.scene.get("cast_seed"))
+        character_system.draw_grip(cv, st, limb, ctx.fmt, cast_seed=ctx.scene.get("cast_seed"),
+                                   wears=_wears(ctx.scene, st.character_id))
 
     # world ------------------------------------------------------------------------------
     def background_templates(self) -> list[str]:

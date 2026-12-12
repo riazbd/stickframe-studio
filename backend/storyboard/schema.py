@@ -68,6 +68,16 @@ class CharacterPlacement(_M):
     layer: int = 0
     talking: bool = False
     predrawn: bool = False  # already on the canvas when the scene starts (pen styles: ink kept from the previous scene)
+    wears: str = Field("", max_length=80)  # what the story says this person wears ("a yellow raincoat"): sets their outfit
+
+    @model_validator(mode="before")
+    @classmethod
+    def _trim_wears(cls, d: Any) -> Any:
+        if isinstance(d, dict) and isinstance(d.get("wears"), str):
+            d = {**d, "wears": d["wears"].strip()[:80]}
+        elif isinstance(d, dict) and "wears" in d and not isinstance(d.get("wears"), str):
+            d = {k: v for k, v in d.items() if k != "wears"}
+        return d
 
 
 class PropPlacement(_M):

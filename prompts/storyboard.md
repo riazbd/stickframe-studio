@@ -26,6 +26,9 @@ outdoor, rows of seats -> classroom, counters -> store, open ground -> field). E
 never an empty, plain, abstract or "void" place, even for an explanation or a fact (put it where the people are:
 their room, an office, a classroom, the street). Show what the line describes literally: if it names a seesaw, a
 balloon or a coffee stain, that thing is a prop on screen (choose the closest prop id) and someone acts on it.
+Clothes: when the narration says what someone wears ("a man in a yellow raincoat", "the girl in red"), give that
+character `wears` with the colour and garment in a few words ("yellow raincoat", "red hoodie", "grey suit and hat"),
+and repeat the same `wears` in every scene they appear in. Leave it out when the narration says nothing about clothes.
 
 Segments:
 {{segments}}
@@ -34,7 +37,7 @@ Return ONLY JSON:
 {"scenes": [{"scene_id": "scene_001", "sequence": 1, "duration": 4.0, "narration_segment_ids": ["seg_001"],
   "visual_style": "{{style_id}}", "summary": "...", "main_action": "...",
   "background": {"template": "...", "location": "short place name, e.g. 'Maya's bedroom'", "time_of_day": "day|dusk|night", "mood": ""},
-  "characters": [{"ref": "a", "character_id": "...", "x": 0.35, "facing": "right", "pose": "stand", "expression": "neutral"}],
+  "characters": [{"ref": "a", "character_id": "...", "x": 0.35, "facing": "right", "pose": "stand", "expression": "neutral", "wears": ""}],
   "props": [{"ref": "p1", "prop_id": "...", "x": 0.6, "state": {}}],
   "lights": [], "texts": [{"ref": "t1", "text": "...", "role": "headline", "x": 0.5, "y": 0.14, "start": 0.2, "emphasis": ["word"]}],
   "animation_events": [{"id": "e1", "action": "...", "target": "a", "start": 0.3, "duration": 0.8, "params": {}, "intent": "why"}],

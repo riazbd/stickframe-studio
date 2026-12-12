@@ -55,6 +55,18 @@ def cast_seed_of(scenes: list[dict]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+def cast_wear_of(scenes: list[dict]) -> dict[str, str]:
+    """What each character wears for the whole video, from the first scene whose storyboard says so: one outfit
+    per person, so a man the voice calls "the one in the yellow raincoat" wears it in every scene."""
+    out: dict[str, str] = {}
+    for s in sorted(scenes, key=lambda s: s.get("sequence", 0)):
+        for c in s.get("characters", []) or []:
+            w, cid = str(c.get("wears") or "").strip(), str(c.get("character_id") or "")
+            if w and cid and cid not in out:
+                out[cid] = w[:80]
+    return out
+
+
 def build_timeline(scenes: list[dict], segments: dict[str, dict], fmt_spec=None) -> Timeline:
     """segments: id -> {"duration": measured or None, "estimated_duration": float, "lead_pad": s, "gap_after": s}."""
     out: list[dict] = []
@@ -62,9 +74,12 @@ def build_timeline(scenes: list[dict], segments: dict[str, dict], fmt_spec=None)
     warnings: list[str] = []
     t = 0.0
     seed = cast_seed_of(scenes)
+    wear = cast_wear_of(scenes)
     for i, sc0 in enumerate(sorted(scenes, key=lambda s: s["sequence"])):
         sc = copy.deepcopy(sc0)
         sc.setdefault("cast_seed", seed)
+        if wear:
+            sc.setdefault("cast_wear", wear)
         ids = sc.get("narration_segment_ids", [])
         local = FIRST_LEAD if i == 0 and ids else 0.0
         for k, sid in enumerate(ids):

@@ -80,8 +80,77 @@ ROLE_WARDROBE = {
 }
 
 
-def look_for(character_id: str, cast_seed: str | None) -> toon.Look:
-    """The character's outfit for this video. The same seed always gives the same look (stable across scenes)."""
+WEAR_COLOURS = {"yellow": "#e8b933", "mustard": "#c99a2e", "gold": "#d4a72c", "orange": "#dd7a2c", "red": "#c43a30",
+                "crimson": "#a8232f", "maroon": "#6e2430", "pink": "#e08aab", "purple": "#7a4fae", "violet": "#7a4fae",
+                "blue": "#3567b8", "navy": "#25365c", "teal": "#2a8a8a", "turquoise": "#2fb3b3", "green": "#3f8a4f",
+                "olive": "#6b6b35", "brown": "#7a5233", "tan": "#c2a37a", "beige": "#cdb994", "khaki": "#b5a46e",
+                "white": "#ecebe6", "cream": "#ece2c6", "grey": "#80868f", "gray": "#80868f", "silver": "#a9aeb5",
+                "black": "#232327", "dark": "#2a2c33"}
+WEAR_TOPS = [(("raincoat", "trench", "overcoat", "parka", "coat", "cloak", "poncho"), "coat"),
+             (("jacket", "windbreaker", "bomber"), "jacket"), (("hoodie", "hooded", "sweatshirt"), "hoodie"),
+             (("suit", "blazer", "tuxedo"), "blazer"), (("sweater", "jumper", "cardigan"), "sweater"),
+             (("uniform",), "uniform"), (("t-shirt", "tshirt", "tee"), "tshirt"), (("shirt", "blouse", "top", "dress"), "longsleeve")]
+WEAR_BOTTOMS = {"jeans": "pants", "pants": "pants", "trousers": "pants", "slacks": "pants", "shorts": "shorts",
+                "skirt": "skirt", "dress": "skirt"}
+
+
+def _apply_wears(look: toon.Look, wears: str) -> toon.Look:
+    """Dress a character the way the story says ("yellow raincoat", "grey suit and hat"): the colour said before a
+    garment colours it; a hat, cap or raised hood goes on the head. Anything not said keeps the video's look."""
+    import dataclasses
+    import re
+    words = re.findall(r"[a-z\-]+", wears.lower())
+    if not words:
+        return look
+    ch: dict = {}
+    colour = None
+    for w in words:
+        if w in WEAR_COLOURS:
+            colour = WEAR_COLOURS[w]
+            continue
+        top = next((style for names, style in WEAR_TOPS if w in names), None)
+        if top and "top" not in ch:
+            ch["top_style"] = top
+            if colour:
+                ch["top"] = colour
+            if w == "dress":
+                ch["bottom_style"] = "skirt"
+                if colour:
+                    ch["bottom"] = colour
+            colour = None
+            continue
+        if w in WEAR_BOTTOMS and "bottom_style" not in ch:
+            ch["bottom_style"] = WEAR_BOTTOMS[w]
+            if colour:
+                ch["bottom"] = colour
+            colour = None
+            continue
+        if w in ("hat", "fedora", "beanie", "cap") and look.hair_style != "hood":
+            ch["hair_style"] = "cap" if w == "cap" else "hat"
+            if colour:
+                ch["hair"] = colour  # the hat is drawn in the hair colour; the hair under it barely shows
+            colour = None
+        elif w == "hood" and "up" in words:
+            ch["hair_style"] = "hood"
+        elif w in ("glasses", "spectacles") and "glasses" not in look.accessory:
+            ch["accessory"] = tuple(look.accessory) + ("glasses",)
+        elif w == "scarf" and "scarf" not in look.accessory:
+            ch["accessory"] = tuple(ch.get("accessory", look.accessory)) + ("scarf",)
+            if colour:
+                ch["accent"] = colour
+            colour = None
+    if colour and "top" not in ch and "bottom" not in ch:
+        ch["top"] = colour  # "the girl in red": a colour alone is the colour of what they wear on top
+    if ch.get("top") and ch["top"] == look.bottom and "bottom" not in ch:
+        ch["bottom"] = BOTTOMS[0] if look.bottom != BOTTOMS[0] else BOTTOMS[1]
+    return dataclasses.replace(look, **ch) if ch else look
+
+
+def look_for(character_id: str, cast_seed: str | None, wears: str = "") -> toon.Look:
+    """The character's outfit for this video. The same seed always gives the same look (stable across scenes);
+    what the story says they wear (`wears`) overrides the matching parts."""
+    if wears:
+        return _apply_wears(look_for(character_id, cast_seed), wears)
     cid = canon(character_id)
     w = ROLE_WARDROBE.get(cid, ROLE_WARDROBE["rowan"])
     key = f"{cast_seed or 'default'}|{cid}"
@@ -161,16 +230,17 @@ def _solve(st: CharacterState, fmt: str):
     return prop, sk
 
 
-def draw_grip(cv: Canvas, st: CharacterState, limb: str, fmt: str, cast_seed: str | None = None) -> None:
+def draw_grip(cv: Canvas, st: CharacterState, limb: str, fmt: str, cast_seed: str | None = None, wears: str = "") -> None:
     """A closed hand drawn over a held prop's handle so the grip reads."""
     prop, sk = _solve(st, fmt)
-    look = look_for(st.character_id, cast_seed)
+    look = look_for(st.character_id, cast_seed, wears)
     toon.draw_hand(cv, sk.joints[f"{limb}_hand"], sk.joints[f"{limb}_elbow"], prop.height * st.scale, look, st.opacity, closed=True)
 
 
-def draw(cv: Canvas, st: CharacterState, fmt: str, light_dir: float = -1.0, cast_seed: str | None = None) -> None:
+def draw(cv: Canvas, st: CharacterState, fmt: str, light_dir: float = -1.0, cast_seed: str | None = None,
+         wears: str = "") -> None:
     prop, sk = _solve(st, fmt)
-    look = look_for(st.character_id, cast_seed)
+    look = look_for(st.character_id, cast_seed, wears)
     closed = ("point" if st.pose.get("fpt", 0) > 0.5 else st.pose.get("fe", 0) > 100, st.pose.get("be", 0) > 100)
     toon.draw_person(cv, sk, prop, look, st.face, st.talking, op=st.opacity, light_dir=light_dir, shadow=st.shadow, mouth_shape=st.mouth_shape,
                      grounded=st.grounded, lift=st.pose.get("lift", 0), closed_hands=closed,
