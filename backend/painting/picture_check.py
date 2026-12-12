@@ -9,6 +9,8 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
+import time
 
 from PIL import Image
 
@@ -79,6 +81,12 @@ def _parse(text: str) -> dict | None:
 # the floor was never read, so people stood on far-off shacks and lakes. Groq's free plan has a model that reads
 # pictures; it is the second opinion when Gemini can't answer.
 GROQ_VISION = "qwen/qwen3.8-27b"
+GROQ_SPACING = 6.0   # seconds between picture calls
+GROQ_TRIES = 3
+GROQ_BACKOFF = 15.0
+GROQ_MAX_WAIT = 30.0
+_GROQ_LOCK = threading.Lock()
+_GROQ_LAST = [0.0]
 
 
 def _groq_ask(img: Image.Image, prompt: str, max_tokens: int) -> str | None:
@@ -101,12 +109,28 @@ def _groq_ask(img: Image.Image, prompt: str, max_tokens: int) -> str | None:
     body = {"model": GROQ_VISION, "temperature": 0, "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": [{"type": "text", "text": prompt},
                                                       {"type": "image_url", "image_url": {"url": url}}]}]}
-    try:
-        data, _, _ = http.request_json("POST", f"{GROQ_BASE}/chat/completions", p._headers(), "groq", GROQ_VISION, body, 60)
-        return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
-    except Exception as e:  # noqa: BLE001 - quota, network
-        log.info("groq picture reading failed: %s", type(e).__name__)
-        return None
+    # Groq's free tier counts tokens per minute, and a picture is a lot of
+    # tokens, so the painter's bursts of checks ran into the limit every time.
+    # One call at a time, spaced out, and a wait-and-retry when it still says
+    # "too many".
+    with _GROQ_LOCK:
+        for attempt in range(GROQ_TRIES):
+            gap = GROQ_SPACING - (time.monotonic() - _GROQ_LAST[0])
+            if gap > 0:
+                time.sleep(gap)
+            try:
+                data, _, _ = http.request_json("POST", f"{GROQ_BASE}/chat/completions", p._headers(),
+                                               "groq", GROQ_VISION, body, 60)
+                return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+            except Exception as e:  # noqa: BLE001 - quota, network
+                log.info("groq picture reading failed: %s", type(e).__name__)
+                if "RateLimit" not in type(e).__name__ or attempt == GROQ_TRIES - 1:
+                    return None
+                wait = getattr(e, "retry_after", None) or GROQ_BACKOFF * (attempt + 1)
+                time.sleep(min(float(wait), GROQ_MAX_WAIT))
+            finally:
+                _GROQ_LAST[0] = time.monotonic()
+    return None
 
 
 def check(img: Image.Image) -> dict | None:
