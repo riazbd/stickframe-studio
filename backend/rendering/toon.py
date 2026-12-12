@@ -382,7 +382,15 @@ def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face
     if grounded and shadow:
         gx = (j["f_foot"][0] + j["b_foot"][0]) / 2
         gy = max(j["f_foot"][1], j["b_foot"][1]) + H * 0.008
-        cv.ellipse(gx, gy, H * 0.13 * (1 - lift), H * 0.018, fill="#05060a", opacity=0.34 * op * (1 - lift))
+        # judge 2026-12-12: people on painted sets read as "floating"; a soft wide pool plus a dark core where the soles
+        # press the floor grounds them on any picture
+        g = op * (1 - lift)
+        cv.ellipse(gx, gy, H * 0.2 * (1 - lift), H * 0.03, fill="#05060a", opacity=0.16 * g)
+        cv.ellipse(gx, gy, H * 0.15 * (1 - lift), H * 0.021, fill="#05060a", opacity=0.24 * g)
+        for ft in ("f_foot", "b_foot"):
+            fx, fy = j[ft]
+            if fy >= gy - H * 0.03:  # a sole on the floor, not a lifted foot
+                cv.ellipse(fx + f * H * 0.02, gy - H * 0.002, H * 0.055, H * 0.011, fill="#05060a", opacity=0.42 * g)
 
     long_sleeve = look.top_style not in ("tshirt", "uniform_short")
     sleeve_cut = 1.02 if long_sleeve else None
