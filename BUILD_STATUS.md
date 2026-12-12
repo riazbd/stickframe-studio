@@ -568,3 +568,13 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   "breaks the rule", "shakes his head" do not trigger.
 - Why: the judge rejected three B4 videos partly for "the room shudders / glass smashes" with nothing on screen.
 - Test: `test_the_room_shakes_when_the_voice_says_so`. Frames checked by eye.
+
+## 2026-12-12 Survival stories cut to the object (RV 1.0.27)
+
+- `camera_rules.add_insert`: every multi-shot B4 scene gets one insert (zoom 1.7) on its prop: at the reveal for a
+  hidden threat, else a little before the middle; held 1.6 s, then back to the earlier framing. Never on the bed the
+  lead lies on or a held prop. Judge asked for "close-ups of key objects".
+- `camera_rules.no_half_face`: an insert may leave the lead out but never cuts the face in half at the edge.
+- `builder.hang_wall_props`: a window, clock or calendar with no height hangs on the wall at head height instead of
+  standing on the floor. Known: over the procedural room background the prop window can overlap the painted one.
+- Tests: `test_a_scene_cuts_to_the_object_the_voice_is_about`, `test_a_window_hangs_on_the_wall_and_an_insert_never_halves_a_face`.

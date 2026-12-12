@@ -74,6 +74,33 @@ def keep_head_in_width(shot: dict, head_x: float) -> dict:
     return shot
 
 
+def _screen_x(world_x: float, focus_x: float, zoom: float) -> float:
+    half = 0.5 / zoom
+    cx = min(max(focus_x, half), 1.0 - half)
+    return 0.5 + (world_x - cx) * zoom
+
+
+HALF_FACE = 0.07  # a head centre this far past the frame edge is fully out of the shot
+
+
+def no_half_face(shot: dict, head_x: float) -> dict:
+    """An insert may leave the lead out, but never cut them in half at the edge (seen on a window insert, 2026-12-12).
+    Slide the frame so the face is fully in, or else fully out, keeping the framed thing inside the middle of the shot."""
+    z, fx = float(shot["zoom"]), float(shot.get("focus_x", 0.5))
+    sx = _screen_x(head_x, fx, z)
+    if HEAD_X_MARGIN <= sx <= 1 - HEAD_X_MARGIN or sx < -HALF_FACE or sx > 1 + HALF_FACE:
+        return shot
+    left = sx < 0.5
+    for edge in ((HEAD_X_MARGIN if left else 1 - HEAD_X_MARGIN), (-HALF_FACE - 0.03 if left else 1 + HALF_FACE + 0.03)):
+        nfx = head_x - (edge - 0.5) / z
+        half = 0.5 / z
+        nfx = min(max(nfx, half), 1.0 - half)
+        if 0.15 <= _screen_x(fx, nfx, z) <= 0.85 and (abs(_screen_x(head_x, nfx, z) - edge) < 0.02):
+            shot["focus_x"] = round(nfx, 3)
+            return shot
+    return shot
+
+
 def keep_head_clear(shot: dict, head_y: float, g: dict, head_x: float | None = None) -> dict:
     """Shift the shot (or widen it) so the lead's face sits above the caption band and inside the frame."""
     z, fy = float(shot["zoom"]), float(shot["focus_y"])
@@ -91,6 +118,8 @@ def keep_head_clear(shot: dict, head_y: float, g: dict, head_x: float | None = N
     if head_x is not None and shot.get("label") != "insert":  # an insert frames a thing on its own, on purpose
         shot = keep_head_in_width(shot, head_x)
         z = float(shot["zoom"])
+    elif head_x is not None:
+        shot = no_half_face(shot, head_x)
     if z < 1.05:
         shot["label"] = "wide"
     return shot
@@ -162,9 +191,71 @@ def plan_shots(scene: dict, fmt: str = "short") -> dict:
         last["label"] = "wide" if last["label"] != "wide" else "medium"
         last["zoom"] = FRAMINGS[last["label"]]
         fixed.append(last)
+    fixed = add_insert(scene, fixed, dur, g)
     lead = scene.get("characters", [None])[0] if scene.get("characters") else None
     if lead:
         hx, hy = _head_of(lead, g)
         fixed = [keep_head_clear(sh, hy, g, hx) for sh in fixed]
     scene["shots"] = fixed
     return scene
+
+
+INSERT_MIN_SHOT = 0.8     # neither side of a cut may be shorter than this
+INSERT_HOLD = 1.6         # how long the insert stays before the scene cuts back
+INSERT_SKIP = {"bed"}     # furniture the lead lies on: the close shot already frames it
+
+
+def _insert_subject(scene: dict) -> tuple[dict, float | None] | None:
+    """The thing the scene is about: a prop the story reveals first, else the first prop standing in the scene."""
+    props = [p for p in scene.get("props", []) or []
+             if not p.get("held_by") and p.get("layer") != "background" and p.get("prop_id") not in INSERT_SKIP]
+    reveals = {e.get("target"): float(e.get("start", 0)) for e in scene.get("animation_events", []) or []
+               if e.get("action") == "prop_reveal"}
+    for p in props:
+        if p.get("ref") in reveals:
+            return p, reveals[p["ref"]]
+    for p in props:
+        if p.get("visible", True):
+            return p, None
+    return None
+
+
+def add_insert(scene: dict, shots: list[dict], dur: float, g: dict) -> list[dict]:
+    """Judge 2026-12-12: "lacks close-ups of key objects (the pillow tag, the smashing glass)". The shot cycle only
+    reached an insert when an event on a prop happened to fall on that slot, so most scenes never showed the thing
+    the voice was talking about. Give every multi-shot scene one insert on its prop: cut to it as it is revealed
+    (or a little before the middle when it is there from the start), hold it, then cut back."""
+    if any(sh.get("label") == "insert" for sh in shots):
+        return shots
+    found = _insert_subject(scene)
+    if not found:
+        return shots
+    prop, reveal = found
+    focus = _focus_of(scene, prop["ref"], g)
+    if focus is None:
+        return shots
+    t = reveal if reveal is not None else dur * 0.45
+    cut = round(max(0.0, t - 0.1), 3)
+    i = max(k for k, sh in enumerate(shots) if sh["start"] <= cut + 1e-6)
+    nxt = shots[i + 1]["start"] if i + 1 < len(shots) else dur
+    ins = {"start": cut, "focus_x": round(focus[0], 3), "focus_y": round(focus[1], 3), "zoom": FRAMINGS["insert"],
+           "label": "insert"}
+    if cut - shots[i]["start"] >= INSERT_MIN_SHOT and nxt - cut >= INSERT_MIN_SHOT:
+        out = shots[:i + 1] + [ins]
+    else:  # no room for a new cut: reframe the existing shot that starts nearest, as long as the thing is there by then
+        near = [k for k in range(1, len(shots)) if abs(shots[k]["start"] - cut) <= 1.0
+                and (reveal is None or shots[k]["start"] >= reveal - 0.3)]
+        if not near:
+            return shots
+        i = min(near, key=lambda k: abs(shots[k]["start"] - cut))
+        nxt = shots[i + 1]["start"] if i + 1 < len(shots) else dur
+        ins["start"] = shots[i]["start"]
+        out = shots[:i] + [ins]
+    back = round(ins["start"] + INSERT_HOLD, 3)
+    if nxt - back >= INSERT_MIN_SHOT:
+        ret = dict(shots[i])
+        ret["start"] = back
+        if ret.get("label") == "insert":
+            ret.update({"label": "medium", "zoom": FRAMINGS["medium"]})
+        out.append(ret)
+    return out + shots[i + 1:]

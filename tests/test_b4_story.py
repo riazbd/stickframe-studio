@@ -207,3 +207,42 @@ def test_the_room_shakes_when_the_voice_says_so():
     assert any(e["action"] == "fx" and e["params"].get("kind") == "impact" for e in by["s2"]["animation_events"])
     if by["s3"] is not by["s1"]:
         assert "camera_shake" not in acts("s3")
+
+
+def test_a_scene_cuts_to_the_object_the_voice_is_about():
+    from backend.styles.b4 import camera_rules as cr
+    # a window that is there from the start: one insert on it, then back
+    sc = {"scene_id": "scene_002", "sequence": 2, "duration": 6.0, "camera": {"move": "static"},
+          "characters": [{"ref": "hero", "x": 0.4, "pose": "stand"}],
+          "props": [{"ref": "p1", "prop_id": "window", "x": 0.7, "y": 0.4, "visible": True}],
+          "animation_events": []}
+    shots = cr.plan_shots(sc, "short")["shots"]
+    ins = [s for s in shots if s["label"] == "insert"]
+    assert len(ins) == 1 and abs(ins[0]["focus_x"] - 0.7) < 0.15
+    assert shots[0]["label"] != "insert" and shots[-1]["label"] != "insert"
+    starts = [s["start"] for s in shots] + [6.0]
+    assert all(b - a >= 0.79 for a, b in zip(starts, starts[1:]))
+    # a threat revealed at 1.4 s: the insert starts as it appears
+    sc = {"scene_id": "scene_003", "sequence": 3, "duration": 5.0, "camera": {"move": "static"},
+          "characters": [{"ref": "hero", "x": 0.4, "pose": "stand"}],
+          "props": [{"ref": "p1", "prop_id": "eye", "x": 0.84, "visible": False}],
+          "animation_events": [{"id": "e2", "action": "prop_reveal", "target": "p1", "start": 1.4, "duration": 0.4}]}
+    shots = cr.plan_shots(sc, "short")["shots"]
+    ins = [s for s in shots if s["label"] == "insert"]
+    assert len(ins) == 1 and 1.0 <= ins[0]["start"] <= 1.45
+    # nothing to show: no insert, and the bed a lead lies on is not an insert either
+    sc["props"] = [{"ref": "b", "prop_id": "bed", "x": 0.5, "visible": True}]
+    sc["animation_events"] = []
+    assert not [s for s in cr.plan_shots(sc, "short")["shots"] if s["label"] == "insert"]
+
+
+def test_a_window_hangs_on_the_wall_and_an_insert_never_halves_a_face():
+    from backend.styles.b4 import camera_rules as cr
+    scenes = [{"props": [{"ref": "p1", "prop_id": "window", "x": 0.66}, {"ref": "p2", "prop_id": "mirror", "x": 0.3}]}]
+    assert builder.hang_wall_props(scenes, 0.70) == 1
+    assert scenes[0]["props"][0]["y"] < 0.5 and scenes[0]["props"][1].get("y") is None
+    shot = {"start": 0, "focus_x": 0.72, "focus_y": 0.4, "zoom": 1.7, "label": "insert"}
+    out = cr.no_half_face(dict(shot), 0.4)
+    sx = cr._screen_x(0.4, out["focus_x"], 1.7)
+    assert sx >= cr.HEAD_X_MARGIN - 0.01 or sx < -cr.HALF_FACE
+    assert 0.15 <= cr._screen_x(0.72, out["focus_x"], 1.7) <= 0.85

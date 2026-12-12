@@ -340,6 +340,22 @@ def atmosphere_beats(scenes: list[dict], narration: dict[str, str]) -> list[str]
     return notes
 
 
+WALL_PROPS = {"window", "clock", "calendar"}  # centre-anchored; the mirror stands on the floor
+WALL_LIFT = 0.26  # a wall prop's centre sits this far above the ground line: at head height
+
+
+def hang_wall_props(scenes: list[dict], ground_y: float) -> int:
+    """A window or a clock with no height was drawn standing on the floor like a cabinet (frames 2026-12-12).
+    Hang it on the wall. Returns how many were moved."""
+    n = 0
+    for sc in scenes:
+        for q in sc.get("props", []) or []:
+            if q.get("prop_id") in WALL_PROPS and q.get("y") is None and not q.get("held_by"):
+                q["y"] = round(ground_y - WALL_LIFT * float(q.get("scale", 1.0) or 1.0), 3)
+                n += 1
+    return n
+
+
 def lay_down_leads(scenes: list[dict], narration: dict[str, str], poses: set | None) -> list[str]:
     """Thriller styles: a scene whose narration has the lead lying in bed shows them lying (the judge rejected a
     "you lie frozen" line drawn over a figure standing next to the bed). Leaves a lead who walks or runs alone."""
@@ -882,6 +898,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     if narration and fmt == "short" and getattr(st.traits, "drop_spoken_text", False):
         for sc in scenes:
             drop_spoken_texts(sc, narration)
+    hang_wall_props(scenes, st.ground_y(fmt))
     st.link_scenes(scenes, fmt)
     if scenes and fmt == "short":
         hook_on_first_frame(scenes[0], st)  # after linking: a fresh canvas resets kept ink
