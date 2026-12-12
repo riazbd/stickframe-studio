@@ -68,3 +68,50 @@ def test_props_keep_their_real_size():
 def test_no_emoji_on_screen():
     assert TextElement(ref="t", text="Fast! \U0001F602").text == "Fast!"
     assert TextElement(ref="t", text="10→60 min").text == "10→60 min"
+
+
+def test_new_props_draw_and_named_props_are_shown():
+    from backend.assets.prop_geometry import PROPS
+    from backend.storyboard.builder import NAMED_PROPS, named_props, show_named_props
+    for pid in ("balloon", "seesaw", "dumbbell", "popcorn", "document", "bricks", "presentation_board", "cake", "dog"):
+        pd = PROPS[pid]
+        prims = pd.draw(dict(pd.defaults))
+        assert prims, pid
+    assert len(PROPS["balloon"].draw({"pop": 1})) > 3
+    assert all(pid in PROPS for pid in NAMED_PROPS.values())
+    assert named_props("We blew up a balloon on the seesaw") == ["balloon", "seesaw"]
+    assert named_props("Do not bring your laptop") == []
+    assert named_props("The key to saving is to book early") == []
+    scenes = [{"scene_id": "s1", "narration_segment_ids": ["a"],
+               "characters": [{"ref": "hero", "x": 0.4, "visible": True, "pose": "stand"}],
+               "props": []}]
+    notes = show_named_props(scenes, {"a": "She spilled coffee on her resume, then grabbed a balloon."}, 0.8)
+    ids = [q["prop_id"] for q in scenes[0]["props"]]
+    assert ids[:2] == ["cup", "document"] and notes
+    doc = next(q for q in scenes[0]["props"] if q["prop_id"] == "document")
+    assert doc["state"] == {"stain": 1}
+    held = [q for q in scenes[0]["props"] if q.get("held_by")]
+    assert len(held) == 1 and held[0]["held_by"] == "hero.f"
+    free = [q for q in scenes[0]["props"] if not q.get("held_by")]
+    assert all(0.1 <= abs(q["x"] - 0.4) <= 0.3 and 0.15 <= q["x"] <= 0.85 for q in free)  # beside her, in frame
+    assert scenes[0]["characters"][0]["pose"] == "hold"
+
+
+def test_busy_hands_and_loose_props():
+    from backend.storyboard.builder import hand_loose_props, show_named_props
+    thinker = [{"scene_id": "s1", "narration_segment_ids": ["a"],
+                "characters": [{"ref": "hero", "x": 0.4, "visible": True, "pose": "think"}], "props": []}]
+    show_named_props(thinker, {"a": "The movie had popcorn."}, 0.8)
+    pop = thinker[0]["props"][0]
+    assert not pop.get("held_by") and pop["scale"] <= 0.8  # never over a face at the chin
+    loose = [{"scene_id": "s1", "characters": [{"ref": "hero", "x": 0.4, "visible": True, "pose": "stand"}],
+              "props": [{"ref": "t", "prop_id": "ticket", "x": 0.9, "scale": 1.3}],
+              "animation_events": []}]
+    hand_loose_props(loose)
+    t = loose[0]["props"][0]
+    assert t["held_by"] == "hero.f" and t["scale"] <= 1.15
+    picked = [{"scene_id": "s1", "characters": [{"ref": "hero", "x": 0.4, "visible": True, "pose": "stand"}],
+               "props": [{"ref": "t", "prop_id": "ticket", "x": 0.9, "scale": 1.3}],
+               "animation_events": [{"target": "hero", "action": "pick_up", "params": {"prop": "t"}}]}]
+    hand_loose_props(picked)
+    assert not picked[0]["props"][0].get("held_by")

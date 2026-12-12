@@ -616,6 +616,313 @@ _reg("scissors", "Scissors", "grip", (24, 14), scissors, {}, {}, (-7, -7), True,
 _reg("printer", "Money printer", "bottom", (40, 34), printer, {}, {}, tags=("money", "tech"))
 
 
+# ----------------------------------------------------------------------------- everyday things the scripts name
+# judge 2026-12-12: "the seesaw and inflating/popping balloons", "coffee on a résumé", "movie theater, gym,
+# presentation stage, building bricks" were not drawn because no prop existed for them.
+def balloon(p):
+    inf = max(0.05, min(1.0, _f(p, "inflate", 1)))
+    sway = math.sin(_f(p, "_t", 0) * 1.6 + _f(p, "seed", 0)) * 2.5
+    if _f(p, "pop", 0) > 0.5:
+        out = [L(quad((0, 0), (sway * 0.5, -14), (sway, -26), 8), "ink", width=0.5)]
+        for i in range(8):
+            a = math.radians(i * 45 + 20)
+            out.append(L([(sway + math.cos(a) * 4, -34 + math.sin(a) * 4), (sway + math.cos(a) * 10, -34 + math.sin(a) * 10)], "accent", width=1.1))
+        return out
+    rx, ry = 3 + 6 * inf, 3.6 + 7.4 * inf
+    top = -30
+    cx = sway
+    return [L(quad((0, 0), (sway * 0.5, -15), (cx, top), 8), "ink", width=0.5),
+            P([(cx - 1.4, top + 1.6), (cx + 1.4, top + 1.6), (cx, top - 0.4)], "accent"),
+            E(cx, top - ry, rx, ry, "accent"), E(cx - rx * 0.38, top - ry * 1.35, rx * 0.22, ry * 0.2, "light", stroke=False, shade=False)]
+
+
+def seesaw(p):
+    tilt = max(-1.0, min(1.0, _f(p, "tilt", 0))) * 14
+    piv = (0, -14)
+    plank = rotate(rect_pts(-44, -17, 88, 3.5), tilt, piv)
+    seat_l = rotate(rect_pts(-40, -24, 2.2, 7), tilt, piv)
+    seat_r = rotate(rect_pts(37.8, -24, 2.2, 7), tilt, piv)
+    return [P([(-9, 0), (9, 0), (0, -14)], "accent2"), P(plank, "wood"),
+            L(rotate([(-40, -24), (-34, -24)], tilt, piv), "metal", width=1.2), L(rotate([(34, -24), (40, -24)], tilt, piv), "metal", width=1.2),
+            P(seat_l, "metal", stroke=False), P(seat_r, "metal", stroke=False)]
+
+
+def ball(p):
+    r = 6
+    spin = _f(p, "spin", 0) + _f(p, "_t", 0) * _f(p, "roll", 0) * 300
+    seam = rotate(arc(0, -r, r * 0.45, r, -90, 90, 10), spin, (0, -r))
+    return [E(0, -r, r, r, "accent"), L(seam, "light", width=0.8), L(rotate([(-r, -r), (r, -r)], spin, (0, -r)), "light", width=0.8)]
+
+
+def gift(p):
+    o = max(0.0, min(1.0, _f(p, "open", 0)))
+    lift = -9 * o
+    return [P(rect_pts(-10, -16, 20, 16), "accent"), P(rect_pts(-2, -16, 4, 16), "glow", stroke=False, shade=False),
+            P(rect_pts(-11.5, -21 + lift, 23, 5), "accent"), P(rect_pts(-2, -21 + lift, 4, 5), "glow", stroke=False, shade=False),
+            L(cubic((0, -21 + lift), (-8, -29 + lift), (-9, -21 + lift), (0, -21 + lift), 10), "glow", width=1.4),
+            L(cubic((0, -21 + lift), (8, -29 + lift), (9, -21 + lift), (0, -21 + lift), 10), "glow", width=1.4)]
+
+
+def dumbbell(p):
+    out = [L([(-10, 0), (10, 0)], "metal", width=1.6)]
+    for s in (-1, 1):
+        out += [P(round_rect_pts(s * 8 - 2.2, -5.5, 4.4, 11, 1), "dark"), P(round_rect_pts(s * 11.5 - 1.6, -4, 3.2, 8, 1), "dark")]
+    return out
+
+
+def trophy(p):
+    cup = [(-8, -26), (8, -26)] + quad((8, -26), (8, -14), (1.5, -12), 8) + [(-1.5, -12)] + quad((-1.5, -12), (-8, -14), (-8, -26), 8)[1:]
+    return [P(rect_pts(-7, -4, 14, 4), "wood"), P([(-1.5, -12), (1.5, -12), (2.5, -4), (-2.5, -4)], "glow"),
+            L(arc(-8, -21, 4, 4, 90, 270, 10), "glow", width=1.3), L(arc(8, -21, 4, 4, -90, 90, 10), "glow", width=1.3),
+            P(cup, "glow"), E(0, -20, 2.2, 2.2, "light", stroke=False, shade=False)]
+
+
+def microphone(p):
+    return [P(round_rect_pts(-1.6, -9, 3.2, 14, 1.2), "dark"), E(0, -12, 3.6, 4, "metal"),
+            L([(-3.2, -12), (3.2, -12)], "ink", width=0.4), L([(-2.4, -14.5), (2.4, -14.5)], "ink", width=0.4)]
+
+
+def popcorn(p):
+    out = [P([(-7, -14), (7, -14), (5, 4), (-5, 4)], "paper")]
+    for x in (-4.6, 0, 4.6):
+        out.append(P([(x - 1.2, -14), (x + 1.2, -14), (x * 0.72 + 0.9, 4), (x * 0.72 - 0.9, 4)], "accent", stroke=False, shade=False))
+    for i, (x, y) in enumerate([(-5, -15), (-1.5, -16.5), (2.5, -15.8), (5.5, -15), (0.5, -19), (-3.5, -18.5), (3.8, -18.6)]):
+        out.append(E(x, y, 2.3, 2.1, "light", width=0.5))
+    return out
+
+
+def ticket(p):
+    body = [(-10, -6), (10, -6), (10, -1.6)] + arc(10, 0, 1.6, 1.6, -90, -270, 6) + [(10, 6), (-10, 6), (-10, 1.6)] + arc(-10, 0, 1.6, 1.6, 90, -90, 6)
+    out = [P(body, "glow")]
+    out += [L([(5, y), (5, y + 1.2)], "ink", width=0.5) for y in (-5, -2.5, 0, 2.5)]
+    out += [L([(-7, -2), (2, -2)], "ink", width=0.7), L([(-7, 1.5), (0, 1.5)], "ink", width=0.7)]
+    return out
+
+
+def ladder(p):
+    out = [L([(-11, 0), (-9, -90)], "wood", width=1.8), L([(11, 0), (9, -90)], "wood", width=1.8)]
+    for i in range(1, 8):
+        y = -i * 11.5
+        w = 11 - 2 * (i / 8)
+        out.append(L([(-w + 0.4, y), (w - 0.4, y)], "wood", width=1.4))
+    return out
+
+
+def plant(p):
+    out = [P([(-8, -14), (8, -14), (6, 0), (-6, 0)], "accent"), P(rect_pts(-9, -17, 18, 3), "accent")]
+    for ang, ln in ((-50, 18), (-20, 24), (10, 22), (40, 17), (-80, 12), (70, 13)):
+        a = math.radians(ang - 90)
+        tip = (math.cos(a) * ln, -17 + math.sin(a) * ln)
+        mid = (tip[0] * 0.5 - math.sin(a) * 3, -17 + (tip[1] + 17) * 0.5 + math.cos(a) * 3)
+        out.append(P(quad((0, -17), mid, tip, 6) + quad(tip, (tip[0] * 0.5 + math.sin(a) * 3, -17 + (tip[1] + 17) * 0.5 - math.cos(a) * 3), (0, -17), 6)[1:], "accent2"))
+    return out
+
+
+def envelope(p):
+    o = max(0.0, min(1.0, _f(p, "open", 0)))
+    body = [P(rect_pts(-10, -12, 20, 13), "paper"), L([(-10, 1), (0, -5), (10, 1)], "ink", width=0.5)]
+    if o < 0.5:
+        return body + [P([(-10, -12), (10, -12), (0, -4)], "paper")]
+    # flap folded up behind, the letter sliding out of the opening
+    return [P([(-10, -12), (10, -12), (0, -20)], "paper"), P(rect_pts(-7.5, -12 - 9 * o, 15, 10), "light", width=0.6),
+            L([(-5, -18 * o + 0.5), (4, -18 * o + 0.5)], "ink", width=0.45)] + body
+
+
+def pen(p):
+    return [P([(-1.2, -12), (1.2, -12), (1.2, 2), (-1.2, 2)], "accent"), P([(-1.2, 2), (1.2, 2), (0, 5)], "light"),
+            E(0, 4.6, 0.4, 0.4, "dark", stroke=False), P(rect_pts(-1.3, -14, 2.6, 2), "metal"), L([(1.2, -11), (1.9, -11), (1.9, -6)], "metal", width=0.5)]
+
+
+def camera(p):
+    fl = _f(p, "flash", 0)
+    out = [P(round_rect_pts(-9, -7, 18, 12, 2), "dark"), P(rect_pts(-6, -9.5, 5, 2.5), "dark"), E(1, -1, 4.2, 4.2, "metal"),
+           E(1, -1, 2.6, 2.6, "glass", stroke=False), P(rect_pts(5, -6, 2.6, 1.8), "glow" if fl > 0.5 else "light", stroke=False)]
+    if fl > 0.5:
+        out += [L([(6.3 + math.cos(math.radians(a)) * 4, -5 + math.sin(math.radians(a)) * 4),
+                   (6.3 + math.cos(math.radians(a)) * 8, -5 + math.sin(math.radians(a)) * 8)], "glow", width=0.9) for a in (-150, -110, -70, -30)]
+    return out
+
+
+def headphones(p):
+    return [L(arc(0, -2, 8, 9, 180, 360, 14), "dark", width=1.8), P(round_rect_pts(-10, -4, 4, 8, 1.5), "accent"), P(round_rect_pts(6, -4, 4, 8, 1.5), "accent")]
+
+
+def briefcase(p):
+    return [L(arc(0, 3, 4, 3, 180, 360, 8), "dark", width=1.2), P(round_rect_pts(-13, 3, 26, 18, 2), "wood"),
+            L([(-13, 9), (13, 9)], "dark", width=0.6), P(rect_pts(-2, 7.5, 4, 3), "metal", stroke=False)]
+
+
+def bicycle(p):
+    out = []
+    for cx in (-19, 19):
+        out += [L(ellipse_pts(cx, -11, 10, 10, 28), "dark", width=2.2), L(ellipse_pts(cx, -11, 8.4, 8.4, 24), "metal", width=0.5),
+                E(cx, -11, 1.4, 1.4, "metal", stroke=False)]
+    frame = [(-19, -11), (-4, -11), (6, -27), (-8, -27), (-4, -11)]
+    out += [L(frame, "accent", width=1.4), L([(6, -27), (19, -11)], "accent", width=1.4), L([(-8, -27), (-19, -11)], "accent", width=1.4),
+            L([(6, -27), (8, -33), (12, -33)], "dark", width=1.1), L([(-8, -27), (-9, -31)], "dark", width=1.0), P(rect_pts(-13, -33, 8, 2), "dark")]
+    return out
+
+
+def apple(p):
+    pts = cubic((0, -9), (-7, -13), (-9, -2), (0, 0), 10) + cubic((0, 0), (9, -2), (7, -13), (0, -9), 10)
+    return [P(pts, "accent"), L([(0, -9), (0.6, -12)], "wood", width=0.8), P(quad((0.6, -11), (4, -14), (5, -10.5), 5) + [(0.6, -11)], "accent2")]
+
+
+def pizza(p):
+    return [P([(-8, -12), (8, -12), (0, 6)], "glow"), P(round_rect_pts(-9, -14, 18, 3.4, 1.6), "wood"),
+            E(-2.5, -7, 1.6, 1.6, "accent", stroke=False), E(2.6, -6, 1.5, 1.5, "accent", stroke=False), E(0, -1, 1.3, 1.3, "accent", stroke=False)]
+
+
+def guitar(p):
+    body = cubic((0, 6), (-12, 6), (-10, -6), (-4, -8), 10) + cubic((-4, -8), (-7, -14), (-3, -18), (0, -17), 8) + \
+        cubic((0, -17), (3, -18), (7, -14), (4, -8), 8) + cubic((4, -8), (10, -6), (12, 6), (0, 6), 10)
+    return [P(body, "wood"), E(0, -6, 2.4, 2.4, "dark", stroke=False), P(rect_pts(-1.3, -40, 2.6, 24), "dark"),
+            P(rect_pts(-2.2, -45, 4.4, 5), "wood"), L([(0, -40), (0, 1)], "light", width=0.25), P(rect_pts(-3, 0, 6, 1.4), "dark", stroke=False)]
+
+
+def bricks(p):
+    n = int(max(1, min(9, _f(p, "count", 6))))
+    roles = ("accent", "glow", "accent2", "glass")
+    out = []
+    rows = [(0, 3), (1, 2), (2, 1)]
+    k = 0
+    for row, cnt in rows:
+        for c in range(cnt):
+            if k >= n:
+                return out
+            x = -15 + row * 5 + c * 10
+            y = -(row + 1) * 7
+            out.append(P(rect_pts(x, y, 10, 7), roles[k % 4]))
+            out += [P(rect_pts(x + 1.6, y - 1.6, 2.6, 1.6), roles[k % 4], width=0.5), P(rect_pts(x + 5.8, y - 1.6, 2.6, 1.6), roles[k % 4], width=0.5)]
+            k += 1
+    return out
+
+
+def document(p):
+    out = [P(rect_pts(-9, -24, 18, 24), "paper"), P(rect_pts(-7, -21, 6, 6), "body", stroke=False, shade=False),
+           L([(1, -20), (7, -20)], "ink", width=0.8), L([(1, -17), (5, -17)], "ink", width=0.5)]
+    out += [L([(-7, y), (7 if i % 3 != 2 else 3, y)], "ink", width=0.45) for i, y in enumerate(range(-12, -1, 2))]
+    if _f(p, "stain", 0) > 0.5:
+        out += [E(3, -8, 5, 4.6, "wood", stroke=False, shade=False, opacity=0.3), L(ellipse_pts(3, -8, 5.2, 4.8, 24), "wood", width=1.1, opacity=0.75)]
+    return out
+
+
+def campfire(p):
+    lit = _f(p, "lit", 1)
+    fl = math.sin(_f(p, "_t", 0) * 9) * 1.2
+    out = [P(rotate(rect_pts(-12, -4, 24, 4), 12, (0, -2)), "wood"), P(rotate(rect_pts(-12, -4, 24, 4), -12, (0, -2)), "wood")]
+    out += [E(x, -1.5, 3, 2, "metal") for x in (-14, -8, 8, 14)]
+    if lit > 0.5:
+        out += [P([(-7, -3), (-3 + fl, -18), (0, -10), (3 - fl, -22), (7, -3)], "accent", stroke=False, shade=False),
+                P([(-4, -3), (-1 + fl, -13), (2, -7), (4, -3)], "glow", stroke=False, shade=False)]
+    return out
+
+
+def alarm_clock(p):
+    ring = _f(p, "ring", 0)
+    sh = math.sin(_f(p, "_t", 0) * 60) * 1.2 * ring
+    out = [L([(-6 + sh, -4), (-8 + sh, 0)], "dark", width=1.2), L([(6 + sh, -4), (8 + sh, 0)], "dark", width=1.2),
+           E(-6 + sh, -17, 3.6, 2.6, "metal"), E(6 + sh, -17, 3.6, 2.6, "metal"),
+           E(sh, -10, 8.5, 8.5, "accent"), E(sh, -10, 6.6, 6.6, "paper"),
+           L([(sh, -10), (sh, -15)], "ink", width=0.9), L([(sh, -10), (3.5 + sh, -10)], "ink", width=0.9)]
+    if ring > 0.5:
+        out += [L(arc(sh, -10, 12, 12, a - 15, a + 15, 5), "ink", width=0.6) for a in (-150, -30)]
+    return out
+
+
+def shopping_bag(p):
+    return [L(arc(0, 2, 4, 4, 180, 360, 8), "dark", width=1.0), P([(-9, 2), (9, 2), (10, 22), (-10, 22)], "paper"), P(rect_pts(-10, 18, 20, 4), "accent", stroke=False, shade=False)]
+
+
+def suitcase(p):
+    return [L([(-4, 3), (-4, -1), (4, -1), (4, 3)], "dark", width=1.2), P(round_rect_pts(-15, 3, 30, 22, 3), "accent"),
+            L([(-8, 3), (-8, 25)], "dark", width=0.8), L([(8, 3), (8, 25)], "dark", width=0.8),
+            E(-11, 26, 1.6, 1.6, "dark", stroke=False), E(11, 26, 1.6, 1.6, "dark", stroke=False)]
+
+
+def toolbox(p):
+    return [L([(-6, -18), (-6, -21), (6, -21), (6, -18)], "dark", width=1.3), P(rect_pts(-15, -18, 30, 18), "accent"),
+            L([(-15, -12), (15, -12)], "dark", width=0.6), P(rect_pts(-2, -14, 4, 3), "metal", stroke=False)]
+
+
+def hammer(p):
+    return [P(round_rect_pts(-1.2, -4, 2.4, 18, 1), "wood"), P([(-6, -9), (5, -9), (5, -4), (-6, -4)], "metal"),
+            P([(-6, -9), (-9, -10.5), (-9, -2.5), (-6, -4)], "metal")]
+
+
+def cake(p):
+    lit = _f(p, "lit", 1)
+    out = [P(rect_pts(-15, -2, 30, 2), "metal"), P(rect_pts(-13, -12, 26, 10), "light"), P(rect_pts(-11, -20, 22, 8), "light"),
+           L([(-13, -12)] + [(-13 + i * 3.25, -12 + (2.4 if i % 2 else 0)) for i in range(9)], "accent", width=1.1),
+           L([(-11, -20)] + [(-11 + i * 2.75, -20 + (2 if i % 2 else 0)) for i in range(9)], "accent", width=1.1)]
+    for x in (-6, 0, 6):
+        out.append(P(rect_pts(x - 0.8, -26, 1.6, 6), "glass", stroke=False))
+        if lit > 0.5:
+            out.append(P([(x, -31), (x + 1.3, -27.5), (x, -26), (x - 1.3, -27.5)], "glow", stroke=False, shade=False))
+    return out
+
+
+def presentation_board(p):
+    g = max(0.0, min(1.0, _f(p, "growth", 1)))
+    out = [L([(-14, 0), (-4, -52)], "wood", width=1.6), L([(14, 0), (4, -52)], "wood", width=1.6), L([(0, -40), (0, 0)], "wood", width=1.2),
+           P(rect_pts(-22, -70, 44, 32), "paper"), P(rect_pts(-22, -72, 44, 3), "dark")]
+    for i, h in enumerate((8, 13, 18)):
+        out.append(P(rect_pts(-15 + i * 9, -42 - h * g, 6, h * g), "accent2" if i < 2 else "accent", stroke=False, shade=False))
+    out += [L([(4, -64), (16, -64)], "ink", width=0.8), L([(4, -60), (13, -60)], "ink", width=0.5)]
+    return out
+
+
+def dog(p):
+    wag = math.sin(_f(p, "_t", 0) * 14) * 3 * _f(p, "wag", 1)
+    return [P(round_rect_pts(-12, -18, 22, 10, 5), "wood"), L([(-10, -10), (-11, 0)], "wood", width=2.2), L([(-5, -10), (-5, 0)], "wood", width=2.2),
+            L([(4, -10), (4, 0)], "wood", width=2.2), L([(8, -10), (9, 0)], "wood", width=2.2),
+            L(quad((-12, -15), (-17, -20), (-17 + wag, -25), 6), "wood", width=1.8),
+            E(13, -22, 6, 5.4, "wood"), P([(9, -26), (12, -27), (10, -19)], "dark"), E(18.6, -21, 1.3, 1.1, "dark", stroke=False), E(14.5, -23.4, 0.7, 0.7, "dark", stroke=False)]
+
+
+def cat(p):
+    tail = math.sin(_f(p, "_t", 0) * 2.2) * 3
+    return [P(round_rect_pts(-11, -15, 19, 9, 4.5), "dark"), L([(-9, -7), (-9, 0)], "dark", width=1.8), L([(-4, -7), (-4, 0)], "dark", width=1.8),
+            L([(3, -7), (3, 0)], "dark", width=1.8), L([(6, -7), (6, 0)], "dark", width=1.8),
+            L(cubic((-11, -12), (-18, -14), (-15 + tail, -26), (-12 + tail, -26), 8), "dark", width=1.6),
+            E(10, -18, 5, 4.6, "dark"), P([(6.5, -21), (7, -26), (9.5, -22)], "dark"), P([(10.5, -22), (13, -26), (13.5, -21)], "dark"),
+            E(9, -18.6, 0.9, 0.9, "glow", stroke=False), E(12.4, -18.6, 0.9, 0.9, "glow", stroke=False)]
+
+
+_reg("balloon", "Balloon", "grip", (16, 48), balloon, {"inflate": 1, "pop": 0}, {"inflate": "0..1 (animate to blow up)", "pop": "0/1 burst"}, (0, 0), True, ("party", "physics"))
+_reg("seesaw", "Seesaw", "bottom", (90, 26), seesaw, {"tilt": 0}, {"tilt": "-1 left down .. 1 right down (animate to rock)"}, tags=("playground", "physics"))
+_reg("ball", "Ball", "bottom", (12, 12), ball, {"roll": 0}, {"roll": "0..1 spin while it moves"}, (0, -6), True, ("sport", "physics"))
+_reg("gift", "Gift box", "bottom", (24, 30), gift, {"open": 0}, {"open": "0..1 lid lifts"}, (0, -8), True, ("party",))
+_reg("dumbbell", "Dumbbell", "grip", (28, 11), dumbbell, {}, {}, (0, 0), True, ("sport", "gym"))
+_reg("trophy", "Trophy", "bottom", (26, 26), trophy, {}, {}, (0, -6), True, ("success",))
+_reg("microphone", "Microphone", "grip", (8, 22), microphone, {}, {}, (0, 0), True, ("stage", "music"))
+_reg("popcorn", "Popcorn", "grip", (14, 24), popcorn, {}, {}, (0, -4), True, ("movie", "food"))
+_reg("ticket", "Ticket", "grip", (22, 12), ticket, {}, {}, (-6, 0), True, ("movie", "travel"))
+_reg("ladder", "Ladder", "bottom", (24, 90), ladder, {}, {}, tags=("tools",))
+_reg("plant", "Potted plant", "bottom", (36, 40), plant, {}, {}, tags=("house", "nature"))
+_reg("envelope", "Envelope", "grip", (20, 14), envelope, {"open": 0}, {"open": "0..1 letter comes out"}, (0, -5), True, ("mail",))
+_reg("pen", "Pen", "grip", (4, 19), pen, {}, {}, (0, -3), True, ("office", "learning"))
+_reg("camera", "Camera", "grip", (18, 13), camera, {"flash": 0}, {"flash": "0/1"}, (0, -1), True, ("tech",), "flash")
+_reg("headphones", "Headphones", "center", (20, 15), headphones, {}, {}, tags=("music", "tech"))
+_reg("briefcase", "Briefcase", "grip", (26, 22), briefcase, {}, {}, (0, 0), True, ("office", "work"))
+_reg("bicycle", "Bicycle", "bottom", (60, 33), bicycle, {}, {}, tags=("vehicle", "sport"))
+_reg("apple", "Apple", "grip", (14, 14), apple, {}, {}, (0, -4), True, ("food",))
+_reg("pizza", "Pizza slice", "grip", (18, 20), pizza, {}, {}, (0, -10), True, ("food",))
+_reg("guitar", "Guitar", "grip", (24, 51), guitar, {}, {}, (0, -24), True, ("music",))
+_reg("bricks", "Building bricks", "bottom", (30, 23), bricks, {"count": 6}, {"count": "1..6 (animate to build up)"}, tags=("toy", "building"))
+_reg("document", "Document", "grip", (18, 24), document, {"stain": 0}, {"stain": "0/1 coffee ring"}, (0, -12), True, ("office", "clue"))
+_reg("campfire", "Campfire", "bottom", (34, 31), campfire, {"lit": 1}, {"lit": "0/1"}, tags=("nature", "light"), light="lit")
+_reg("alarm_clock", "Alarm clock", "bottom", (20, 22), alarm_clock, {"ring": 0}, {"ring": "0/1 shakes and rings"}, (0, -10), True, ("time", "house"))
+_reg("shopping_bag", "Shopping bag", "grip", (20, 24), shopping_bag, {}, {}, (0, 0), True, ("money",))
+_reg("suitcase", "Suitcase", "grip", (30, 28), suitcase, {}, {}, (0, 0), True, ("travel",))
+_reg("toolbox", "Toolbox", "bottom", (30, 21), toolbox, {}, {}, (0, -21), True, ("tools",))
+_reg("hammer", "Hammer", "grip", (15, 18), hammer, {}, {}, (0, 6), True, ("tools",))
+_reg("cake", "Birthday cake", "bottom", (30, 31), cake, {"lit": 1}, {"lit": "0/1 candles"}, tags=("party", "food"), light="lit")
+_reg("presentation_board", "Presentation board", "bottom", (44, 72), presentation_board, {"growth": 1}, {"growth": "0..1 bars"}, tags=("office", "diagram"))
+_reg("dog", "Dog", "bottom", (36, 27), dog, {"wag": 1}, {"wag": "0..1 tail"}, tags=("animal",))
+_reg("cat", "Cat", "bottom", (32, 26), cat, {}, {}, tags=("animal",))
+
+
 def prop_catalog() -> list[dict]:
     return [{"id": p.id, "name": p.name, "anchor": p.anchor, "size": p.size, "states": p.states,
              "defaults": p.defaults, "handheld": p.handheld, "tags": list(p.tags)} for p in PROPS.values()]

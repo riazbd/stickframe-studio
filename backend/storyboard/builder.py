@@ -691,6 +691,135 @@ def fill_void_places(scenes: list[dict], narration: dict[str, str] | None, templ
     return notes
 
 
+# Nouns that name the thing itself (not loose hints like "day" or "why"): when the line names one, the picture shows it.
+NAMED_PROPS = {
+    "balloon": "balloon", "seesaw": "seesaw", "see-saw": "seesaw", "ball": "ball", "football": "ball", "basketball": "ball",
+    "gift": "gift", "dumbbell": "dumbbell", "weights": "dumbbell", "trophy": "trophy", "medal": "trophy",
+    "microphone": "microphone", "mic": "microphone", "popcorn": "popcorn", "ticket": "ticket", "ladder": "ladder",
+    "plant": "plant", "houseplant": "plant", "envelope": "envelope", "letter": "envelope", "pen": "pen", "pencil": "pen",
+    "camera": "camera", "headphones": "headphones", "earbuds": "headphones", "briefcase": "briefcase", "bicycle": "bicycle",
+    "bike": "bicycle", "apple": "apple", "pizza": "pizza", "guitar": "guitar", "brick": "bricks", "building blocks": "bricks",
+    "resume": "document", "r\u00e9sum\u00e9": "document", "cv": "document", "contract": "document", "document": "document",
+    "report": "document", "paperwork": "document", "campfire": "campfire", "bonfire": "campfire", "alarm": "alarm_clock",
+    "alarm clock": "alarm_clock", "shopping bag": "shopping_bag", "suitcase": "suitcase", "luggage": "suitcase",
+    "toolbox": "toolbox", "hammer": "hammer", "cake": "cake", "presentation": "presentation_board", "whiteboard": "presentation_board",
+    "slides": "presentation_board", "dog": "dog", "puppy": "dog", "cat": "cat", "kitten": "cat",
+    "gym": "dumbbell", "workout": "dumbbell", "movie": "popcorn", "cinema": "popcorn", "soda": "cup",
+    "phone": "phone", "smartphone": "phone", "laptop": "laptop", "computer": "laptop", "textbook": "book", "notebook": "book",
+    "coffee": "cup", "mug": "cup", "cup": "cup", "tea": "cup", "clock": "clock", "wallet": "wallet", "credit card": "credit_card",
+    "cash": "cash", "coin": "coin", "piggy bank": "piggy_bank", "receipt": "receipt", "shopping cart": "shopping_cart",
+    "calculator": "calculator", "calendar": "calendar", "battery": "battery", "map": "map", "backpack": "backpack",
+    "candle": "candle", "tv": "tv", "television": "tv", "umbrella": "umbrella", "car": "car",
+    "lamp": "lamp", "flashlight": "flashlight", "mirror": "mirror", "bottle": "bottle", "scissors": "scissors",
+    "globe": "globe", "rocket": "rocket", "hourglass": "hourglass", "chart": "chart", "graph": "chart", "radio": "radio",
+}
+# a hand at the chin or in the air would push a held thing over the face (frames 2026-12-12: popcorn over a "think" face)
+HOLD_POSES = {"stand", "idle", "hold", "talk", "lean_in", "freeze", "cautious", "walk", "sit", "reach"}
+NAMED_HELD_SCALE = 1.15     # real size in the hand: a popcorn bucket at 1.25 hid the head in a close-up
+NAMED_FLOOR_SCALE = 1.2
+
+
+def _hands_free(c: dict) -> bool:
+    return (c.get("pose") or "stand") in HOLD_POSES
+
+
+def hand_loose_props(scenes: list[dict]) -> list[str]:
+    """Frames 2026-12-12: a ticket the size of a doormat lay on the floor at the frame edge. A hand-sized thing that
+    nobody picks up goes in the lead's free hand; when the hands are busy it keeps real size where it is."""
+    notes = []
+    for sc in scenes:
+        props = sc.get("props", []) or []
+        cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
+        lead = cast[0] if cast else None
+        touched = {str(e.get("target") or "") for e in sc.get("animation_events", []) or []} | \
+                  {str((e.get("params") or {}).get(k) or "") for e in sc.get("animation_events", []) or []
+                   for k in ("prop", "at", "object")}
+        for q in props:
+            pd = PROPS.get(q.get("prop_id"))
+            if pd is None or not pd.handheld or q.get("held_by") or q.get("y") is not None or q.get("ref") in touched \
+                    or q.get("layer", "main") != "main" or max(pd.size) > 32:
+                continue
+            held = {str(p.get("held_by") or "").split(".")[0] for p in props if p.get("held_by")}
+            if lead is not None and lead.get("ref") not in held and _hands_free(lead):
+                q["held_by"], q["x"] = f"{lead['ref']}.f", float(lead.get("x", 0.5))
+                q["scale"] = min(float(q.get("scale", 1.0) or 1.0), NAMED_HELD_SCALE)
+                if lead.get("pose") in ("stand", "idle"):
+                    lead["pose"] = "hold"
+                notes.append(f"{sc.get('scene_id')}: {q['prop_id']} on the floor -> in {lead['ref']}'s hand")
+            else:
+                q["scale"] = min(float(q.get("scale", 1.0) or 1.0), 0.8)  # a hand-sized thing on the floor stays hand-sized
+                q["x"] = min(0.85, max(0.15, float(q.get("x", 0.5))))
+    return notes
+
+
+NAMED_PROPS_MAX = 2         # added per scene: the things the line names, not a shop window
+SCENE_PROPS_MAX = 4
+
+
+def named_props(text: str) -> list[str]:
+    """Prop ids for the things a line names outright, in the order it names them, skipping negated ones."""
+    low = text.lower()
+    found = []
+    for word, pid in NAMED_PROPS.items():
+        if pid not in PROPS:
+            continue
+        for m in _word_re(word).finditer(low):
+            if NEGATION.search(low[:m.start()]):
+                continue
+            found.append((m.start(), pid))
+            break
+    out = []
+    for _, pid in sorted(found):
+        if pid not in out:
+            out.append(pid)
+    return out
+
+
+def show_named_props(scenes: list[dict], narration: dict[str, str] | None, ground_y: float) -> list[str]:
+    """Judge 2026-12-12: "the visuals fail to show the seesaw and the balloons", "the coffee stain on the résumé".
+    A thing the line names is in the picture: in the lead's free hand when it is hand-sized, else on the floor clear
+    of the people."""
+    narration = narration or {}
+    notes = []
+    for sc in scenes:
+        text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        if not text:
+            continue
+        props = sc.setdefault("props", [])
+        have = {q.get("prop_id") for q in props}
+        want = [pid for pid in named_props(text) if pid not in have][:NAMED_PROPS_MAX]
+        cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
+        lead = cast[0] if cast else None
+        for pid in want:
+            if len(props) >= SCENE_PROPS_MAX:
+                break
+            pd = PROPS[pid]
+            ref = f"named_{pid}"
+            held = {str(q.get("held_by") or "").split(".")[0] for q in props if q.get("held_by")}
+            q = {"ref": ref, "prop_id": pid, "visible": True, "layer": "main"}
+            if pd.handheld and lead is not None and lead.get("ref") not in held and _hands_free(lead) and max(pd.size) <= 32:
+                q.update(x=float(lead.get("x", 0.5)), held_by=f"{lead['ref']}.f", scale=min(NAMED_HELD_SCALE, explainer_scale(pid, held=True)))
+                if lead.get("pose") in ("stand", "idle"):
+                    lead["pose"] = "hold"
+            else:
+                # beside the person who speaks of it, inside the frame a close-up keeps, clear of the others
+                taken = [float(c.get("x", 0.5)) for c in cast] + [float(p.get("x", 0.5)) for p in props if not p.get("held_by")]
+                lx = float(lead.get("x", 0.5)) if lead is not None else 0.5
+                facing = -1 if lead is not None and lead.get("facing") == "left" else 1
+                spots = [lx + facing * d for d in (0.16, 0.24)] + [lx - facing * d for d in (0.16, 0.24)] + [0.5, 0.3, 0.7]
+                spots = [min(0.82, max(0.18, v)) for v in spots]
+                x = next((v for v in spots if all(abs(v - t) >= 0.1 for t in taken)),
+                         max(spots, key=lambda v: min([abs(v - t) for t in taken] or [1.0])))
+                q.update(x=round(x, 3), scale=0.8 if pd.handheld else min(NAMED_FLOOR_SCALE, explainer_scale(pid)))
+                if pd.anchor == "center":
+                    q["y"] = round(ground_y - 0.08, 3)
+            if pid == "document" and re.search(r"\b(?:coffee|stain|spill)", text.lower()):
+                q["state"] = {"stain": 1}
+            props.append(q)
+            notes.append(f"{sc.get('scene_id')}: line names {pid}; shown")
+    return notes
+
+
 PROP_SCALE_MAX = 1.3        # props are drawn at their real size next to the cast; a model's 2.0-2.5 drew a clock as
 PROP_SCALE_CAPS = {"clock": 1.15, "window": 1.25, "calendar": 1.1, "eye": 1.0, "tv": 1.2, "chart": 1.3}  # tall as a person
 
@@ -869,6 +998,25 @@ PROP_KEYWORDS = {
     # not "inches": "fingers inches away" drew a ruler on the floor (2026-12-12)
     "ruler": ["ruler", "yardstick", "measure"], "scissors": ["scissors", "snip", "trim"],
     "printer": ["printer", "printing", "print money"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
+    # judge 2026-12-12: the seesaw, the balloons, the coffee on the résumé, the gym and the movie theater were not shown
+    "balloon": ["balloon", "inflate", "inflating", "party"], "seesaw": ["seesaw", "see-saw", "teeter", "playground"],
+    "ball": ["ball", "soccer", "football", "basketball", "kick", "throw"], "gift": ["gift", "wrapped", "birthday present"],
+    "dumbbell": ["dumbbell", "gym", "workout", "exercise", "weights", "lifting", "fitness"],
+    "trophy": ["trophy", "award", "prize", "champion", "winner", "medal"],
+    "microphone": ["microphone", "mic", "speech", "podcast", "karaoke", "singing", "sing"],
+    "popcorn": ["popcorn", "movie", "cinema", "film"], "ticket": ["ticket", "admission", "concert"],
+    "ladder": ["ladder", "climb", "climbing"], "plant": ["plant", "houseplant", "garden", "seedling"],
+    "envelope": ["envelope", "letter", "mail", "mailbox"], "pen": ["pen", "pencil", "signature"],
+    "camera": ["camera", "photo", "picture", "selfie"], "headphones": ["headphones", "earbuds", "music", "playlist", "listening"],
+    "briefcase": ["briefcase", "interview", "commute", "job"], "bicycle": ["bicycle", "bike", "cycling"],
+    "apple": ["apple", "fruit", "snack"], "pizza": ["pizza", "dinner", "lunch", "hungry", "takeout"],
+    "guitar": ["guitar", "band", "song"], "bricks": ["brick", "building blocks", "blocks", "toy"],
+    "document": ["resume", "résumé", "cv", "document", "contract", "report", "application", "paperwork"],
+    "campfire": ["campfire", "camping", "bonfire"], "alarm_clock": ["alarm", "wake up", "woke up", "snooze"],
+    "shopping_bag": ["shopping bag", "bag"], "suitcase": ["suitcase", "luggage", "travel", "vacation", "packing"],
+    "toolbox": ["toolbox", "tools", "repair", "fixing"], "hammer": ["hammer", "nail"],
+    "cake": ["cake", "birthday", "dessert"], "presentation_board": ["presentation", "slides", "pitch", "whiteboard", "meeting"],
+    "dog": ["dog", "puppy"], "cat": ["cat", "kitten"],
     "question_mark": ["why", "what", "?"], "exclamation": ["!"],
 }
 VERB_ACTIONS = [
@@ -1449,6 +1597,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
                                and not str(t.get("text", "")).rstrip().endswith(("...", "\u2026")))]
     if not getattr(st.traits, "canvas_continuation", False):
         fill_void_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
+        hand_loose_props(scenes)  # the model's own props first: they get the free hand
+        show_named_props(scenes, narration, st.ground_y(fmt))
     cap_prop_sizes(scenes)
     hang_wall_props(scenes, st.ground_y(fmt))
     st.link_scenes(scenes, fmt)
