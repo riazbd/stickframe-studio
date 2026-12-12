@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import hashlib
 import re
 from functools import lru_cache
 
@@ -881,6 +882,18 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
         tod = st.traits.default_time_of_day
         if st.traits.lit:
             lights.append({"ref": "key", "kind": "point", "x": 0.2, "y": 0.25, "radius": 0.45, "intensity": 0.85, "color": "#ffd28a"})
+        if (i + int(hashlib.sha1(text.encode()).hexdigest()[:6], 16)) % 2:
+            # mirror the staging: a lead always on the left facing right made every scene the same picture
+            for c in chars:
+                c["x"] = round(1.0 - float(c.get("x", 0.5)), 3)
+                c["facing"] = {"left": "right", "right": "left"}.get(c.get("facing", "right"), c.get("facing"))
+            for pp in props:
+                if not pp.get("held_by"):
+                    pp["x"] = round(1.0 - float(pp.get("x", 0.5)), 3)
+            for ev in evs:
+                prm = ev.get("params") or {}
+                if isinstance(prm.get("x"), (int, float)):
+                    prm["x"] = round(1.0 - prm["x"], 3)
         scenes.append({"scene_id": f"scene_{i:03d}", "sequence": i, "duration": dur, "narration_segment_ids": [seg["id"]],
                        "visual_style": style_id, "summary": strip_tags(seg["text"])[:140], "main_action": action or "idle",
                        "background": {"template": bg, "time_of_day": tod}, "characters": chars, "props": props, "lights": lights,
