@@ -959,7 +959,9 @@ def lay_down_leads(scenes: list[dict], narration: dict[str, str], poses: set | N
     return notes
 
 
-THRILLER_POSES = ["cautious", "freeze", "crouch", "hide", "think", "step_back"]
+# judge 2026-12-12 (locker, lantern): "the same stiff pose, hand to head" in frame after frame. think and hide
+# both bring a hand to the face; a scared lead now moves through poses that keep the face clear
+THRILLER_POSES = ["cautious", "freeze", "lean_in", "crouch", "step_back"]
 FEAR_WORDS = re.compile(r"\b(?:afraid|scared|terrified|terror|panic\w*|scream\w*|fear|horrified|run for)\b")
 
 
@@ -1347,8 +1349,8 @@ SHORTS_FIGURE_H = 0.26      # standing figure height in stage units at scale 1 (
 SHORTS_POSES = {
     "neutral": ["talk", "think", "point"], "curious": ["lean_in", "think"], "happy": ["celebrate", "wave", "talk"],
     "excited": ["celebrate", "wave"], "sad": ["slump"], "exhausted": ["slump"], "tired": ["slump"],
-    "shocked": ["react", "step_back"], "surprised": ["react", "step_back"], "afraid": ["cower", "freeze"],
-    "scared": ["cower", "freeze"], "worried": ["freeze", "think"], "angry": ["determined", "point"],
+    "shocked": ["react", "step_back"], "surprised": ["react", "step_back"], "afraid": ["cautious", "freeze", "cower"],
+    "scared": ["cautious", "cower", "freeze"], "worried": ["freeze", "cautious", "lean_in"], "angry": ["determined", "point"],
     "determined": ["determined", "point"], "confused": ["shrug", "think"], "thinking": ["think"],
     "embarrassed": ["slump", "shrug"], "proud": ["celebrate", "determined"], "smug": ["shrug", "point"],
 }
@@ -1358,7 +1360,7 @@ BEAT_POSES = {
     "neutral": ["think", "lean_in", "shrug", "point", "talk"], "curious": ["think", "lean_in", "point"],
     "happy": ["celebrate", "talk", "point"], "excited": ["celebrate", "point", "talk"], "sad": ["slump", "think"],
     "exhausted": ["slump"], "tired": ["slump", "think"], "shocked": ["freeze", "cower"], "surprised": ["freeze", "lean_in"],
-    "afraid": ["cower", "freeze"], "scared": ["cower", "freeze"], "worried": ["think", "freeze", "cower"],
+    "afraid": ["freeze", "step_back", "cower"], "scared": ["freeze", "cower", "step_back"], "worried": ["lean_in", "freeze", "cower"],
     "angry": ["determined", "point"], "determined": ["determined", "point"], "confused": ["shrug", "think"],
     "thinking": ["think", "lean_in"], "embarrassed": ["shrug", "slump"], "proud": ["celebrate", "determined"],
     "smug": ["shrug", "lean_in"],
