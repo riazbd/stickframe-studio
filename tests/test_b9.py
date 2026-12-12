@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 
+import pytest
 import numpy as np
 
 from backend.animation.scene_runtime import SceneRuntime, drag_phases
@@ -215,3 +216,38 @@ def test_second_label_stays_for_the_whole_scene():
     sb = finish(build_rule_based(SCRIPTS["phone"], "B9", "short")["storyboard"], "B9", "short", "", "")["storyboard"]
     lab2 = [t for t in sb["scenes"][1]["texts"] if t["ref"] == "lab2"]
     assert lab2 and lab2[0].get("end") is None
+
+
+def test_spelled_numbers_are_written_as_numbers():
+    """The board labelled 'the ruler shortens to eleven inches' with 'shortens'; the number is the point."""
+    from backend.styles.b9.rule_layout import digits, keyword_label
+    assert keyword_label("Prices climb and the ruler shortens to eleven inches.", "ruler") == "11 inches"
+    assert keyword_label("Twenty five people saw it happen.", "x") == "25 people"
+    assert digits("It happens often, one at a time.") == "It happens often, one at a time."
+
+
+def test_board_labels_say_what_the_drawing_does():
+    """A price tag labelled 'shortens' (the line's longest word) now reads 'prices climb'; a measure in inches only
+    labels the ruler; '12-inch' is written as a number."""
+    from backend.styles.b9.rule_layout import drawn_word, keyword_label
+    line = "Prices climb and the ruler shortens to eleven inches."
+    assert drawn_word(line, "price_tag") == "prices climb"
+    assert keyword_label(line, "ruler", prop_id="ruler") == "11 inches"
+    assert keyword_label(line, "tag", prop_id="price_tag") != "11 inches"
+    assert keyword_label("A dollar bill rests beside a twelve‑inch ruler.", "ruler", prop_id="ruler") == "12 inch"
+
+
+def test_a_short_scene_finishes_its_label_before_the_cut():
+    """Each beat used to take the calmest pace that kept it on time, so a 4.3 s board drew the figure and object
+    slowly and its label was still being written at the cut (or never showed). Beats now share a faster floor pace
+    when that makes the whole scene fit."""
+    from backend.styles.kit import pen_schedule
+    st = get_style("B9")
+    sc = _scene()
+    sc["duration"] = 6.5
+    calm = pen_plan.build({**sc, "duration": 30.0}, st, "long")
+    if calm.plan.finish <= 6.5 - pen_plan.END_HOLD:
+        pytest.skip("the test scene fits at a calm pace")
+    sp = pen_plan.build(sc, st, "long")
+    assert sp.plan.overflow == 0 or sp.plan.finish < calm.plan.finish
+    assert pen_schedule.KMIN_STEPS[0] == 1.0

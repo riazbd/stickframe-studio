@@ -90,8 +90,28 @@ def _ladder(limit: float) -> list[float]:
     return ks
 
 
+KMIN_STEPS = (1.0, 1.25, 1.5, 1.8, 2.2, 2.6)
+SHORT_SCENE = 8.0  # seconds of drawing budget
+
+
 def schedule(owners: list[Owner], budget_end: float, blocked: list[tuple[float, float]] | None = None,
              seed: int = 0) -> Plan:
+    """Beat by beat at the slowest pace that keeps each beat on time (below). If that runs past the budget (the
+    last words of a short scene were still being written at the cut, or never appeared), every beat gets a higher
+    floor pace if that makes the whole scene fit; the earlier beats give up a little calm so the label is readable."""
+    plan = None
+    for kmin in KMIN_STEPS + (MAX_SPEEDUP,):
+        plan = _schedule_once(owners, budget_end, blocked, seed, kmin)
+        if plan.overflow <= 1e-6:
+            return plan
+    if budget_end < SHORT_SCENE:
+        return plan  # a few seconds: everything already moves fast, and the least overrun shows the most words
+    # a long scene that cannot fit anyway: only the crowded beat hurries, so the calm beats stay calm
+    return _schedule_once(owners, budget_end, blocked, seed, 1.0)
+
+
+def _schedule_once(owners: list[Owner], budget_end: float, blocked: list[tuple[float, float]] | None = None,
+                   seed: int = 0, kmin: float = 1.0) -> Plan:
     """Serial schedule, beat by beat. Each beat (owners with nearly the same onset) runs at the slowest pen speed that
     keeps it from running late into the next beat, so one tight passage does not rush the whole scene. Editor
     operations are hard walls: an owner is never cut in half by one; work that cannot fit before it is drawn after."""
@@ -115,7 +135,7 @@ def schedule(owners: list[Owner], budget_end: float, blocked: list[tuple[float, 
         hard = (nxt_block[0] - 0.05) if nxt_block else budget_end
         soft = min(hard, queue[0][0].onset + LAG) if queue else hard
         chosen, n, free = 1.0, 0, t
-        for k in _ladder(MAX_SPEEDUP):
+        for k in [kmin] + [k for k in _ladder(MAX_SPEEDUP) if k > kmin]:
             n, free = _segment(beat, t, k, hard if nxt_block else None, seed + seg * 101)
             chosen = k
             fits_soft = n == len(beat) and free <= soft + 1e-9

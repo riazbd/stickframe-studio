@@ -23,8 +23,33 @@ def short_headline(text: str, limit: int = 3) -> str:
     return " ".join(keep[:limit]).capitalize() if keep else ""
 
 
-_AMOUNT = re.compile(r"\$?\d[\d,.]*%?(?:\s+(?:days?|weeks?|months?|years?|percent|cents?|dollars?|million|billion|times))?",
-                     re.IGNORECASE)
+_AMOUNT = re.compile(r"\$?\d[\d,.]*%?(?:[\s\-\u2010\u2011]+(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|percent|cents?|dollars?|"
+                     r"million|billion|times|inch(?:es)?|feet|foot|miles?|pounds?|kilos?|people|items?)\b)?", re.IGNORECASE)
+_SPLIT = re.compile(r"[\s\-\u2010\u2011]+")
+
+
+def _amount(text: str) -> tuple[str, str] | None:
+    """(the amount as written on the board, its unit), with '12-inch' written '12 inch'."""
+    m = _AMOUNT.search(digits(strip_tags(text or "")))
+    if not m:
+        return None
+    parts = _SPLIT.split(m.group(0).strip(" .,"))
+    return " ".join(parts), (parts[-1].lower() if len(parts) > 1 else "")
+_UNITS = {"zero": 0, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+          "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+          "eighteen": 18, "nineteen": 19}
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_NUM_WORDS = re.compile(r"\b(?:(" + "|".join(_TENS) + r")(?:[ -](" + "|".join(k for k in _UNITS if k != "zero") + r"))?|("
+                        + "|".join(_UNITS) + r"))\b(?:\s+(hundred|thousand))?", re.IGNORECASE)
+
+
+def digits(text: str) -> str:
+    """'shortens to eleven inches' -> 'shortens to 11 inches', so a spelled number is written as one on the board."""
+    def sub(m: re.Match) -> str:
+        n = _TENS[m.group(1).lower()] + (_UNITS[m.group(2).lower()] if m.group(2) else 0) if m.group(1) else _UNITS[m.group(3).lower()]
+        n *= {"hundred": 100, "thousand": 1000}.get((m.group(4) or "").lower(), 1)
+        return str(n)
+    return _NUM_WORDS.sub(sub, text or "")
 
 
 _WEAK = {"looked", "looks", "seemed", "seems", "feels", "felt", "about", "would", "could", "should", "there", "these", "those", "because", "really", "never", "always", "other",
@@ -32,17 +57,29 @@ _WEAK = {"looked", "looks", "seemed", "seems", "feels", "felt", "about", "would"
          "something", "anything", "everything", "actually", "almost", "already", "maybe", "which", "whose", "share",
          "follow", "against", "along", "behind", "itself", "yourself", "through", "someone", "everyone", "anyone",
          "nowhere", "somewhere", "nothing", "today", "tomorrow"}
+_MOVE_VERBS = {"climb", "rise", "fall", "drop", "grow", "shrink", "soar", "crash", "double", "vanish", "melt", "jump",
+               "spike", "sink", "explode", "stretch", "shorten", "multiply", "disappear", "fade", "burn", "leak", "pile",
+               "stack", "triple", "halve", "plunge", "surge", "swell", "break", "split"}
+
+
+def _moves(word: str) -> bool:
+    return any(word in (v, v + "s", v + "es", v[:-1] + "es") for v in _MOVE_VERBS)
 _NEGATE = {"not", "no", "never", "isn't", "aren't", "wasn't", "don't", "doesn't", "didn't", "won't", "can't", "nothing"}
 
 
-def keyword_label(text: str, fallback: str, avoid: str = "") -> str:
+_UNIT_PROPS = {"inch": {"ruler"}, "inches": {"ruler"}, "feet": {"ruler"}, "foot": {"ruler"}}  # a measure labels its measure
+
+
+def keyword_label(text: str, fallback: str, avoid: str = "", prop_id: str | None = None) -> str:
     """The word worth writing beside a drawing: a number or amount from the narration, else its strongest word.
     The object's own name ("chart", "laptop") only labels what the drawing already shows, so it is the last resort.
     A word the narration denies ("it is not broken") is never written."""
     plain = strip_tags(text or "")
-    m = _AMOUNT.search(plain)
-    if m and m.group(0).strip(" .,") not in ("0", "1") and m.group(0).strip(" .,") != avoid:
-        return m.group(0).strip(" .,")[:18]
+    am = _amount(plain)
+    if am and prop_id and am[1] in _UNIT_PROPS and prop_id not in _UNIT_PROPS[am[1]]:
+        am = None  # "11 inches" under a price tag: the number belongs to the ruler
+    if am and am[0] not in ("0", "1") and am[0] != avoid:
+        return am[0][:18]
     raw = [w.strip(".,!?;:\"'()").lower() for w in plain.split()]
     words = []
     for i, w in enumerate(raw):
@@ -56,10 +93,22 @@ def keyword_label(text: str, fallback: str, avoid: str = "") -> str:
 def drawn_word(text: str, prop_id: str, avoid: str = "") -> str:
     """The narration's word that made the board draw this object ('price' under a price tag), else ''."""
     from ...storyboard.builder import PROP_KEYWORDS, _word_re  # local: the builder imports the styles
-    if _AMOUNT.search(strip_tags(text or "")):
+    am = _amount(text)
+    if am and not (am[1] in _UNIT_PROPS and prop_id not in _UNIT_PROPS[am[1]]):
         return ""  # a number or amount says more ("30 days")
     shown = set(PROPS[prop_id].name.lower().split()) | set(prop_id.split("_"))  # the drawing already says these
     low = (text or "").lower()
+    # "Prices climb" under a price tag: the drawing shows the thing, the label says what it does
+    raw = [w.strip(".,!?;:\"'()").lower() for w in strip_tags(text or "").split()]
+    names = shown | {w for w in PROP_KEYWORDS.get(prop_id, []) if " " not in w}
+    for i, w in enumerate(raw[:-1]):
+        nxt = raw[i + 1]
+        stem = w[:-2] if w.endswith("es") and w[:-2] in names else w[:-1] if w.endswith("s") and w[:-1] in names else w
+        if stem in names and nxt.isalpha() and 3 <= len(nxt) <= 9 and nxt not in STOP and nxt not in _WEAK \
+                and nxt not in names and _moves(nxt):
+            pair = f"{w} {nxt}"
+            if pair != avoid and len(pair) <= 18:
+                return pair
     for w in sorted(PROP_KEYWORDS.get(prop_id, []), key=len, reverse=True):
         if len(w) >= 4 and w != avoid and not set(w.split()) & shown and _word_re(w).search(low):
             return w[:18]
@@ -166,7 +215,7 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
             name = PROPS[prop_id].name.lower().split()[-1][:18]
             label = drawn_word(seg.get("text", ""), prop_id, avoid="" if first else prev_label) or \
                 keyword_label(seg.get("text", ""), name if first or prop_id != prev_prop else (f"smaller {name}" if smaller else f"more {name}s"),
-                              avoid="" if first else prev_label)
+                              avoid="" if first else prev_label, prop_id=prop_id)
             prev_label = label
             sc["texts"].append({"ref": "lab" if first else "lab2", "text": label, "role": "label", "x": sl["x"], "y": sl["label_y"],
                                 "start": round(min(d - 0.8, on + 1.0), 2)})

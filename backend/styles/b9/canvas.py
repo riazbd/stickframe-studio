@@ -17,6 +17,7 @@ from ...config.settings import FORMATS
 from . import motion_rules, pen_plan
 
 HIDE = ("prop_hide", "text_hide", "exit")
+PRESENTER_KEEP_UNDER = 7.0  # seconds: a shorter wiped scene keeps its presenter (redrawing them took ~2 s of it)
 
 
 def _hidden_at_end(scene: dict, ref: str) -> bool:
@@ -37,16 +38,23 @@ def _same(kind: str, a: dict, b: dict) -> bool:
     return a.get(key) == b.get(key)
 
 
-def carry(prev: dict, scene: dict, style, fmt: str) -> None:
+def carry(prev: dict, scene: dict, style, fmt: str, presenter_only: bool = False) -> None:
     """Copy prev's final ink into scene as predrawn elements. An element of the scene with the same ref and identity
     (character, object or words) is that element continuing on the canvas: the kept ink replaces it, and its events
-    still apply."""
+    still apply. presenter_only (a wiped board): keep only a figure that stands where it stood, so the pen spends the
+    short scene on the new explanation instead of redrawing the same person every other sentence."""
+    matched: set[str] = set()
     for kind in ("characters", "props", "texts"):
+        if presenter_only and kind != "characters":
+            continue
         mine = {x["ref"]: x for x in scene.get(kind, [])}
         for x in prev.get(kind, []):
             cur = mine.get(x["ref"])
-            if cur is not None and _same(kind, cur, x):
+            if cur is not None and _same(kind, cur, x) and (not presenter_only or (
+                    abs(float(cur.get("x", 0.5)) - float(x.get("x", 0.5))) < 0.05 and cur.get("facing") == x.get("facing")
+                    and x.get("visible", True) and cur.get("visible", True))):
                 scene[kind] = [y for y in scene[kind] if y is not cur]
+                matched.add(x["ref"])
     spec = FORMATS[fmt]
     W, H = spec.width, spec.height
     dur = float(prev.get("duration", 0) or 0)
@@ -59,7 +67,7 @@ def carry(prev: dict, scene: dict, style, fmt: str) -> None:
     carried: dict[str, list] = {"characters": [], "props": [], "texts": []}
     for c in prev.get("characters", []):
         st = chars.get(c["ref"])
-        if st is None or _hidden_at_end(prev, c["ref"]) or st.opacity < 0.5:
+        if st is None or _hidden_at_end(prev, c["ref"]) or st.opacity < 0.5 or (presenter_only and c["ref"] not in matched):
             continue
         exprs = [e for e in prev.get("animation_events", []) if e.get("target") == c["ref"]
                  and (e.get("action") == "expression" or "expression" in (e.get("params") or {}))]
@@ -69,7 +77,7 @@ def carry(prev: dict, scene: dict, style, fmt: str) -> None:
                    "expression": expr, "predrawn": True, "visible": True, "talking": False})
         taken.add(nc["ref"])
         carried["characters"].append(nc)
-    for p in prev.get("props", []):
+    for p in ([] if presenter_only else prev.get("props", [])):
         st = props.get(p["ref"])
         if st is None or _hidden_at_end(prev, p["ref"]) or st.opacity < 0.5 or p.get("held_by"):
             continue
@@ -78,7 +86,7 @@ def carry(prev: dict, scene: dict, style, fmt: str) -> None:
                     "rotation": st.rotation, "predrawn": True, "visible": True})
         taken.add(np_["ref"])
         carried["props"].append(np_)
-    for t in prev.get("texts", []):
+    for t in ([] if presenter_only else prev.get("texts", [])):
         st = texts.get(t["ref"])
         if st is None or _hidden_at_end(prev, t["ref"]) or st.opacity < 0.5:
             continue
@@ -96,8 +104,11 @@ def link_scenes(scenes: list[dict], style, fmt: str) -> None:
     for i, sc in enumerate(scenes):
         if not i or not (sc.get("background") or {}).get("continue_canvas"):
             for k in ("characters", "props", "texts"):  # a fresh canvas: nothing is kept, so draw everything
+                sc[k] = [x for x in sc.get(k, []) if not x.get("predrawn")]
                 for x in sc.get(k, []):
                     x["predrawn"] = False
+            if i and fmt == "short" and float(sc.get("duration") or 0) < PRESENTER_KEEP_UNDER:
+                carry(scenes[i - 1], sc, style, fmt, presenter_only=True)
             continue
         for k in ("characters", "props", "texts"):  # rebuilding: drop ink carried by an earlier pass
             sc[k] = [x for x in sc.get(k, []) if not x.get("predrawn")]

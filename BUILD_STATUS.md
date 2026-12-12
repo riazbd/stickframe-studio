@@ -541,3 +541,13 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   (22+ words) at the line break nearest the middle, repeatedly; the second half keeps the cast and already-shown
   objects, drops the on-screen text and gets its own beat and framing from the layout rules. Pen styles
   (canvas_continuation) are left alone. Scenes are renumbered. Tests: tests/test_scene_split.py. Frames checked.
+
+## 2026-12-12 Whiteboard labels and pen timing (RV 1.0.25)
+- Labels: spelled numbers are written as numbers ("eleven inches" -> "11 inches", "twelve-inch" -> "12 inch"); a
+  length only labels the ruler; a drawn thing that the line says moves gets "noun verb" ("prices climb") instead of
+  the line's longest word ("shortens"). Tests in tests/test_b9.py.
+- Pen timing: each beat took the calmest pace that kept it on time, so in a 4-5 s Shorts board the label was still
+  being written at the cut or never appeared. pen_schedule now raises a shared floor pace until the scene fits; a
+  scene under 8 s that can't fit takes the least overrun, a long one keeps the old per-beat behaviour.
+- A wiped board shorter than 7 s keeps its presenter where they stood (canvas.carry presenter_only) instead of
+  spending ~2 s redrawing the same figure every other sentence. Frames checked: labels readable before each cut.
