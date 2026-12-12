@@ -89,7 +89,8 @@ def thumbnail(project: dict, scenes: list[dict], title: str, out: Path) -> Path:
     """Story frame + style-consistent title treatment. Long-form: 1280x720. Short: 1080x1920 cover."""
     style = style_for(project)
     fmt = project["format"]
-    sc = scenes[0]
+    from ..animation.timeline import cast_seed_of
+    sc = {**scenes[0], "cast_seed": scenes[0].get("cast_seed") or cast_seed_of(scenes)}
     t = min(sc["duration"] - 0.05, 1.8)
     r = SceneRenderer({**sc, "texts": [x for x in sc.get("texts", []) if not x.get("ref", "").startswith("open_")]}, style, fmt,
                       out_w=FORMATS[fmt].width, draw_texts=False)

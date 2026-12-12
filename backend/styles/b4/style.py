@@ -61,8 +61,8 @@ class B4Style(StyleDefinition):
             out[cid] = {"id": cid, "style": "B4", **b, "geometry": {
                 "head_radius_frac": p.head_r, "spine_frac": p.spine, "upper_arm_frac": p.upper_arm, "forearm_frac": p.forearm,
                 "thigh_frac": p.thigh, "shin_frac": p.shin, "line_width_frac": character_system.LIMB_W,
-                "eyes": "tiny black ovals", "head": "plain round white, cel-shaded crescent",
-                "gloves": "compact rounded white glove, black outline, readable thumb, attached at wrist"},
+                "eyes": "almond eyes with coloured irises", "head": "skin-toned cartoon head with hair, cel-shaded",
+                "body": "full cartoon body with clothes; outfit dressed fresh for every video"},
                 "expressions": list(EXPRESSIONS), "poses": list(character_system.POSES), "version": 1}
         return out
 
@@ -79,10 +79,11 @@ class B4Style(StyleDefinition):
         return EXPRESSIONS
 
     def draw_character(self, cv: Canvas, st: CharacterState, ctx: RenderContext) -> None:
-        character_system.draw(cv, st, ctx.fmt, light_dir=ctx.scene.get("_key_light_dir", -1.0))
+        character_system.draw(cv, st, ctx.fmt, light_dir=ctx.scene.get("_key_light_dir", -1.0),
+                              cast_seed=ctx.scene.get("cast_seed"))
 
     def draw_grip(self, cv: Canvas, st: CharacterState, limb: str, ctx: RenderContext) -> None:
-        character_system.draw_grip(cv, st, limb, ctx.fmt)
+        character_system.draw_grip(cv, st, limb, ctx.fmt, cast_seed=ctx.scene.get("cast_seed"))
 
     # world ------------------------------------------------------------------------------
     def background_templates(self) -> list[str]:

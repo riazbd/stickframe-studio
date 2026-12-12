@@ -46,14 +46,25 @@ class Timeline:
                 "placements": [p.__dict__ for p in self.placements], "warnings": self.warnings}
 
 
+def cast_seed_of(scenes: list[dict]) -> str:
+    """One seed per video, from its own story: styles that dress their cast per video use it, so every scene of a
+    video shares one cast look and two different videos get different ones."""
+    import hashlib
+    text = "|".join(str(s.get("summary") or s.get("main_action") or s.get("scene_id") or "")
+                    for s in sorted(scenes, key=lambda s: s.get("sequence", 0)))
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def build_timeline(scenes: list[dict], segments: dict[str, dict], fmt_spec=None) -> Timeline:
     """segments: id -> {"duration": measured or None, "estimated_duration": float, "lead_pad": s, "gap_after": s}."""
     out: list[dict] = []
     placements: list[Placement] = []
     warnings: list[str] = []
     t = 0.0
+    seed = cast_seed_of(scenes)
     for i, sc0 in enumerate(sorted(scenes, key=lambda s: s["sequence"])):
         sc = copy.deepcopy(sc0)
+        sc.setdefault("cast_seed", seed)
         ids = sc.get("narration_segment_ids", [])
         local = FIRST_LEAD if i == 0 and ids else 0.0
         for k, sid in enumerate(ids):

@@ -280,28 +280,6 @@ def test_an_insert_keeps_a_lying_face_and_stage_words_draw_nothing():
     assert cr.HEAD_X_MARGIN - 0.01 <= cr._screen_x(0.2, out["focus_x"], out["zoom"]) <= 1 - cr.HEAD_X_MARGIN + 0.01
 
 
-def test_b4_eyes_and_gloves_read_at_phone_size():
-    """Eyes were dots and gloves were pebbles next to the big head at phone size."""
-    from backend.animation.state import FaceState
-    from backend.styles.b4 import character_system as cs
-
-    calls = []
-
-    class Spy:
-        def ellipse(self, cx, cy, rx, ry, **k):
-            calls.append((rx, ry, k.get("fill")))
-
-        def __getattr__(self, name):
-            return lambda *a, **k: None
-
-    r = 100.0
-    cs._face(Spy(), FaceState(), 0.0, 0.0, r, 0.0, 400.0, 1.0, 0.0, {})
-    eyes = [c for c in calls if c[2] == cs.CONTOUR]
-    assert len(eyes) == 2 and all(rx >= r * 0.08 and ry >= r * 0.12 for rx, ry, _ in eyes)
-    assert len([c for c in calls if c[2] == "#f4f1ea"]) == 2  # catch-lights
-    assert cs.GLOVE_R >= 0.04
-
-
 def test_every_b4_cut_changes_shot_size():
     """Judge: "near-identical framing". A cut inside a scene moves the camera by at least a quarter in scale, and no
     shot is a half-second sliver left over from the 3 s cap."""
