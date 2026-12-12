@@ -313,7 +313,50 @@ def _run_painters(pid, style_id, jobs, order, w, h, painted, errors, notes, stat
                                   "neurons": round(neurons, 1), "check": why}))
         remaining = left
     for j in remaining:
-        errors.append(j["group"]["key"])
+        if not _from_library(pid, style_id, j["group"], w, h, painted, notes):
+            errors.append(j["group"]["key"])
+
+
+# Paintings made after rooms were framed as sets (commit 65908e4): earlier ones often showed a corridor under a sky.
+LIBRARY_SINCE = "2026-12-12T10:30:00"
+
+
+def _from_library(pid: str, style_id: str, g: dict, w: int, h: int, painted: list, notes: list) -> bool:
+    """No painter could paint this place now (free quota spent, provider down): reuse a good painting of the same
+    place, or else of the same kind of place, made for another project in this style and orientation. The project's
+    own seed picks among several, so videos don't all share one picture. Returns whether one was used."""
+    want_portrait = h > w
+    best: list[tuple[int, Asset]] = []
+    with session_scope() as s:
+        rows = s.execute(select(Asset).where(Asset.kind == "painting", Asset.project_id != pid)).scalars().all()
+        for a in rows:
+            m = dict(a.meta or {})
+            if m.get("style_id") != style_id or not m.get("active", True) or m.get("library_from"):
+                continue
+            if a.created_at is None or a.created_at.isoformat() < LIBRARY_SINCE:
+                continue
+            if bool((m.get("height") or 0) > (m.get("width") or 0)) != want_portrait:
+                continue
+            if m.get("time_of_day") != g["time_of_day"] or m.get("template") != g["template"]:
+                continue
+            key = str(m.get("key") or "")
+            view = int(key.split("~")[1]) if "~" in key and key.split("~")[1].isdigit() else 0
+            score = 3 if key == g["key"] else (2 if key.split("@")[0] == g["key"].split("@")[0] else (1 if view == g["view"] else 0))
+            best.append((score, a))
+        if not best:
+            return False
+        top = max(sc for sc, _ in best)
+        cands = sorted((a for sc, a in best if sc == top), key=lambda a: a.id)
+        pick = cands[_seed(pid, g["key"], 0) % len(cands)]
+        src = from_root(pick.path)
+        pm = dict(pick.meta or {})
+    if not Path(src).exists():
+        return False
+    img = Image.open(src).convert("RGB")
+    painted.append(_save(pid, style_id, g, img, pm.get("painter") or "cloudflare",
+                         {"library_from": pick.id, "model": pm.get("model"), "prompt": pm.get("prompt")}))
+    notes.append(f"{g['key']}: reused a painting of {pm.get('location') or pm.get('template')} from the library")
+    return True
 
 
 # ----------------------------------------------------------------------------------------------- rendering

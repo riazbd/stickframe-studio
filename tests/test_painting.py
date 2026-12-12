@@ -342,3 +342,34 @@ def test_painter_settings_upgrade_puts_the_free_painter_first(project):
     assert cfg["modal_cap_usd_month"] == 26.0 and get_setting("painter")["rev"] == budget.SETTINGS_REV
     set_setting("painter", {**cfg, "order": ["modal", "cloudflare"]})  # the owner's later choice stands
     assert budget.settings()["order"] == ["modal", "cloudflare"]
+
+
+def test_a_place_no_painter_can_paint_reuses_a_library_painting(client, monkeypatch):
+    """Free quota spent: a place another project already has a good painting of reuses it, not the hand-built set."""
+    from backend.storyboard.builder import build_rule_based
+    from backend.story import workflow
+    monkeypatch.setattr(service, "LIBRARY_SINCE", "2000-01-01")
+    monkeypatch.setattr(modal_client, "configured", lambda: False)
+    monkeypatch.setattr(cloudflare_painter, "configured", lambda: True)
+    pids = []
+    for name in ("Library A", "Library B"):
+        pid = client.post("/api/projects", json={"name": name, "format": "short", "style_id": "B4", "settings": {}},
+                          headers=H).json()["id"]
+        workflow.save_storyboard(pid, build_rule_based(SCRIPTS["ice"], "B4", "short")["storyboard"], "test")
+        pids.append(pid)
+    a, b = pids
+    scenes = workflow.latest_storyboard(a)["storyboard"]["scenes"]
+    monkeypatch.setattr(cloudflare_painter, "paint", lambda prompt, seed, timeout=120.0: (Image.new("RGB", (576, 1024), (30, 160, 60)), 250.0))
+    first = service.paint_project(a, scenes, "B4", "short")
+    assert first["painted"] and not first["unpainted"]
+
+    def spent(prompt, seed, timeout=120.0):
+        raise RuntimeError("daily free allocation used up")
+    monkeypatch.setattr(cloudflare_painter, "paint", spent)
+    res = service.paint_project(b, workflow.latest_storyboard(b)["storyboard"]["scenes"], "B4", "short")
+    assert res["painted"] and not res["unpainted"]
+    assert all(p.get("library_from") for p in res["painted"])
+    assert any("library" in n for n in res["notes"])
+    # the reused picture is the project's own copy, and it renders
+    got = service.active_map(b)
+    assert got and all(p["path"].startswith("projects/" + b) or b in p["path"] for p in got.values())
