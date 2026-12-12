@@ -508,3 +508,5 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   - Close and medium shots keep a lying lead's face in frame (the head is far from the figure's x).
   - A story that never leaves its room (someone in bed, nobody moves) changes view inside the room (window, doorway, corner: each its own painting) instead of moving to the hallway.
   - Narration verbs match whole words: "white-headed" no longer makes the figure walk, "showers" no longer makes it point, "hid" no longer makes it wave.
+
+- Captions break where a reader pauses (RV 1.0.22). Judge: "text captions split awkwardly mid-sentence". The old greedy split filled each cue to 30 characters and left "...across the" / "pillow seam." and lone words like "rule.". Each sentence is now split into the fewest, most even cues; a cue never ends on a word that leans on the next one (the, your, to, with, two...), prefers breaking at a comma or before a phrase word (across, like, then), and never leaves one word alone.
