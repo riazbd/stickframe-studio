@@ -2,8 +2,8 @@
 
 StickFrame's QC checks the technical side (audio, sync, black frames). This checks what a viewer feels:
 does the picture show what the voice says, does it change often, is anything broken or confusing.
-The model's answer is untrusted data: parsed as JSON and clamped. If the judge is unavailable the video is
-not blocked (the channel keeps publishing), but the verdict is recorded as "unjudged".
+The model's answer is untrusted data: parsed as JSON and clamped. If the judge is unavailable the verdict is
+"unjudged" and the video is held back (2026-12-12: nothing unchecked reaches the channel).
 """
 from __future__ import annotations
 
@@ -24,7 +24,9 @@ from backend.rendering.encoder import ffmpeg
 MODELS = ["gemini-3.5-flash", "gemini-3.1-flash-lite", "gemma-4-31b-it"]  # Gemini API free tier, tried in order
 # OpenRouter models priced at exactly 0 that take images (checked against /models before each use: never paid)
 OPENROUTER_MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free", "meta/muse-ember-1.1:free"]
-PASS_SCORE = 5.0  # 10 = top 1% of Shorts; below 5 the video is weak enough to hurt the channel
+PASS_SCORE = 6.5  # 10 = top 1% of Shorts. 5.0 let the vent video out (2026-12-12): the owner was ashamed of it
+PASS_EACH = 6.0   # and no single score may be weak: a floating figure or a muddled story sinks a video by itself
+KEYS = ("hook", "match", "variety", "clarity", "grounded", "people", "places", "story", "overall")
 N_FRAMES = 12
 
 PROMPT = """You are a strict YouTube {kind} editor. Above is a 3x4 grid of frames, in order, each the finished picture of a scene just before its cut, from a {dur:.0f}-second
@@ -36,9 +38,19 @@ Judge as a viewer scrolling on a phone. Score each 1-10 (10 = top 1% of Shorts):
 - match: do the pictures show what the narration talks about (key objects/actions visible)?
 - variety: does the picture change enough across frames (new scenes, props, actions), or is it the same shot?
 - clarity: is everything readable on a phone, nothing broken, no random/confusing shapes, no overlapping text?
-- overall: would this get watched to the end?
-Return JSON only: {{"hook":n,"match":n,"variety":n,"clarity":n,"overall":n,
-"problems":["short concrete problems, max 5"],"fixes":["concrete storyboard/script changes that would fix them, max 5"]}}"""
+- grounded: do people stand, sit and walk ON the floor or ground (not floating in the air, not standing on furniture,
+  not too big or small for the room), and do objects sit where they belong (a window in a wall, a lamp on the floor
+  or a table, nothing hanging in mid-air)? One floating person or object is a 3.
+- people: do faces, hands, arms, legs and bodies look natural and well drawn, with expressions and poses that fit
+  the moment? Missing people in a scene that talks about someone, twisted limbs, blank faces or the same stiff pose
+  everywhere score low.
+- places: does each place look real and fit what the voice says (a bathroom when it says bathroom), and does the
+  story stay in the place it is set in instead of jumping between unrelated rooms and streets?
+- story: does the narration tell one clear story in plain words that a normal viewer follows and would retell? Lines
+  that sound deep but say nothing, a lecture dropped into a story, or a twist with no set-up score low.
+- overall: would this get watched to the end, and would the channel's owner be proud to post it?
+Return JSON only: {{"hook":n,"match":n,"variety":n,"clarity":n,"grounded":n,"people":n,"places":n,"story":n,"overall":n,
+"problems":["short concrete problems, max 6"],"fixes":["concrete storyboard/script changes that would fix them, max 5"]}}"""
 
 
 SETTLE = 0.35  # seconds before a cut: the scene's picture is finished (pens done, figures in place)
@@ -95,21 +107,22 @@ def _frames(video: Path, duration: float) -> bytes:
 
 def _clamp(d: dict) -> dict:
     out = {}
-    for k in ("hook", "match", "variety", "clarity", "overall"):
+    for k in KEYS:
         try:
             out[k] = max(1.0, min(10.0, float(d.get(k, 0))))
         except (TypeError, ValueError):
             out[k] = 1.0
-    out["problems"] = [str(p)[:200] for p in (d.get("problems") or [])][:5]
+    out["problems"] = [str(p)[:200] for p in (d.get("problems") or [])][:6]
     out["fixes"] = [str(p)[:200] for p in (d.get("fixes") or [])][:5]
     return out
 
 
 def _score(d: dict, model: str) -> dict:
     s = _clamp(d)
-    score = round(0.15 * s["hook"] + 0.3 * s["match"] + 0.2 * s["variety"] + 0.15 * s["clarity"] + 0.2 * s["overall"], 2)
-    low = min(s["match"], s["clarity"])
-    s.update(score=score, model=model, verdict="pass" if score >= PASS_SCORE and low >= 4 else "fail")
+    score = round(0.08 * s["hook"] + 0.14 * s["match"] + 0.08 * s["variety"] + 0.08 * s["clarity"] + 0.12 * s["grounded"]
+                  + 0.1 * s["people"] + 0.08 * s["places"] + 0.14 * s["story"] + 0.18 * s["overall"], 2)
+    low = min(s[k] for k in KEYS)
+    s.update(score=score, model=model, verdict="pass" if score >= PASS_SCORE and low >= PASS_EACH else "fail")
     return s
 
 

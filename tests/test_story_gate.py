@@ -1,0 +1,36 @@
+"""2026-12-12: a muddled ghost story with a floating figure passed at 5/10 and was scheduled. The owner was ashamed of it."""
+from agency import judge, story_check
+
+VENT = {"segments": [{"text": "Three a.m., you lean to the vent and whisper."},
+                     {"text": "Your breath rides invisible ripples into darkness."},
+                     {"text": "The vent's metal amplifies frequencies below 200 hertz, turning whispers into roars."}]}
+
+
+def test_a_muddled_script_fails_the_story_check_and_the_next_draft_hears_why():
+    def ask(prompt, max_tokens):
+        assert "invisible ripples" in prompt and "plain spoken words" in prompt
+        return {"sense": 4, "plain": 3, "one_story": 3, "payoff": 4, "hook": 7, "believable": 3,
+                "problems": ["physics lecture in a ghost story"], "fixes": ["cut the hertz line"]}
+    v = story_check.review(ask, VENT, "survival rules", "short")
+    assert v["verdict"] == "fail"
+    notes = story_check.notes_for_rewrite("keep it spooky", v)
+    assert notes.startswith("keep it spooky") and "physics lecture" in notes and "plain spoken words" in notes
+
+
+def test_a_clear_script_passes_and_a_silent_model_is_not_a_pass():
+    v = story_check.review(lambda p, m: {k: 8 for k in story_check.KEYS}, VENT, "t")
+    assert v["verdict"] == "pass" and v["score"] == 8
+    def boom(p, m):
+        raise RuntimeError("no free model")
+    assert story_check.review(boom, VENT, "t")["verdict"] == "unchecked"
+    assert story_check.review(lambda p, m: {k: 6.5 for k in story_check.KEYS}, VENT, "t")["verdict"] == "fail"
+    assert story_check.review(lambda p, m: {**{k: 9 for k in story_check.KEYS}, "plain": 5}, VENT, "t")["verdict"] == "fail"
+
+
+def test_the_visual_judge_fails_a_floating_figure_even_when_the_rest_is_fine():
+    good = {k: 8 for k in judge.KEYS}
+    assert judge._score(good, "m")["verdict"] == "pass"
+    assert judge._score({**good, "grounded": 3}, "m")["verdict"] == "fail"
+    assert judge._score({**good, "story": 5}, "m")["verdict"] == "fail"
+    # the vent video's own scores (hook 5, match 6, variety 6, clarity 4, overall 5) no longer pass
+    assert judge._score({"hook": 5, "match": 6, "variety": 6, "clarity": 4, "overall": 5}, "m")["verdict"] == "fail"

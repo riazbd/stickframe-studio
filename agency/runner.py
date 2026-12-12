@@ -187,7 +187,12 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     verdict = judge.judge(Path(out["video"]), script_text, float(out.get("duration") or 0), keep_sheet=storage.sheet_path(vid),
                           fmt=fmt)
     db.update_video(vid, experiment={"niche": niche["id"], "style": niche["style"], "duration": out.get("duration"),
-                                     "lessons": len(db.kv_get("lessons", []) or []), "judge": verdict, "plan": plan})
+                                     "lessons": len(db.kv_get("lessons", []) or []), "judge": verdict, "plan": plan,
+                                     "story": getattr(f, "story", None)})
+    if verdict.get("verdict") == "unjudged":  # nothing unchecked reaches the channel
+        db.update_video(vid, status="rejected", error="held: the visual judge could not run (" + str(verdict.get("reason", ""))[:300] + ")")
+        db.log("produce", f"{vid} held back: the visual judge could not run: {title}")
+        return None
     if verdict.get("verdict") == "fail":
         db.update_video(vid, status="rejected", error="judge: " + "; ".join(verdict.get("problems") or [])[:900])
         fixes = (db.kv_get("judge_fixes", []) or []) + [f"[{niche['id']}] {x}" for x in verdict.get("fixes") or []]

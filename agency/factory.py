@@ -17,7 +17,7 @@ import httpx
 
 from backend.core.paths import resolve_inside
 
-from . import playbook
+from . import playbook, story_check
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = Path(os.environ.get("STICKFRAME_WORKDIR") or ROOT)  # where StickFrame writes renders (relative paths resolve here)
@@ -168,6 +168,7 @@ class Factory:
                 plan: dict | None = None) -> dict:
         lng = fmt == "long"
         plan = plan or {}
+        self.story = None
         settings = {"topic": niche["topic"], "pillar": niche["pillar"], "audience": niche["audience"], "language": "en",
                     # models write under the asked length: asking for 52-62 s, then growing a short draft, lands at 45-60 s
                     "min_s": playbook.LONG["ask_min_s"] if lng else plan.get("min_s", 52),
@@ -219,11 +220,24 @@ class Factory:
                 if fallback is None or words > script_words(fallback["doc"]):
                     fallback = cand
                 continue
+            # 2026-12-12: a script that made no sense went out; every script now has to pass a story check first
+            verdict = story_check.review(self.ask_json, cand["doc"], niche.get("topic", ""), fmt)
+            if verdict["verdict"] == "unchecked":
+                log(f"script attempt {attempt + 1}: story check could not run ({verdict.get('reason', '')[:120]})")
+                continue
+            if verdict["verdict"] != "pass":
+                log(f"script attempt {attempt + 1} failed the story check ({verdict['score']}): "
+                    + "; ".join(verdict.get("problems") or [])[:300])
+                notes = story_check.notes_for_rewrite(notes, verdict)
+                self._ok(self.c.patch(f"/projects/{pid}", json={"settings": {"notes": notes[:4000]}}))
+                continue
+            log(f"script attempt {attempt + 1} passed the story check ({verdict['score']})")
+            self.story = verdict
             sc = cand
             break
-        sc = sc or fallback
         if sc is None:
-            raise FactoryError("no usable script after 4 attempts")
+            # a short or unchecked draft no longer goes out: a weak story costs the channel more than a missed slot
+            raise FactoryError("no script passed the story check after 4 attempts")
         self.post(f"/projects/{pid}/script/{sc['id']}/approve")
         log(f"script: {script_words(sc['doc'])} words")
 
