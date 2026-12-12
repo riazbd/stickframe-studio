@@ -85,12 +85,14 @@ WEAR_COLOURS = {"yellow": "#e8b933", "mustard": "#c99a2e", "gold": "#d4a72c", "o
                 "blue": "#3567b8", "navy": "#25365c", "teal": "#2a8a8a", "turquoise": "#2fb3b3", "green": "#3f8a4f",
                 "olive": "#6b6b35", "brown": "#7a5233", "tan": "#c2a37a", "beige": "#cdb994", "khaki": "#b5a46e",
                 "white": "#ecebe6", "cream": "#ece2c6", "grey": "#80868f", "gray": "#80868f", "silver": "#a9aeb5",
-                "black": "#232327", "dark": "#2a2c33"}
+                "black": "#232327", "dark": "#2a2c33", "plaid": "#9a3b34", "tartan": "#8a3a32", "checked": "#9a3b34",
+                "striped": "#5a78a8", "denim": "#3d5a80"}
 WEAR_TOPS = [(("raincoat", "trench", "overcoat", "parka", "coat", "cloak", "poncho"), "coat"),
              (("jacket", "windbreaker", "bomber"), "jacket"), (("hoodie", "hooded", "sweatshirt"), "hoodie"),
              (("suit", "blazer", "tuxedo"), "blazer"), (("sweater", "jumper", "cardigan"), "sweater"),
-             (("uniform",), "uniform"), (("t-shirt", "tshirt", "tee"), "tshirt"), (("shirt", "blouse", "top", "dress"), "longsleeve")]
-WEAR_BOTTOMS = {"jeans": "pants", "pants": "pants", "trousers": "pants", "slacks": "pants", "shorts": "shorts",
+             (("uniform", "scrubs", "overalls"), "uniform"), (("pajamas", "pyjamas", "pjs", "nightgown", "nightshirt",
+              "robe", "bathrobe", "flannel"), "longsleeve"), (("t-shirt", "tshirt", "tee"), "tshirt"), (("shirt", "blouse", "top", "dress"), "longsleeve")]
+WEAR_BOTTOMS = {"pajamas": "pants", "pyjamas": "pants", "pjs": "pants", "jeans": "pants", "pants": "pants", "trousers": "pants", "slacks": "pants", "shorts": "shorts",
                 "skirt": "skirt", "dress": "skirt"}
 
 
@@ -109,10 +111,14 @@ def _apply_wears(look: toon.Look, wears: str) -> toon.Look:
             colour = WEAR_COLOURS[w]
             continue
         top = next((style for names, style in WEAR_TOPS if w in names), None)
-        if top and "top" not in ch:
+        if top and "top_style" not in ch:
             ch["top_style"] = top
             if colour:
                 ch["top"] = colour
+            if w in WEAR_BOTTOMS and "bottom_style" not in ch:  # "plaid pajamas": the trousers match the top
+                ch["bottom_style"] = WEAR_BOTTOMS[w]
+                if colour:
+                    ch["bottom"] = colour
             if w == "dress":
                 ch["bottom_style"] = "skirt"
                 if colour:

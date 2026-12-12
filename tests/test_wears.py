@@ -28,3 +28,9 @@ def test_wears_is_optional_and_trimmed():
     assert CharacterPlacement(ref="a", character_id="rowan").wears == ""
     assert CharacterPlacement(ref="a", character_id="rowan", wears=" red hoodie ").wears == "red hoodie"
     assert CharacterPlacement(ref="a", character_id="rowan", wears=None).wears == ""
+
+
+def test_plaid_pajamas_dress_top_and_bottom():
+    from backend.styles.cartoon.character_system import look_for, WEAR_COLOURS
+    lk = look_for("host", "s1", "plaid pajamas")
+    assert lk.top_style == "longsleeve" and lk.top == WEAR_COLOURS["plaid"] and lk.bottom == WEAR_COLOURS["plaid"]
