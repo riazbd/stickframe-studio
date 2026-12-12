@@ -34,11 +34,81 @@ KERNEL_SLUG = "stickframe-painter"
 POLL_S = 20
 MAX_WAIT_S = 45 * 60
 MAX_JOBS = 24
+QUEUE_LIMIT_S = 10 * 60  # still waiting for a GPU after this long: give the batch to the next painter
+LOCK_PATH = "/tmp/stickframe-kaggle.lock"  # one batch at a time: every batch reuses the same private notebook
 
 # Filled in by the model choice (see docs/AGENCY_PLAN.md decisions log). The script reads JOBS (base64 JSON) and writes
 # /kaggle/working/<name>.png for each job, plus /kaggle/working/result.json with timings.
-MODEL_ID = ""
-KERNEL_TEMPLATE = ""
+# Model choice (2026-12-12, after the probe: 2x Tesla T4 15 GB, 31 GB RAM, torch 2.11, diffusers 0.42): SDXL base 1.0
+# (CreativeML Open RAIL++-M, ungated) with ByteDance's SDXL-Lightning 8-step UNet (same licence) and the fp16-safe SDXL
+# VAE (MIT). Qwen-Image-2.1, which Modal runs, needs bf16 and ~30 GB, which a T4 cannot do at a useful speed.
+# One pipeline per GPU, half the jobs each; pictures are made near one megapixel at the asked shape, then resized.
+MODEL_ID = "stabilityai/stable-diffusion-xl-base-1.0 + ByteDance/SDXL-Lightning (8-step UNet)"
+KERNEL_TEMPLATE = r'''
+import base64, json, math, os, threading, time, traceback
+t_start = time.time()
+JOBS = json.loads(base64.b64decode("@@JOBS_B64@@").decode())
+out = {"seconds": {}, "errors": {}, "model": "sdxl-base-1.0+lightning-8step"}
+try:
+    import torch
+    from diffusers import AutoencoderKL, EulerDiscreteScheduler, StableDiffusionXLPipeline, UNet2DConditionModel
+    from huggingface_hub import hf_hub_download
+    from safetensors.torch import load_file
+    from PIL import Image
+    n_gpu = max(1, torch.cuda.device_count())
+    BASE = "stabilityai/stable-diffusion-xl-base-1.0"
+    # The full Lightning UNet (not the LoRA): no PEFT needed, and it is the better of ByteDance's two releases.
+    unet_sd = load_file(hf_hub_download("ByteDance/SDXL-Lightning", "sdxl_lightning_8step_unet.safetensors"))
+    unet_cfg = UNet2DConditionModel.load_config(BASE, subfolder="unet")
+    pipes = []
+    for g in range(n_gpu):
+        unet = UNet2DConditionModel.from_config(unet_cfg)
+        unet.load_state_dict(unet_sd)
+        unet = unet.to(torch.float16)
+        vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=torch.float16)
+        p = StableDiffusionXLPipeline.from_pretrained(BASE, unet=unet, vae=vae, torch_dtype=torch.float16,
+                                                      variant="fp16", use_safetensors=True)
+        p.scheduler = EulerDiscreteScheduler.from_config(p.scheduler.config, timestep_spacing="trailing")
+        p.set_progress_bar_config(disable=True)
+        pipes.append(p.to(f"cuda:{g}"))
+    del unet_sd
+    out["load_s"] = round(time.time() - t_start, 1)
+
+    def size_for(w, h):
+        ar = w / h
+        gw = int(round(math.sqrt(1024 * 1024 * ar) / 64) * 64)
+        gh = int(round(math.sqrt(1024 * 1024 / ar) / 64) * 64)
+        return max(512, min(1536, gw)), max(512, min(1536, gh))
+
+    def work(g):
+        p = pipes[g]
+        for i, j in enumerate(JOBS):
+            if i % n_gpu != g:
+                continue
+            t0 = time.time()
+            try:
+                gw, gh = size_for(j["width"], j["height"])
+                gen = torch.Generator(f"cuda:{g}").manual_seed(int(j["seed"]))
+                img = p(prompt=j["prompt"], width=gw, height=gh, num_inference_steps=8, guidance_scale=0.0,
+                        generator=gen).images[0]
+                if (gw, gh) != (j["width"], j["height"]):
+                    img = img.resize((j["width"], j["height"]), Image.LANCZOS)
+                img.save(f"/kaggle/working/{j['name']}.png")
+                out["seconds"][j["name"]] = round(time.time() - t0, 2)
+            except Exception as e:
+                out["errors"][j["name"]] = str(e)[:300]
+
+    ths = [threading.Thread(target=work, args=(g,)) for g in range(n_gpu)]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join()
+except Exception:
+    out["fatal"] = traceback.format_exc()[-2000:]
+out["wall_s"] = round(time.time() - t_start, 1)
+json.dump(out, open("/kaggle/working/result.json", "w"))
+print(json.dumps(out)[:3000])
+'''
 
 
 class PainterUnavailable(Exception):
@@ -88,10 +158,36 @@ def _headers() -> dict:
     return {"Authorization": f"Bearer {c[1]}"}
 
 
+SDXL_STYLE = ("flat 2D animated series background painting, clean shapes, broad flat colours with soft gradients, "
+              "thin coloured outlines, light cel shading, eye-level wide shot, empty unoccupied scene")
+
+
+def condense(prompt: str) -> str:
+    """SDXL reads only the first 77 tokens of a prompt, so the long paint-kit prompt is reordered: the place and the
+    light first, then the mood, then a short version of the style lock."""
+    p = str(prompt)
+    m = re.search(r"Scene:\s*(.+?)\.(?:\s|$)", p)
+    scene = m.group(1).strip() if m else p[:300]
+    mood = re.search(r"Mood:\s*([^.]+)\.", p)
+    bits = [scene]
+    low = scene.lower()
+    # SDXL warms every room to sunset unless the light is named plainly.
+    if "night" in low:
+        bits.append("deep blue night palette, dark night sky in any window")
+    elif "dusk" in low or "sunset" in low:
+        bits.append("golden low sun, long shadows")
+    elif "dawn" in low:
+        bits.append("pale dawn light")
+    if mood:
+        bits.append(mood.group(1).strip() + " mood")
+    bits.append(SDXL_STYLE)
+    return ", ".join(bits)[:1200]
+
+
 def build_source(jobs: list[dict]) -> str:
     clean = []
     for i, j in enumerate(jobs[:MAX_JOBS]):
-        clean.append({"name": f"img{i:02d}", "prompt": str(j["prompt"])[:2000],
+        clean.append({"name": f"img{i:02d}", "prompt": condense(j["prompt"]),
                       "width": max(256, min(2048, int(j["width"]) // 16 * 16)),
                       "height": max(256, min(2048, int(j["height"]) // 16 * 16)),
                       "seed": int(j.get("seed", 0)) % (2 ** 31)})
@@ -174,15 +270,20 @@ def paint(jobs: list[dict]) -> dict:
     is None (the caller falls back for that place)."""
     if not available():
         raise PainterUnavailable("Kaggle painter is paused (weekly GPU quota) or not set up.")
-    t0 = time.time()
-    with httpx.Client() as c:
+    import fcntl
+    with open(LOCK_PATH, "w") as lock, httpx.Client() as c:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        t0 = time.time()
         _push(build_source(jobs), c)
         time.sleep(POLL_S)
-        st = "queued"
+        st, started = "queued", False
         while time.time() - t0 < MAX_WAIT_S:
             st = _status(c)
             if st in ("complete", "error", "cancelacknowledged", "cancelrequested"):
                 break
+            started = started or st == "running"
+            if not started and time.time() - t0 > QUEUE_LIMIT_S:
+                raise PainterUnavailable(f"Kaggle had no free GPU for {QUEUE_LIMIT_S // 60} minutes.")
             time.sleep(POLL_S)
         if st != "complete":
             raise PainterUnavailable(f"Kaggle job ended as '{st}' after {time.time() - t0:.0f} s.")
@@ -199,7 +300,7 @@ def paint(jobs: list[dict]) -> dict:
                 ok = False
         images.append({"png": b, "seconds": (meta.get("seconds") or {}).get(f"img{i:02d}")} if ok else None)
     return {"images": images, "model": MODEL_ID, "gpu": "Kaggle T4", "wall_s": round(time.time() - t0, 1),
-            "load_s": meta.get("load_s")}
+            "load_s": meta.get("load_s"), "errors": meta.get("errors") or {}, "fatal": meta.get("fatal")}
 
 
 # ---------------------------------------------------------------- probe: what the Kaggle machine offers

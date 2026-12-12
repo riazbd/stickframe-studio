@@ -4,8 +4,9 @@ A painting belongs to a project and a *place key*: (location or background templ
 that place shares the picture, so a location looks the same in every shot. A place painted for one time of day is
 used as the reference for its other times of day (Modal only), keeping the layout.
 
-Painter order (best first, chosen by the 2026-12-11 bake-off): Modal MiniMax-H3-Image while its monthly share lasts ->
-Modal Qwen-Image-2.1 Lightning (budget-guarded) -> Cloudflare flux-1-schnell (free neurons) -> none, in which case the style's procedural background renders as before. Scenes can opt out with background.paint = false.
+Painter order (settings; default since 2026-12-12): Kaggle SDXL-Lightning on the owner's free weekly GPU hours ->
+Cloudflare flux-1-schnell (free neurons) -> Modal (budget-guarded) -> the painting library -> the hand-built set. Scenes
+can opt out with background.paint = false.
 """
 from __future__ import annotations
 
@@ -25,13 +26,15 @@ from ..database.models import Asset, AssetLicense
 from ..database.repo import log_activity
 from ..rendering.mood import scene_look
 from ..styles.registry import canonical, get_style
-from . import budget, cloudflare_painter, modal_app, modal_client, picture_check, scene_fit
+from . import budget, cloudflare_painter, kaggle_painter, modal_app, modal_client, picture_check, scene_fit
 
 log = get_logger("stickframe.painter")
 
 PORTRAIT = (1152, 2048)
 LANDSCAPE = (2048, 1152)
 LICENSES = {
+    "kaggle": ("Generated on the owner's free Kaggle GPU with Stable Diffusion XL base 1.0 and ByteDance SDXL-Lightning "
+               "(CreativeML Open RAIL++-M licence)", "https://huggingface.co/ByteDance/SDXL-Lightning"),
     "modal": ("Generated on the owner's Modal account (MiniMax-H3-Image or Qwen-Image-2.1; see the painting's model)",
               "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image"),
     "cloudflare": ("Generated with FLUX.1 [schnell] on Cloudflare Workers AI (Apache-2.0 model licence)",
@@ -204,7 +207,7 @@ def paint_project(pid: str, scenes: list[dict], style_id: str, fmt: str, keys: l
     attempts: dict[str, int] = {}
     for p in list_paintings(pid):
         attempts[p["key"]] = attempts.get(p["key"], 0) + 1
-    order = [p for p in cfg.get("order", ["modal", "cloudflare"]) if p in ("modal", "cloudflare")]
+    order = [p for p in cfg.get("order", list(budget.DEFAULT_ORDER)) if p in budget.PAINTERS]
     painted, errors, notes = [], [], []
     stats = {"rejected": 0}
 
@@ -273,49 +276,107 @@ def _modal_rounds(pid, style_id, remaining, model, cl, w, h, painted, notes, sta
     return remaining
 
 
-def _run_painters(pid, style_id, jobs, order, w, h, painted, errors, notes, stats, progress, allow_cloudflare_refs,
-                  models=("qwen",)):
-    remaining = list(jobs)
-    if "modal" in order and remaining and modal_client.configured():
+def _kaggle_rounds(pid, style_id, remaining, w, h, painted, notes, stats, progress):
+    """Paint on Kaggle in batches of up to MAX_JOBS (one model load per batch). Pictures the inspector rejects, and
+    whatever Kaggle could not paint, go to the next painter. Words only: Kaggle gets no reference picture."""
+    left = []
+    for b0 in range(0, len(remaining), kaggle_painter.MAX_JOBS):
+        chunk = remaining[b0:b0 + kaggle_painter.MAX_JOBS]
+        if progress:
+            progress(0.1 + 0.4 * b0 / max(1, len(remaining)), f"Painting {len(chunk)} view(s) on Kaggle")
         try:
-            cl = modal_client.client()
-            for model in models:
-                try:
-                    remaining = _modal_rounds(pid, style_id, remaining, model, cl, w, h, painted, notes, stats, progress)
-                except modal_client.PainterUnavailable as e:  # this model failed: the next one takes the rest
-                    notes.append(f"{model}: {str(e)[:200]}")
-                    log.info("Modal painter %s failed: %s", model, e)
-                if not remaining:
-                    break
-        except (budget.BudgetRefused, modal_client.PainterUnavailable) as e:
-            notes.append(str(e))
-            log.info("Modal painter skipped: %s", e)
-    if "cloudflare" in order and remaining and cloudflare_painter.configured():
-        left = []
-        for i, j in enumerate(remaining):
-            if j["ref"] and not allow_cloudflare_refs:
+            res = kaggle_painter.paint([{"prompt": j["prompt"], "width": w, "height": h, "seed": j["seed"]}
+                                        for j in chunk])
+        except Exception as e:  # noqa: BLE001 - quota, queue, network or API error: the next painter takes the rest
+            notes.append(f"Kaggle: {str(e)[:200]}")
+            log.info("Kaggle painter failed: %s", e)
+            return left + remaining[b0:]
+        n_ok = 0
+        for j, im in zip(chunk, res["images"] + [None] * (len(chunk) - len(res["images"]))):
+            if not im:
                 left.append(j)
                 continue
-            if progress:
-                progress(0.6 + 0.4 * i / max(1, len(remaining)), f"Painting {j['group']['key']} on Cloudflare")
-            try:
-                img, neurons = cloudflare_painter.paint(j["prompt"], j["seed"])
-            except Exception as e:  # noqa: BLE001 - quota or provider error: stop using Cloudflare for this batch
-                notes.append(f"Cloudflare painting stopped: {str(e)[:200]}")
-                left += remaining[i:]
-                break
+            img = Image.open(io.BytesIO(im["png"])).convert("RGB")
+            if img.size != (w, h):
+                img = img.resize((w, h), Image.LANCZOS)
             ok, why = picture_check.acceptable(img)
             if not ok:
                 stats["rejected"] += 1
+                log.info("painting of %s rejected (%s)", j["group"]["key"], why)
                 left.append(j)
                 continue
-            painted.append(_save(pid, style_id, j["group"], img, "cloudflare",
-                                 {"model": cloudflare_painter.MODEL, "seed": j["seed"], "prompt": j["prompt"],
-                                  "neurons": round(neurons, 1), "check": why}))
-        remaining = left
+            n_ok += 1
+            painted.append(_save(pid, style_id, j["group"], img, "kaggle",
+                                 {"model": res.get("model"), "gpu": res.get("gpu"), "seed": j["seed"],
+                                  "prompt": kaggle_painter.condense(j["prompt"]), "seconds": im.get("seconds"),
+                                  "check": why}))
+        notes.append(f"Kaggle painted {n_ok} of {len(chunk)} in {res['wall_s']:.0f} s (free GPU, model load "
+                     f"{res.get('load_s') or 0:.0f} s).")
+    return left
+
+
+def _run_painters(pid, style_id, jobs, order, w, h, painted, errors, notes, stats, progress, allow_cloudflare_refs,
+                  models=("qwen",)):
+    remaining = list(jobs)
+    for name in order:
+        if not remaining:
+            break
+        if name == "kaggle" and kaggle_painter.available():
+            remaining = _kaggle_rounds(pid, style_id, remaining, w, h, painted, notes, stats, progress)
+        elif name == "cloudflare":
+            remaining = _cloudflare(pid, style_id, remaining, painted, notes, stats, progress, allow_cloudflare_refs)
+        elif name == "modal":
+            remaining = _modal(pid, style_id, remaining, w, h, painted, notes, stats, progress, models)
     for j in remaining:
         if not _from_library(pid, style_id, j["group"], w, h, painted, notes):
             errors.append(j["group"]["key"])
+
+
+def _modal(pid, style_id, remaining, w, h, painted, notes, stats, progress, models):
+    if not modal_client.configured():
+        return remaining
+    try:
+        cl = modal_client.client()
+        for model in models:
+            try:
+                remaining = _modal_rounds(pid, style_id, remaining, model, cl, w, h, painted, notes, stats, progress)
+            except modal_client.PainterUnavailable as e:  # this model failed: the next one takes the rest
+                notes.append(f"{model}: {str(e)[:200]}")
+                log.info("Modal painter %s failed: %s", model, e)
+            if not remaining:
+                break
+    except (budget.BudgetRefused, modal_client.PainterUnavailable) as e:
+        notes.append(str(e))
+        log.info("Modal painter skipped: %s", e)
+    return remaining
+
+
+def _cloudflare(pid, style_id, remaining, painted, notes, stats, progress, allow_cloudflare_refs):
+    if not cloudflare_painter.configured():
+        return remaining
+    left = []
+    for i, j in enumerate(remaining):
+        if j["ref"] and not allow_cloudflare_refs:
+            left.append(j)
+            continue
+        if progress:
+            progress(0.6 + 0.4 * i / max(1, len(remaining)), f"Painting {j['group']['key']} on Cloudflare")
+        try:
+            img, neurons = cloudflare_painter.paint(j["prompt"], j["seed"])
+        except Exception as e:  # noqa: BLE001 - quota or provider error: stop using Cloudflare for this batch
+            notes.append(f"Cloudflare painting stopped: {str(e)[:200]}")
+            left += remaining[i:]
+            break
+        ok, why = picture_check.acceptable(img)
+        if not ok:
+            stats["rejected"] += 1
+            left.append(j)
+            continue
+        painted.append(_save(pid, style_id, j["group"], img, "cloudflare",
+                             {"model": cloudflare_painter.MODEL, "seed": j["seed"], "prompt": j["prompt"],
+                              "neurons": round(neurons, 1), "check": why}))
+    remaining = left
+    return remaining
 
 
 # Paintings made after rooms were framed as sets (commit 65908e4): earlier ones often showed a corridor under a sky.

@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 
 from ..core.paths import assert_allowed, from_root
 from ..jobs.queue import submit
-from ..painting import budget, cloudflare_painter, modal_app, modal_client, service
+from ..painting import budget, cloudflare_painter, kaggle_painter, modal_app, modal_client, service
 from ..story import projects, workflow
 
 router = APIRouter(tags=["painting"])
@@ -16,7 +16,9 @@ router = APIRouter(tags=["painting"])
 def painter_status(live: bool = False):
     """Never returns credentials. `live=true` also reads Modal's billing (a network call)."""
     cfg = budget.settings()
-    out = {"enabled": cfg.get("enabled", True), "order": cfg.get("order", ["modal", "cloudflare"]),
+    out = {"enabled": cfg.get("enabled", True), "order": cfg.get("order", list(budget.DEFAULT_ORDER)),
+           "kaggle": {"configured": kaggle_painter.configured(), "model": kaggle_painter.MODEL_ID,
+                      "paused_until": kaggle_painter.paused_until() or None},
            "modal": {"configured": modal_client.configured(), "credentials": modal_client.credential_source(),
                      "app": modal_app.APP_NAME, "model": modal_app.MODEL_ID, "gpu": modal_app.GPU,
                      "spent_this_month_usd": round(budget.spent_this_month(), 3),

@@ -145,8 +145,8 @@ def put_settings(body: dict):
                     if not isinstance(lv, bool):
                         raise HTTPException(400, "painter.enabled must be true or false")
                 elif lk == "order":
-                    if not isinstance(lv, list) or any(x not in ("modal", "cloudflare") for x in lv) or len(set(lv)) != len(lv):
-                        raise HTTPException(400, "painter.order lists modal and/or cloudflare once each")
+                    if not isinstance(lv, list) or any(x not in ("kaggle", "modal", "cloudflare") for x in lv) or len(set(lv)) != len(lv):
+                        raise HTTPException(400, "painter.order lists kaggle, modal and/or cloudflare once each")
                 elif lk == "rev":
                     continue  # bookkeeping of backend.painting.budget's settings upgrades
                 elif lk in caps:

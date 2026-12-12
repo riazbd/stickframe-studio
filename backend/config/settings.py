@@ -41,7 +41,7 @@ DEFAULT_SETTINGS: dict = {
                "min_free_disk_gb": 2.0, "auto_resume_interrupted": False},
     "request_timeout_s": 120,
     # Scene painter (backend/painting). Modal is paid from the owner's free monthly credit and capped below it.
-    "painter": {"enabled": True, "order": ["cloudflare", "modal"], "modal_cap_usd_month": 12.0,
+    "painter": {"enabled": True, "order": ["kaggle", "cloudflare", "modal"], "modal_cap_usd_month": 12.0,
                 "workspace_ceiling_usd": 28.0, "cloudflare_images_per_day": 36, "rev": 2},
 }
 

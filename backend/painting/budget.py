@@ -32,7 +32,9 @@ def month_key(now: datetime | None = None) -> str:
     return (now or datetime.now(timezone.utc)).strftime("%Y-%m")
 
 
-SETTINGS_REV = 2
+SETTINGS_REV = 3
+PAINTERS = ("kaggle", "cloudflare", "modal")
+DEFAULT_ORDER = ("kaggle", "cloudflare", "modal")
 
 
 def settings() -> dict:
@@ -45,6 +47,11 @@ def settings() -> dict:
             cfg["order"] = ["cloudflare", "modal"]
         if int(cfg.get("cloudflare_images_per_day", 20)) <= 20:
             cfg["cloudflare_images_per_day"] = 36
+        # 2026-12-12 (rev 3): the free Kaggle GPU (SDXL-Lightning, ~5 s a picture, 30 GPU hours a week) paints first,
+        # so the daily Cloudflare allowance and the Modal credit are only the fallbacks.
+        if int(cfg.get("rev", 0)) < 3:
+            order = [x for x in cfg.get("order", list(DEFAULT_ORDER)) if x in PAINTERS]
+            cfg["order"] = ["kaggle"] + [x for x in order if x != "kaggle"]
         cfg["rev"] = SETTINGS_REV
         try:
             from ..database.repo import set_setting

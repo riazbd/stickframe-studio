@@ -44,7 +44,8 @@ def project(client):
 def reset_budget():
     set_setting("painter_ledger", {})
     set_setting("painter", {"enabled": True, "order": ["modal", "cloudflare"], "modal_cap_usd_month": 12.0,
-                            "workspace_ceiling_usd": 28.0, "cloudflare_images_per_day": 20})
+                            "workspace_ceiling_usd": 28.0, "cloudflare_images_per_day": 20,
+                            "rev": budget.SETTINGS_REV})
     yield
 
 
@@ -337,10 +338,49 @@ def test_painter_settings_upgrade_puts_the_free_painter_first(project):
     set_setting("painter", {"enabled": True, "order": ["modal", "cloudflare"], "modal_cap_usd_month": 26.0,
                             "cloudflare_images_per_day": 20})
     cfg = budget.settings()
-    assert cfg["order"] == ["cloudflare", "modal"] and cfg["cloudflare_images_per_day"] == 36
+    assert cfg["order"] == ["kaggle", "cloudflare", "modal"] and cfg["cloudflare_images_per_day"] == 36
     assert cfg["modal_cap_usd_month"] == 26.0 and get_setting("painter")["rev"] == budget.SETTINGS_REV
     set_setting("painter", {**cfg, "order": ["modal", "cloudflare"]})  # the owner's later choice stands
     assert budget.settings()["order"] == ["modal", "cloudflare"]
+    set_setting("painter", {"order": ["cloudflare", "modal"], "rev": 2})  # rev 2 settings: Kaggle joins first
+    assert budget.settings()["order"] == ["kaggle", "cloudflare", "modal"]
+
+
+def test_kaggle_paints_first_and_hands_the_rest_on(project, monkeypatch):
+    from backend.painting import kaggle_painter
+    from backend.story import workflow
+    pid = project
+    set_setting("painter", {"enabled": True, "order": ["kaggle", "cloudflare", "modal"], "rev": budget.SETTINGS_REV,
+                            "cloudflare_images_per_day": 36})
+    scenes = workflow.latest_storyboard(pid)["storyboard"]["scenes"]
+    n = len(service.plan(pid, scenes, "CARTOON"))
+    assert n >= 2
+    seen = []
+
+    def fake_kaggle(jobs):
+        seen.append(jobs)
+        assert all(set(j) == {"prompt", "width", "height", "seed"} for j in jobs)  # words only, no reference
+        imgs = [{"png": _png((20, 90, 200)), "seconds": 5.0}] * len(jobs)
+        imgs[0] = None  # Kaggle could not paint the first one
+        return {"images": imgs, "model": "sdxl", "gpu": "Kaggle T4", "wall_s": 190.0, "load_s": 128.0}
+    monkeypatch.setattr(kaggle_painter, "available", lambda: True)
+    monkeypatch.setattr(kaggle_painter, "paint", fake_kaggle)
+    monkeypatch.setattr(modal_client, "configured", lambda: False)
+    monkeypatch.setattr(cloudflare_painter, "configured", lambda: True)
+    monkeypatch.setattr(cloudflare_painter, "paint",
+                        lambda prompt, seed, timeout=120.0: (Image.new("RGB", (576, 1024), (200, 40, 40)), 250.0))
+    res = service.paint_project(pid, scenes, "CARTOON", "short", force=True)
+    by = [p["painter"] for p in res["painted"]]
+    assert len(seen) == 1 and by.count("kaggle") == n - 1 and by.count("cloudflare") == 1 and not res["unpainted"]
+    assert any("Kaggle painted" in x for x in res["notes"])
+
+    # a Kaggle failure (quota, no free GPU) hands the whole batch to the next painter
+    def broken(jobs):
+        raise kaggle_painter.PainterUnavailable("Kaggle had no free GPU for 10 minutes.")
+    monkeypatch.setattr(kaggle_painter, "paint", broken)
+    res = service.paint_project(pid, scenes, "CARTOON", "short", force=True)
+    assert all(p["painter"] == "cloudflare" for p in res["painted"]) and len(res["painted"]) == n
+    assert any("no free GPU" in x for x in res["notes"])
 
 
 def test_a_place_no_painter_can_paint_reuses_a_library_painting(client, monkeypatch):

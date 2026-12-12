@@ -12,7 +12,7 @@ order; a phase is done only after looking at rendered frames.
 | 2 | Faces and acting | Expressions that change smoothly with the words, blinks, eye darts, gestures matched to speech | next |
 | 3 | Sound | A bed for every place and weather (`synth` amb_rain, amb_storm, amb_day_out, thunder after each flash), music level and ducking | started |
 | 4 | Camera and editing | Shot sizes, close-ups, pushes, cuts on action, shot variety rules | |
-| 5 | Pictures | Kaggle as a free batch painter before Modal; library reuse when painters are out | library done, Kaggle probing |
+| 5 | Pictures | Kaggle as a free batch painter before Modal; library reuse when painters are out | done: Kaggle SDXL-Lightning paints first (2026-12-12) |
 | 6 | Looks | The reference styles (A1-A9, B2-B8) rebuilt as looks on the shared cartoon engine, not separate engines: palette, line, light, era places and costumes. First candidates: Amber Noir (A6), Cozy Storytelling (A4), Historical (A5), Greek Myth (B8), Painted Breeze (A8), Retro TV (B3), Pixel (B7). Built in the order the strategist's results ask for | |
 | 7 | Stories and series | Recurring cast and arcs, five-second hooks, payoffs, 10-minute episodes, then 20-30 minutes once render time allows | lengths raised |
 | 8 | Growth | Thumbnail and title tests, up to 6 uploads a day (YouTube free quota), Shorts cut from long episodes, other platforms once the owner connects them | uploads raised |
@@ -86,5 +86,5 @@ an order to follow. A new style is built only when research or our own analytics
   is checked by a free Gemini vision model and repainted once if it shows a person or writing.
 - 2026-12-11: each place gets up to 3 viewpoints (main, reverse angle, corner), painted from the main view as the
   reference, alternating over the scenes: the judge rejected B4 videos for one background in every frame.
-- Pending: Kaggle Qwen (GGUF Q8 + 4-bit text encoder on T4) once the weekly quota resets (Saturday 2026-12-12);
+- 2026-12-12: Kaggle paints first with SDXL base 1.0 + the full SDXL-Lightning 8-step UNet on 2x T4 (model load ~130 s, ~5 s a 1 MP picture per GPU, up to 24 pictures a batch). Qwen on a T4 is too slow and needs bf16; the LoRA route fails on Kaggle's peft/torchao. Order: Kaggle -> Cloudflare -> Modal -> library -> hand-built. Earlier note: Kaggle Qwen (GGUF Q8 + 4-bit text encoder on T4) was considered;
   video bake-off (LTX-2.5 distilled, MiniMax-H3 video INT4, SANA-Video 2.5) for character-free shots.

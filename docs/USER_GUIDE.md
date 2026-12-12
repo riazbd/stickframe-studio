@@ -191,7 +191,7 @@ The export is refused if the video changed after approval (checked by SHA-256). 
   - verify a model's free status with a source note.
 
   FREE_ONLY_MODE is shown as locked.
-- **Scene painter**: turn painting on or off, set the painter order (Modal first, Cloudflare second), see Modal spend against StickFrame's monthly limit and the whole-workspace ceiling (**Read Modal's bill** checks the live figure), and set Cloudflare's pictures per day.
+- **Scene painter**: turn painting on or off, set the painter order (Kaggle first on your free weekly GPU hours, then Cloudflare, then Modal), see Modal spend against StickFrame's monthly limit and the whole-workspace ceiling (**Read Modal's bill** checks the live figure), and set Cloudflare's pictures per day.
 - **Keys**: password fields that save to Windows Credential Manager. Afterwards you see only "saved" and a masked hint.
 - **Voice**: the Gemini free-tier data notice and consent switch, TTS model, default voice, and request limits; the Kokoro fallback switch and its female and male voices (Kokoro runs offline; install it with `scripts\get_kokoro.py`).
 - **Render**: workers (1–2), quality (CRF/preset), audio bitrate, preview scale, the minimum free disk space, and auto-resume after restart.

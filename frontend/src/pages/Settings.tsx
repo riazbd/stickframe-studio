@@ -177,10 +177,10 @@ function Painter() {
   const { busy, run } = useAction();
   const p = settings.data?.settings?.painter ?? {};
   const put = (patch: Any, msg = "Saved") => run("p", async () => { await api.put("/settings", { painter: patch }); settings.reload(); st.reload(); }, msg);
-  const order: string[] = p.order ?? ["modal", "cloudflare"];
+  const order: string[] = p.order ?? ["kaggle", "cloudflare", "modal"];
   const m = st.data?.modal ?? {};
   const cf = st.data?.cloudflare ?? {};
-  const NAMES: Record<string, string> = { modal: "Modal (Qwen-Image-2.1, your GPU credit)", cloudflare: "Cloudflare (FLUX.1 schnell, free neurons)" };
+  const NAMES: Record<string, string> = { kaggle: "Kaggle (SDXL Lightning, your free weekly GPU hours)", modal: "Modal (Qwen-Image-2.1, your GPU credit)", cloudflare: "Cloudflare (FLUX.1 schnell, free neurons)" };
   const toggle = (id: string, on: boolean) => put({ order: on ? [...order, id] : order.filter((x) => x !== id) });
   const move = (i: number) => { const o = [...order]; [o[i], o[i + 1]] = [o[i + 1], o[i]]; put({ order: o }, "Order saved"); };
   if (!settings.data) return <p className="muted">Loading…</p>;
@@ -194,12 +194,12 @@ function Painter() {
         <p className="small muted">Paints the scenery behind your characters, once per place and time of day. Characters are always drawn by StickFrame, so they stay on-model.
           If every painter is out of budget, the hand-built background is used and the video still renders.</p>
         <h3 style={{ marginTop: 12 }}>Painter order</h3>
-        <div className="list">{["modal", "cloudflare"].map((id) => {
+        <div className="list">{["kaggle", "cloudflare", "modal"].map((id) => {
           const i = order.indexOf(id);
           return (
             <div className="item row between" key={id}>
               <label className="check"><input type="checkbox" checked={i >= 0} onChange={(e) => toggle(id, e.target.checked)} />{i >= 0 ? `${i + 1}. ` : ""}{NAMES[id]}</label>
-              {i === 0 && order.length > 1 && <button className="ghost small" disabled={!!busy} onClick={() => move(0)}>Try this second</button>}
+              {i >= 0 && i < order.length - 1 && <button className="ghost small" disabled={!!busy} onClick={() => move(i)}>Try this later</button>}
             </div>);
         })}</div>
       </div>
