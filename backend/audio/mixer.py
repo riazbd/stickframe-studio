@@ -27,6 +27,8 @@ log = get_logger("mixer")
 SR = audio_io.SR
 
 
+TP_MARGIN_DB = 1.2   # sample-peak limit below the true-peak ceiling: room for inter-sample and AAC overshoot
+
 def _gain(db: float) -> float:
     return 10 ** (db / 20.0)
 
@@ -195,10 +197,17 @@ def render_mix(plan: dict, out_path: Path, stems_dir: Path | None = None, cache_
     if meas.get("integrated_lufs") not in (None, float("-inf")):
         gain_db = max(-20.0, min(20.0, target - meas["integrated_lufs"]))
     mix *= _gain(gain_db)
-    mix, gr = limiter(mix, ceiling - 0.3)
+    # 2026-12-12: a mix limited to -1.3 dBFS sample peaks measured -0.3 dBTP after AAC encoding and failed QC; the
+    # limiter now leaves room for inter-sample and encoder overshoot, and the true peak is checked before handing over
+    mix, gr = limiter(mix, ceiling - TP_MARGIN_DB)
     audio_io.write_wav(out_path, mix)
     tmp.unlink(missing_ok=True)
     final = audio_io.loudness(out_path)
+    tp = final.get("true_peak_dbtp")
+    if tp is not None and tp > ceiling - TP_MARGIN_DB + 0.3:
+        mix *= _gain(ceiling - TP_MARGIN_DB - tp)
+        audio_io.write_wav(out_path, mix)
+        final = audio_io.loudness(out_path)
 
     # narration vs bed balance while speaking
     speaking = duck < 0.97
