@@ -58,7 +58,8 @@ def test_kit_prompt_is_scenery_only():
                     features=["a stranger", "a clock"])
     assert not re.search(r"\b(people|persons?|characters?|figures?|crowded|shoppers?|strangers?|adult)\b", p + p2, re.I)
     assert "a clock" in p2
-    assert get_style("B1").paint_kit() is None  # B1 stays near-white paper, never painted
+    assert get_style("B9").paint_kit() is None  # B9 stays a whiteboard, never painted
+    assert get_style("B1").paint_kit() is not None  # B1 story scenes get painted daytime places
 
 
 def test_budget_guard():

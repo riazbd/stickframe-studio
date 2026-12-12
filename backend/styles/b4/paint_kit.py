@@ -1,5 +1,5 @@
-"""B4 Survival Thriller: what the scene painter is told. Scenery only; the white-headed cast, gloves and every
-touched prop stay code-drawn. Grammar from the B4 style lock: clear slightly organic black contours, broad painted
+"""B4 Survival Thriller: what the scene painter is told. Scenery only; the cartoon cast and every touched prop
+stay code-drawn. Grammar from the B4 style lock: clear slightly organic black contours, broad painted
 colour fields, restrained cel shadow patches, detailed but readable 2D depth, legible night."""
 from __future__ import annotations
 

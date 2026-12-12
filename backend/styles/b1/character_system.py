@@ -1,53 +1,75 @@
-"""B1 characters: original slender line-art stick figures.
+"""B1 characters: bright, friendly cartoon people for explainers, drawn with the shared toon engine (rendering/toon.py).
 
-Grammar (independent of B4): modest round paper-filled head, single thin inked torso and
-limbs, small oval hands and feet, ~4.3 heads tall, close-set vertical oval eyes,
-expressive brows and a strongly shaped mouth. Identity comes from hair and one accent.
+Grammar (independent of B4): a little rounder and bigger-headed than B4's cast, warm daylight wardrobe, a softer
+lighter cel shade and a slightly heavier outline. Ada, the recurring host, keeps her face and hair in every video so
+viewers know her; her outfit changes. Everyone else is dressed fresh for every video from the cast seed.
 """
 from __future__ import annotations
 
-import math
+import hashlib
+import random
 
-from ...animation.rig import far_arm_visibility, Pose, RigProportions, apply_hand_ik, make_pose, solve_skeleton
-from ...animation.state import CharacterState, FaceState
-from ...rendering import sketch
-from ...rendering.canvas import Canvas, mix
-from .color_palette import BLUSH, INK, MARKER, PAPER, SWEAT
+from ...animation.rig import Pose, RigProportions, apply_hand_ik, make_pose, solve_skeleton
+from ...animation.state import CharacterState
+from ...rendering import toon
+from ...rendering.canvas import Canvas
 
 CAST: dict[str, dict] = {
-    "b1_pip": {"name": "Pip", "role": "curious everyday hero", "hair": "cowlick", "accessory": None,
-               "accent": MARKER["red"], "height": 1.0, "head_scale": 1.0,
-               "notes": "Single curled cowlick. Default protagonist for what-if stories."},
-    "b1_juno": {"name": "Juno", "role": "quick-thinking friend", "hair": "ponytail", "accessory": "scarf",
-                "accent": MARKER["yellow"], "height": 0.96, "head_scale": 1.0,
-                "notes": "High ponytail with follow-through sway, yellow scarf."},
-    "b1_theo": {"name": "Theo", "role": "skeptic / scientist", "hair": "spiky", "accessory": "glasses",
-                "accent": MARKER["blue"], "height": 1.04, "head_scale": 0.98,
-                "notes": "Spiky hair and round glasses."},
-    "b1_ada": {"name": "Ada", "role": "mentor / expert", "hair": "bun", "accessory": "tie",
-               "accent": MARKER["green"], "height": 1.0, "head_scale": 1.0,
-               "notes": "Top bun and a green tie."},
-    "b1_kit": {"name": "Kit", "role": "child", "hair": "tuft", "accessory": None,
-               "accent": MARKER["orange"], "height": 0.68, "head_scale": 1.25,
-               "notes": "Child proportions: shorter body, larger head."},
+    "b1_pip": {"name": "Pip", "role": "curious everyday hero", "height": 1.0,
+               "notes": "Default protagonist for what-if stories; looks change every video."},
+    "b1_juno": {"name": "Juno", "role": "quick-thinking friend", "height": 0.96,
+                "notes": "Quick-thinking friend; looks change every video."},
+    "b1_theo": {"name": "Theo", "role": "skeptic / scientist", "height": 1.04,
+                "notes": "Skeptic or scientist, usually with glasses."},
+    "b1_ada": {"name": "Ada", "role": "mentor / expert", "height": 1.0,
+               "notes": "Recurring host: dark top bun and the same face in every video; outfit changes."},
+    "b1_kit": {"name": "Kit", "role": "child", "height": 0.68, "kid": True,
+               "notes": "Child proportions."},
 }
 
-LINE_W = 0.0058       # limb ink width as fraction of height
-HEAD_LINE_W = 0.0052
-ARM_HIDE_CLEARANCE = 0.035  # side view: the far arm within this of the torso is behind the body
+LINE_W = 0.0072       # outline width as fraction of height
 BASE_HEIGHT = {"short": 600.0, "long": 540.0}  # = TRAITS.char_height
+
+SKIN = ["#f6d8c0", "#eec1a0", "#e0a882", "#cf9470", "#b47a55", "#946043", "#744a33", "#f3c9a6"]
+HAIR = ["#1a1512", "#3a2a1e", "#5e3a24", "#8a4a2a", "#b5652e", "#c9a064", "#e0c27a", "#2c2c34", "#6b3b5a"]
+TOPS = ["#e2574c", "#f0a43a", "#3fa37a", "#3b7bd4", "#8a5cc7", "#e07aa8", "#2fb3b3", "#f2d04b", "#5a6e8c", "#d9643a",
+        "#7cb342", "#ffffff", "#264653", "#c0392b"]
+BOTTOMS = ["#2f3a52", "#3d4f7a", "#5b4a3a", "#2a2a33", "#7a6a55", "#4a6a8a", "#c9b48a", "#3a4a3a"]
+SHOES = ["#2a2a30", "#f2efe8", "#c0392b", "#3b7bd4", "#6b4a33", "#f0a43a"]
+EYES = ["#5a3a24", "#3f7a4a", "#3b6aa8", "#6a4a2a", "#2a2a2a", "#8a6a3a"]
+
+ROLE_WARDROBE = {
+    "b1_pip": {"hair": ["messy", "short", "tuft", "spiky", "wavy"], "top": ["tshirt", "hoodie", "longsleeve", "sweater", "jacket"],
+               "bottom": ["pants", "pants", "shorts"], "acc": [(), (), ("scarf",)]},
+    "b1_juno": {"hair": ["ponytail", "bob", "long", "bun", "wavy"], "top": ["tshirt", "jacket", "sweater", "longsleeve"],
+                "bottom": ["pants", "skirt", "shorts"], "acc": [(), ("scarf",), ()], "female": True},
+    "b1_theo": {"hair": ["spiky", "short", "wavy", "messy"], "top": ["longsleeve", "sweater", "blazer", "jacket"],
+                "bottom": ["pants"], "acc": [("glasses",), ("glasses",), ("glasses", "stubble")]},
+    "b1_ada": {"hair": ["bun"], "hairs": ["#2a1c14"], "skins": ["#c98f6a"], "eyes": ["#5a3a24"],
+               "top": ["blazer", "blazer", "jacket"], "bottom": ["pants", "skirt"], "acc": [("tie",)], "female": True,
+               "tops": ["#2f7a5a", "#3b5a8a", "#6a3b5a", "#3a3a48", "#8a5a2a"]},
+    "b1_kit": {"hair": ["tuft", "messy", "ponytail", "spiky"], "top": ["tshirt", "hoodie", "sweater"], "bottom": ["shorts", "pants"],
+               "acc": [()]},
+}
+
+
+def look_for(character_id: str, cast_seed: str | None) -> toon.Look:
+    """The character's outfit for this video; the same seed always gives the same look."""
+    w = ROLE_WARDROBE.get(character_id, ROLE_WARDROBE["b1_pip"])
+    rng = random.Random(int(hashlib.sha256(f"b1|{cast_seed or 'default'}|{character_id}".encode()).hexdigest()[:12], 16))
+    top = rng.choice(w.get("tops", TOPS))
+    bottom = rng.choice(BOTTOMS)
+    return toon.Look(skin=rng.choice(w.get("skins", SKIN)), hair=rng.choice(w.get("hairs", HAIR)), hair_style=rng.choice(w["hair"]),
+                     top=top, top_style=rng.choice(w["top"]), top_inner=rng.choice(["#ffffff", "#f2e8d0", "#dfe8f2"]),
+                     bottom=bottom, bottom_style=rng.choice(w["bottom"]), shoes=rng.choice(SHOES),
+                     accessory=rng.choice(w["acc"]), accent=rng.choice(["#e2574c", "#f2d04b", "#3fa37a", "#3b7bd4"]),
+                     eye=rng.choice(w.get("eyes", EYES)), female=bool(w.get("female")), line="#22252e", line_w=LINE_W,
+                     shade=0.84, build=rng.uniform(0.94, 1.12) if character_id != "b1_kit" else 1.0)
 
 
 def proportions(character_id: str, fmt: str) -> RigProportions:
-    bible = CAST.get(character_id, CAST["b1_pip"])
-    hs = bible.get("head_scale", 1.0)
-    p = RigProportions(height=BASE_HEIGHT.get(fmt, 600.0) * bible.get("height", 1.0),
-                       head_r=0.118 * hs, neck=0.03, spine=0.28, upper_arm=0.155, forearm=0.15,
-                       thigh=0.21, shin=0.21, foot=0.045, hand_r=0.02, shoulder_drop=0.035,
-                       shoulder_spread=0.03, hip_spread=0.022)
-    if hs > 1.1:  # child: shorter limbs relative to head
-        p.spine, p.thigh, p.shin, p.upper_arm, p.forearm = 0.25, 0.19, 0.19, 0.14, 0.13
-    return p
+    b = CAST.get(character_id, CAST["b1_pip"])
+    return toon.toon_proportions(BASE_HEIGHT.get(fmt, 600.0) * b.get("height", 1.0), head_r=0.098, kid=bool(b.get("kid")))
 
 
 # Exaggerated B1 pose library (independent from B4's restrained library).
@@ -88,198 +110,18 @@ GAIT = {
     "run": {"hip": 44, "knee": 78, "arm": 58, "elbow": 82, "lean": 16, "bob": 0.03, "stride": 0.55},
 }
 
-
-def _limb(a, b, c, n: int = 10) -> list[tuple[float, float]]:
-    """Joint with a small rounded bend (hand-drawn limbs never have hard corners)."""
-    p1 = sketch.lerp_pt(a, b, 0.82)
-    p2 = sketch.lerp_pt(b, c, 0.18)
-    return [a] + sketch.quad(p1, b, p2, n) + [c]
+GAIT = {
+    "walk": {"hip": 26, "knee": 34, "arm": 30, "elbow": 22, "lean": 4, "bob": 0.012, "stride": 0.32},
+    "run": {"hip": 44, "knee": 78, "arm": 58, "elbow": 82, "lean": 16, "bob": 0.03, "stride": 0.55},
+}
 
 
-def _ink(cv: Canvas, pts, w, seed, boil, amp, opacity=1.0, color=INK):
-    cv.ink(sketch.wobble(pts, amp, seed, boil), color, w, opacity=opacity, taper=0.18, pressure=0.12, pressure_seed=seed % 7)
-
-
-def draw(cv: Canvas, st: CharacterState, boil: int, fmt: str) -> None:
-    bible = CAST.get(st.character_id, CAST["b1_pip"])
+def draw(cv: Canvas, st: CharacterState, boil: int, fmt: str, light_dir: float = -1.0, cast_seed: str | None = None) -> None:
     prop = proportions(st.character_id, fmt)
     sk = solve_skeleton(st.pose, prop, st.x, st.y, st.scale, st.facing, st.grounded)
     for limb, (target, w) in st.ik.items():
         apply_hand_ik(sk, prop, limb, target, w)
-    H = prop.height * st.scale
-    lw = H * LINE_W
-    amp = H * 0.0016
-    seed = sketch.seed_of(st.ref, st.character_id)
-    op = st.opacity
-    j = sk.joints
-    f = sk.facing
-    side = abs(f)
-
-    # ground contact mark (tiny hand-drawn line), only when standing on the ground
-    if st.grounded and st.shadow and st.pose.get("lift", 0) < 0.02:
-        gx = (j["f_foot"][0] + j["b_foot"][0]) / 2
-        gy = max(j["f_foot"][1], j["b_foot"][1]) + H * 0.012
-        cv.ink(sketch.wobble([(gx - H * 0.07, gy), (gx + H * 0.07, gy)], amp, seed + 99, boil), INK, lw * 0.6, opacity=0.35 * op, taper=0.6)
-
-    def arm(limb: str, o: float = 1.0):
-        pts = _limb(j[f"{limb}_shoulder"], j[f"{limb}_elbow"], j[f"{limb}_hand"])
-        _ink(cv, pts, lw, seed + (1 if limb == "f" else 2), boil, amp, op * o)
-        hx, hy = j[f"{limb}_hand"]
-        r = prop.hand_r * H
-        cv.ellipse(hx, hy, r, r * 0.86, fill=PAPER, stroke=INK, width=lw * 0.85, opacity=op * o)
-
-    def leg(limb: str, o: float = 1.0):
-        pts = _limb(j[f"{limb}_hip"], j[f"{limb}_knee"], j[f"{limb}_foot"])
-        _ink(cv, pts, lw, seed + (3 if limb == "f" else 4), boil, amp, op * o)
-        fx, fy = j[f"{limb}_foot"]
-        tx, ty = j[f"{limb}_toe"]
-        cx, cy = (fx + tx) / 2, (fy + ty) / 2
-        rx = max(prop.foot * H * 0.55, prop.hand_r * H * 1.1)
-        cv.ellipse(cx, cy - H * 0.004, rx, prop.hand_r * H * 0.72, fill=INK, opacity=op)
-
-    front_view = side < 0.35
-    if not front_view:
-        vis = far_arm_visibility(sk, "b", H * ARM_HIDE_CLEARANCE) if side > 0.6 else 1.0
-        if vis > 0.02:
-            arm("b", 0.92 * vis)
-        leg("b", 0.92)
-    else:
-        leg("b")
-    # torso
-    torso = [j["pelvis"], sketch.lerp_pt(j["pelvis"], j["chest"], 0.5), j["chest"]]
-    _ink(cv, torso, lw * 1.05, seed + 5, boil, amp, op)
-    acc = bible.get("accessory")
-    if acc == "tie":
-        cx, cy = j["chest"]
-        px, py = j["pelvis"]
-        mid = sketch.lerp_pt((cx, cy), (px, py), 0.35)
-        w = H * 0.018
-        cv.polygon([(cx - w * 0.6, cy + H * 0.01), (cx + w * 0.6, cy + H * 0.01), (mid[0] + w, mid[1]), (mid[0], mid[1] + w * 2), (mid[0] - w, mid[1])],
-                   fill=bible["accent"], stroke=INK, width=lw * 0.6, opacity=op)
-    leg("f")
-    if front_view:
-        arm("b")
-
-    # head
-    hx, hy = j["head"]
-    r = prop.head_r * H
-    head_pts = sketch.wobble(sketch.ellipse_pts(hx, hy, r, r * 1.02, 40), amp * 1.2, seed + 6, boil)
-    cv.polygon(head_pts, fill=PAPER, opacity=op)
-    cv.ink(head_pts, INK, H * HEAD_LINE_W, opacity=op, taper=0.0)
-    _hair(cv, bible, hx, hy, r, f, lw, seed, boil, amp, op, st)
-    if acc == "scarf":
-        nx, ny = j["chest"]
-        cv.polygon(sketch.round_rect_pts(nx - r * 0.55, ny - r * 0.12, r * 1.1, r * 0.32, r * 0.14), fill=bible["accent"], stroke=INK, width=lw * 0.6, opacity=op)
-        tail = [(nx - f * r * 0.2, ny + r * 0.15), (nx - f * r * 0.45, ny + r * 0.75)]
-        cv.ink(tail, bible["accent"], r * 0.18, opacity=op, taper=0.4)
-    _face(cv, st.face, hx, hy, r, f, lw, op, st.talking, bible)
-    arm("f")
-
-
-def _hair(cv, bible, hx, hy, r, f, lw, seed, boil, amp, op, st):
-    hair = bible.get("hair")
-    top = (hx, hy - r)
-    if hair == "cowlick":
-        pts = sketch.cubic((hx - r * 0.12, hy - r * 0.98), (hx - r * 0.1, hy - r * 1.42), (hx + r * 0.45, hy - r * 1.45), (hx + r * 0.28, hy - r * 1.16), 14)
-        _ink(cv, pts, lw * 0.95, seed + 10, boil, amp, op)
-    elif hair == "tuft":
-        for i, dx in enumerate((-0.18, 0.05, 0.25)):
-            pts = sketch.quad((hx + dx * r, hy - r * 0.97), (hx + (dx - 0.05) * r, hy - r * 1.25), (hx + (dx + 0.12) * r, hy - r * 1.3), 6)
-            _ink(cv, pts, lw * 0.85, seed + 10 + i, boil, amp, op)
-    elif hair == "spiky":
-        for i in range(5):
-            a = math.radians(-150 + i * 30)
-            b0 = (hx + math.cos(a) * r * 0.98, hy + math.sin(a) * r * 0.98)
-            b1 = (hx + math.cos(a) * r * 1.32, hy + math.sin(a) * r * 1.32)
-            _ink(cv, [b0, b1], lw * 0.9, seed + 10 + i, boil, amp * 0.5, op)
-    elif hair == "bun":
-        cv.ellipse(hx - f * r * 0.25, hy - r * 1.12, r * 0.3, r * 0.26, fill=INK, opacity=op)
-        _ink(cv, sketch.arc(hx, hy, r, r, 200, 340, 14), lw * 1.3, seed + 11, boil, amp, op)
-    elif hair == "ponytail":
-        _ink(cv, sketch.arc(hx, hy, r * 1.0, r * 1.02, 190, 350, 16), lw * 1.4, seed + 12, boil, amp, op)
-        sway = math.sin(st.x * 0.02) * 0.15 - st.pose.get("lean", 0) * 0.01
-        base = (hx - f * r * 0.85, hy - r * 0.55)
-        tail = sketch.cubic(base, (base[0] - f * r * 0.5, base[1] - r * 0.1), (base[0] - f * r * (0.7 + sway), base[1] + r * 0.6),
-                            (base[0] - f * r * (0.45 + sway), base[1] + r * 1.05), 12)
-        _ink(cv, tail, lw * 1.6, seed + 13, boil, amp, op)
-    if bible.get("accessory") == "glasses":
-        eye_cx = hx + f * r * 0.22
-        sp = r * 0.34 * (1 - 0.3 * abs(f))
-        for ex in (eye_cx - sp / 2, eye_cx + sp / 2):
-            cv.ellipse(ex, hy - r * 0.04, r * 0.2, r * 0.2, stroke=INK, width=lw * 0.6, opacity=op)
-        cv.line([(eye_cx - sp / 2 + r * 0.2, hy - r * 0.06), (eye_cx + sp / 2 - r * 0.2, hy - r * 0.06)], INK, lw * 0.5, op)
-
-
-def _face(cv: Canvas, fc: FaceState, hx, hy, r, f, lw, op, talking: float, bible) -> None:
-    side = abs(f)
-    # Face a little off-centre toward the facing side, eyes large enough to read on a phone (they were 4 px dots at
-    # 1080p and pushed to the head's edge, so faces looked blank and lopsided).
-    cx = hx + f * r * 0.22
-    sp = r * 0.34 * (1 - 0.3 * side)
-    ey = hy - r * 0.04
-    ew = r * 0.095 * fc.eye_scale
-    eh = r * 0.18 * fc.eye_scale * max(0.08, fc.eye_open) * (1 - 0.6 * fc.happy_eyes)
-    gx, gy = fc.pupil_dx * r * 0.06, fc.pupil_dy * r * 0.05
-    for i, ex in enumerate((cx - sp / 2, cx + sp / 2)):
-        ew_i = ew * (0.78 if (side > 0.6 and ((i == 0 and f > 0) or (i == 1 and f < 0))) else 1.0)
-        if fc.happy_eyes > 0.5:
-            cv.ink(sketch.arc(ex, ey + r * 0.04, ew * 1.5, ew * 1.4, 200, 340, 8), INK, lw * 0.85, opacity=op, taper=0.2)
-        elif fc.eye_open < 0.18:
-            cv.ink([(ex - ew * 1.3, ey), (ex + ew * 1.3, ey)], INK, lw * 0.85, opacity=op, taper=0.2)
-        else:
-            cv.ellipse(ex + gx, ey + gy, ew_i, eh, fill=INK, opacity=op)
-    # brows: positive angle pushes the inner end down (anger), negative lifts it (worry)
-    by = ey - r * 0.26 - fc.brow_y * r * 0.13
-    bl = r * 0.13
-    for ex, ang, inner in ((cx - sp / 2, fc.brow_l, 1), (cx + sp / 2, fc.brow_r, -1)):
-        a = math.radians(ang)
-        dx, dy = math.cos(a) * bl, math.sin(a) * bl
-        p_in = (ex + inner * dx, by + dy)
-        p_out = (ex - inner * dx, by - dy)
-        cv.ink([p_out, p_in], INK, lw * 0.8, opacity=op, taper=0.3)
-    # mouth (single parametric shape: smooth transitions, never doubled)
-    mo = max(fc.mouth_open, talking * 0.55)
-    mx, my = cx + f * r * 0.04, hy + r * 0.42
-    w = r * 0.36 * fc.mouth_width
-    c = fc.mouth_curve
-    L = (mx - w / 2, my - c * r * 0.05)
-    R = (mx + w / 2, my - c * r * 0.05)
-    skew = fc.mouth_skew * 12
-    if mo > 0.08:
-        up = sketch.quad(L, (mx, my + c * r * 0.12 - mo * r * 0.04), R, 10)
-        lo = sketch.quad(R, (mx, my + c * r * 0.12 + mo * r * 0.36), L, 10)
-        shape = sketch.rotate(up + lo, skew, (mx, my))
-        cv.polygon(shape, fill="#3a2a2e", stroke=INK, width=lw * 0.7, opacity=op)
-        if mo > 0.5:
-            tongue_c = (mx, my + c * r * 0.08 + mo * r * 0.2)
-            cv.ellipse(tongue_c[0], tongue_c[1], w * 0.22, mo * r * 0.06, fill="#e86a6a", opacity=op * 0.9)
-    else:
-        pts = sketch.rotate(sketch.quad(L, (mx, my + c * r * 0.16), R, 10), skew, (mx, my))
-        cv.ink(pts, INK, lw * 0.85, opacity=op, taper=0.35)
-    ex_set = set(fc.extras)
-    if "blush" in ex_set:
-        for ex in (cx - sp / 2 - r * 0.06, cx + sp / 2 + r * 0.06):
-            cv.ellipse(ex, hy + r * 0.2, r * 0.12, r * 0.06, fill=BLUSH, opacity=op * 0.55)
-    if "sweat" in ex_set:
-        sx = hx - f * r * 0.85 if side > 0.3 else hx + r * 0.9
-        drop = sketch.cubic((sx, hy - r * 0.62), (sx - r * 0.12, hy - r * 0.38), (sx - r * 0.1, hy - r * 0.25), (sx, hy - r * 0.25), 6) + \
-            sketch.cubic((sx, hy - r * 0.25), (sx + r * 0.1, hy - r * 0.25), (sx + r * 0.12, hy - r * 0.38), (sx, hy - r * 0.62), 6)
-        cv.polygon(drop, fill=SWEAT, stroke=INK, width=lw * 0.45, opacity=op)
-    if "tears" in ex_set:
-        for ex in (cx - sp / 2, cx + sp / 2):
-            cv.ink([(ex, ey + r * 0.1), (ex - r * 0.02, ey + r * 0.32)], SWEAT, lw * 1.1, opacity=op * 0.9, taper=0.5)
-    if "anger" in ex_set:
-        ax, ay = hx + r * 0.55 * (1 if f >= 0 else -1), hy - r * 0.62
-        for a in (0, 90, 180, 270):
-            p = sketch.arc(ax, ay, r * 0.1, r * 0.1, a + 20, a + 70, 4)
-            cv.ink(p, MARKER["red"], lw * 0.8, opacity=op)
-    if "shock_lines" in ex_set:
-        for a in (-140, -90, -40):
-            ra = math.radians(a)
-            cv.ink([(hx + math.cos(ra) * r * 1.25, hy + math.sin(ra) * r * 1.25), (hx + math.cos(ra) * r * 1.55, hy + math.sin(ra) * r * 1.55)],
-                   INK, lw * 0.8, opacity=op, taper=0.4)
-    if "question" in ex_set:
-        qx, qy = hx + r * 1.25 * (1 if f >= 0 else -1), hy - r * 1.15
-        cv.ink(sketch.cubic((qx - r * 0.18, qy - r * 0.1), (qx - r * 0.2, qy - r * 0.45), (qx + r * 0.25, qy - r * 0.45), (qx + r * 0.18, qy - r * 0.1), 8)
-               + sketch.quad((qx + r * 0.18, qy - r * 0.1), (qx, qy + r * 0.02), (qx, qy + r * 0.2), 5), MARKER["blue"], lw * 1.1, opacity=op, taper=0.2)
-        cv.disc(qx, qy + r * 0.36, lw * 0.9, MARKER["blue"], op)
+    look = look_for(st.character_id, cast_seed)
+    toon.draw_person(cv, sk, prop, look, st.face, st.talking, op=st.opacity, light_dir=light_dir, shadow=st.shadow,
+                     grounded=st.grounded, lift=st.pose.get("lift", 0),
+                     closed_hands=(st.pose.get("fe", 0) > 100, st.pose.get("be", 0) > 100))

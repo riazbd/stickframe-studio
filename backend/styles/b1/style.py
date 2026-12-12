@@ -90,7 +90,7 @@ class B1Style(StyleDefinition):
             out[cid] = {"id": cid, "style": "B1", **b, "geometry": {
                 "head_radius_frac": p.head_r, "spine_frac": p.spine, "upper_arm_frac": p.upper_arm, "forearm_frac": p.forearm,
                 "thigh_frac": p.thigh, "shin_frac": p.shin, "line_width_frac": character_system.LINE_W,
-                "eyes": "close-set vertical black ovals", "hands": "small paper ovals", "gloves": None},
+                "eyes": "big almond eyes with coloured irises", "body": "full cartoon body with clothes; outfit dressed fresh for every video"},
                 "expressions": list(EXPRESSIONS), "poses": list(character_system.POSES), "version": 1}
         return out
 
@@ -107,11 +107,16 @@ class B1Style(StyleDefinition):
         return EXPRESSIONS
 
     def draw_character(self, cv: Canvas, st: CharacterState, ctx: RenderContext) -> None:
-        character_system.draw(cv, st, ctx.boil, ctx.fmt)
+        character_system.draw(cv, st, ctx.boil, ctx.fmt, light_dir=ctx.scene.get("_key_light_dir", -1.0),
+                              cast_seed=ctx.scene.get("cast_seed"))
 
     # world --------------------------------------------------------------------------
     def background_templates(self) -> list[str]:
         return backgrounds.TEMPLATES
+
+    def paint_kit(self):
+        from .paint_kit import kit
+        return kit()
 
     def render_background(self, spec: dict, w: int, h: int, ctx: RenderContext) -> Image.Image:
         return backgrounds.render(spec, w, h, ctx.design_w, ctx.design_h, ctx.seed, ctx.fmt)

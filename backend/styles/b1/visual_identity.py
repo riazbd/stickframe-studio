@@ -5,11 +5,11 @@ VERSION = "1.0.0"
 INFO = StyleInfo(
     id="B1",
     version=VERSION,
-    name="Minimal Line Art",
-    tagline="Hand-drawn visual explanations on warm paper",
-    description=("Near-white warm paper with an extremely faint grid, thin lively black ink, expressive original "
-                 "stick figures, carefully chosen marker-colored props and large hand-lettered scene text. "
-                 "Ideas are built step by step through semantic reveals and purposeful local acting."),
+    name="Bright Cartoon Explainer",
+    tagline="Friendly cartoon people explaining ideas in bright painted places",
+    description=("Bright, friendly cartoon people with clothes, hair and expressive faces, in painted daytime places "
+                 "that change scene by scene, with marker-coloured props and large hand-lettered scene text. Idea "
+                 "scenes stay on clean warm paper. Ideas are built step by step through reveals and purposeful acting."),
     suitable_for=["What-if scenarios", "Explainers", "Science", "Psychology", "Personal growth",
                   "Workplace stories", "Everyday observations", "Funny hypotheticals", "Visual metaphors"],
     sound_direction="Light, gentle background music; clear friendly narration; restrained story-related taps, paper and reveal sounds always below the voice.",
@@ -20,9 +20,9 @@ INFO = StyleInfo(
 )
 
 VISUAL_RULES = {
-    "background": "Warm paper #FDFDFC, faint 0.05-width grid at 3.6% opacity; bottom caption band solid paper; no visible grain.",
-    "line": "Thin black ink (~0.58% of figure height) with gentle pressure taper and line boil every 1/8 s.",
-    "characters": "Slender, ~4.3 heads tall, paper-filled round head, single-line torso/limbs, small oval hands/feet.",
+    "background": "Painted bright daytime places for story scenes; warm paper #FDFDFC with a faint grid for idea scenes (blank).",
+    "line": "Dark outline (~0.72% of figure height) round each body part; props in thin lively ink.",
+    "characters": "Cartoon people about six heads tall: clothes, hair, almond eyes with irises, soft cel shading; dressed fresh per video.",
     "props": "Recognizable hand-drawn objects with off-register marker fills; limited warm accents.",
     "composition": "One dominant idea per shot, generous negative space, text and faces kept out of the caption band.",
     "portrait": "Native 9:16: headline in the upper third, action in the middle, captions in the reserved lower band.",
@@ -32,6 +32,7 @@ TRAITS = StyleTraits(
     engine="code",
     look={"paper": "#fdfdfc", "ink": "#1f2330", "accent": "#e2574c"},
     char_height=(600.0, 540.0),  # long: a 16:9 room dwarfed the figure
+    depth_25d=True,
     lit=False,
     default_time_of_day="day",
     preview_background="blank",
