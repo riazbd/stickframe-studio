@@ -845,8 +845,12 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
         action = narration_action(low)
         t = 0.35
         if action in ("walk_to", "run_to"):
-            evs.append({"id": "e1", "action": action, "target": "hero", "start": t, "duration": min(1.6, dur * 0.4),
-                        "params": {"x": 0.5}, "intent": "rule: verb in narration"})
+            # walk through the room's depth, alternating toward and away from the camera between scenes
+            toward = i % 2 == 0
+            if toward:
+                chars[0]["depth"] = 0.6
+            evs.append({"id": "e1", "action": action, "target": "hero", "start": t, "duration": min(2.2, dur * 0.5),
+                        "params": {"x": 0.5, "depth": 0.0 if toward else 0.55}, "intent": "rule: verb in narration"})
         elif action == "pick_up" and props and PROPS[props[0]["prop_id"]].handheld:
             evs.append({"id": "e1", "action": "pick_up", "target": "hero", "start": t, "duration": 1.2, "params": {"prop": "p1"},
                         "intent": "rule: verb in narration"})

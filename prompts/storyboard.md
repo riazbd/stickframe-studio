@@ -12,7 +12,9 @@ Style motion rule: {{motion_rule}}
 Style notes: {{style_notes}}
 
 Coordinates are normalized 0..1 (x left->right, y top->bottom). Characters stand on the ground line
-(omit y to use it). Event times are seconds from the scene start; the scene duration is a first guess
+(omit y to use it). Use the room's depth: a character's `depth` (0 front .. 0.8 far back) places them further into
+the room, smaller and higher; walk_to/run_to take params {"x": .., "depth": ..} to walk toward or away from the
+camera. Mix front and back positions and walks into or out of the room so scenes don't all look the same. Event times are seconds from the scene start; the scene duration is a first guess
 (it is re-timed to the measured narration later). Every interaction needs a visible cause: a character
 reaches/picks up a prop before holding it, a push moves the prop only after contact.
 Places: give every scene a short `location` name and reuse the exact same name while the story stays in

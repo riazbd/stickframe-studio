@@ -60,6 +60,7 @@ class CharacterPlacement(_M):
     x: float = Field(0.5, ge=-0.5, le=1.5)
     y: float | None = Field(None, ge=0.0, le=1.4)  # None = style ground line
     scale: float = Field(1.0, gt=0.05, le=4.0)
+    depth: float = Field(0.0, ge=0.0, le=0.9)  # 0 = front on the ground line, larger = further back in the room (smaller, higher)
     facing: Literal["left", "right", "front"] = "right"
     pose: str = "stand"
     expression: str = "neutral"

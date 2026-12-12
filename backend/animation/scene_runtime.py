@@ -19,6 +19,7 @@ from ..assets.prop_geometry import PROPS
 from ..rendering.sketch import seed_of
 
 FACING = {"right": 1.0, "left": -1.0, "front": 0.0}
+HORIZON = 0.46  # eye-level horizon of the painted places (painting/kit.py: horizon slightly above the middle)
 
 
 def _face_blend(a: FaceState, b: FaceState, u: float) -> FaceState:
@@ -112,7 +113,11 @@ class CharActor:
         self.poses = PoseTimeline(base)
         exprs = style.expressions()
         self.faces = FaceTimeline(exprs.get(spec.get("expression", "neutral"), exprs["neutral"]))
-        self.tr = TrackSet({"x": spec.get("x", 0.5) * rt.W, "y": (spec["y"] if spec.get("y") is not None else rt.ground) * rt.H, "scale": spec.get("scale", 1.0),
+        y0, s0 = (spec["y"] if spec.get("y") is not None else rt.ground) * rt.H, spec.get("scale", 1.0)
+        if spec.get("depth") and spec.get("y") is None:
+            y0, k = rt.depth_place(float(spec["depth"]))
+            s0 *= k
+        self.tr = TrackSet({"x": spec.get("x", 0.5) * rt.W, "y": y0, "scale": s0,
                             "opacity": 1.0 if spec.get("visible", True) else 0.0, "facing": FACING.get(spec.get("facing", "right"), 1.0),
                             "gaze_x": 0.0, "gaze_y": 0.0, "lift": 0.0, "talk": 1.0 if spec.get("talking") else 0.0})
         self.overlays: list[Overlay] = []
@@ -394,6 +399,7 @@ class SceneRuntime:
         self.scene_start = scene_start
         self.speech_env = speech_env
         self.ground = style.ground_y(fmt)
+        self.horizon = HORIZON
         self.char_unit = style.char_base_height(fmt) / 100.0
         self.settle = style.text_settle() if hasattr(style, "text_settle") else (1.035, 0.2)
         self.chars: dict[str, CharActor] = {c["ref"]: CharActor(c, self) for c in scene.get("characters", [])}
@@ -444,6 +450,12 @@ class SceneRuntime:
             if math.hypot(target[0] - sx, target[1] - sy) <= arm:
                 return pz
         return deep
+
+    def depth_place(self, depth: float) -> tuple[float, float]:
+        """Feet y (design units) and scale for a character `depth` back from the front ground line: in a picture
+        painted from eye level, a figure's feet sit closer to the horizon by the same factor as it shrinks."""
+        k = max(0.4, 1.0 - 0.6 * max(0.0, min(0.9, depth)))
+        return (self.horizon + (self.ground - self.horizon) * k) * self.H, k
 
     def _compile_camera(self) -> None:
         cam = self.scene.get("camera", {})
@@ -535,6 +547,17 @@ class SceneRuntime:
                         self.fx.append((t0, t0 + 0.5, "dust", x0, ch.tr.track("y").value_at(t0), ch.props.height * 0.15, 0))
                 ch.tr.key("x", t0, x0, "linear")
                 ch.tr.key("x", t1, x1, "ease_in_out" if a != "run_to" else "linear")
+                if a in ("walk_to", "run_to") and "depth" in p:
+                    # walking into or out of the room: feet climb toward the horizon as the figure shrinks
+                    y_a, s_a = ch.tr.track("y").value_at(t0), ch.tr.track("scale").value_at(t0)
+                    y_b, k = self.depth_place(float(p["depth"]))
+                    base = s_a / max(0.4, (y_a / self.H - self.horizon) / max(1e-3, self.ground - self.horizon))
+                    ch.tr.key("y", t0, y_a, "linear")
+                    ch.tr.key("y", t1, y_b, "ease_in_out" if a != "run_to" else "linear")
+                    ch.tr.key("scale", t0, s_a, "linear")
+                    ch.tr.key("scale", t1, base * k, "ease_in_out" if a != "run_to" else "linear")
+                    if abs(x1 - x0) < self.W * 0.06 and k * base > s_a:  # coming straight at the camera: turn to face it
+                        ch.tr.key("facing", t0 + 0.12, 0.25 * dirn, "ease_out")
                 if a == "exit":
                     ch.tr.key("opacity", t1, 0.0, "step")
             elif a == "jump":

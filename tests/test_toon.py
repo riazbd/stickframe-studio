@@ -70,3 +70,17 @@ def test_cast_seed_comes_from_the_story():
     s2 = [{"sequence": 1, "summary": "The elevator stops"}]
     assert cast_seed_of(s1) == cast_seed_of(list(reversed(s1)))
     assert cast_seed_of(s1) != cast_seed_of(s2)
+
+
+def test_walking_into_the_room_shrinks_and_rises():
+    from backend.animation.scene_runtime import SceneRuntime
+    from backend.styles.registry import get_style
+    st = get_style("B4")
+    scene = {"scene_id": "dw", "duration": 4.0, "background": {"template": "hallway"}, "camera": {"move": "static"},
+             "characters": [{"ref": "a", "character_id": "b4_rowan", "x": 0.5, "depth": 0.7, "facing": "right", "pose": "stand"}],
+             "props": [], "texts": [],
+             "animation_events": [{"id": "w", "action": "walk_to", "target": "a", "start": 0.2, "duration": 3.0, "params": {"x": 0.6, "depth": 0.0}}]}
+    rt = SceneRuntime(scene, st, "short", 1080, 1920, 24, 0.0)
+    a0, a1 = rt.frame(0.1).characters[0], rt.frame(3.9).characters[0]
+    assert a0.scale < 0.7 * a1.scale and a0.y < a1.y
+    assert abs(a1.y - st.ground_y("short") * 1920) < 2 and abs(a1.scale - 1.0) < 0.01
