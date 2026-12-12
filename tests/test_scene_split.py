@@ -97,3 +97,17 @@ def test_explainer_rule_draft_varies_place_pose_and_shows_props_big():
             elif max(PROPS[p["prop_id"]].size) < 30 and p.get("visible", True):
                 assert float(p.get("scale", 1)) >= 1.5, (sc["scene_id"], p)
     assert any(p.get("held_by") for sc in scenes for p in sc.get("props", []))
+
+
+def test_long_pictures_never_restate_the_caption():
+    """16:9 burns captions too: a headline that is the narration again (or a cut-off piece of it) stays off the picture."""
+    script = copy.deepcopy(HORO)
+    for seg in script["segments"]:
+        seg["beat"] = "build"
+    sb = build_rule_based(script, "B1", "long")["storyboard"]
+    assert any(len(t["text"].split()) > 4 for sc in sb["scenes"] for t in sc.get("texts", []))
+    out = finish(sb, "B1", "long", "", "", narration={s["id"]: s["text"] for s in HORO["segments"]})["storyboard"]
+    for sc in out["scenes"]:
+        for t in sc.get("texts", []):
+            if not str(t.get("ref", "")).startswith("open_"):
+                assert len(t["text"].split()) <= 6 and not t["text"].endswith("..."), t["text"]

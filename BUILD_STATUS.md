@@ -656,3 +656,7 @@ The offline (rule) storyboard for explainer styles stood one neutral figure besi
 - **Feeling and pose:** the line's words pick an expression (`EXPLAINER_MOODS`), the expression picks a pose, and no scene repeats the last scene's pose (holding a prop aside). Long videos get this too, since they skip the Shorts pose picker.
 - **Props:** small props that carry the idea grow toward 46 units on their long side (cap 1.9×); furniture keeps its size. Handheld props are held at chest height (`held_by`, pose `hold`) unless the line says "pick up".
 - Looked at: `tools/psych.json` and `tools/pillow.json` sheets on B1. Test: `test_explainer_rule_draft_varies_place_pose_and_shows_props_big`.
+
+## 2026-12-12 Long videos keep the sentence in the captions (RV 1.0.35)
+
+Long (16:9) videos burn captions as Shorts do, but B1 pictures still carried each narration sentence, or a cut-off piece of it ending in "...", as a headline. `finish` now keeps only texts of up to 6 words that are not cut off, for every style except the whiteboard (B9), whose written words are the drawing. Test: `test_long_pictures_never_restate_the_caption`.

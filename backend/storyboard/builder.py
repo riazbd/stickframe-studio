@@ -987,6 +987,7 @@ def hook_on_first_frame(scene: dict, style) -> None:
             t["start"] = 0.0
 
 
+LONG_MAX_TEXT_WORDS = 6  # a 16:9 keyword or label; a whole sentence on screen is the caption twice
 SPLIT_MIN_SEGMENTS = 3   # a Shorts scene carrying this many narration lines is one picture held too long
 SPLIT_MIN_WORDS = 22
 
@@ -1055,6 +1056,12 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     if narration and getattr(st.traits, "drop_spoken_text", False):
         for sc in scenes:
             drop_spoken_texts(sc, narration)
+    if fmt == "long" and not getattr(st.traits, "canvas_continuation", False):
+        # captions carry the sentence; a headline that is the sentence again stacked a second copy on the picture
+        for sc in scenes:
+            sc["texts"] = [t for t in sc.get("texts", []) or [] if str(t.get("ref", "")).startswith("open_")
+                           or (len(str(t.get("text", "")).split()) <= LONG_MAX_TEXT_WORDS
+                               and not str(t.get("text", "")).rstrip().endswith(("...", "\u2026")))]
     hang_wall_props(scenes, st.ground_y(fmt))
     st.link_scenes(scenes, fmt)
     if scenes and fmt == "short":
