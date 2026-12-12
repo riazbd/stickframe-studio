@@ -1336,6 +1336,10 @@ SHORTS_GROUP_MARGIN = 0.13  # a wide shot keeps each outer figure's centre this 
 SHORTS_MIN_WIDE_ZOOM = 1.0
 SHORTS_CLOSE_ZOOM = 2.0     # punch-in on the figure halfway through every other scene
 SHORTS_CLOSE_MIN_DUR = 2.2
+SHORTS_MEDIUM_ZOOM = 1.7    # a waist-up opening on some scenes, between the wide shot and the close-up
+# 2026-12-12 judge, scene after scene: "the character is in the same pose and spot in almost every frame". A lone lead
+# left at the centre moves across the stage from scene to scene, facing into the picture.
+SHORTS_MARKS = [0.5, 0.34, 0.64, 0.42, 0.58, 0.3, 0.68]
 SHORTS_FIGURE_H = 0.26      # standing figure height in stage units at scale 1 (measured on B1 frames)
 SHORTS_POSES = {
     "neutral": ["talk", "think", "point"], "curious": ["lean_in", "think"], "happy": ["celebrate", "wave", "talk"],
@@ -1455,6 +1459,24 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
         keep.append(t)
     unstack_texts(keep)
     scene["texts"] = keep
+    if poses is not None:
+        vis0 = [c for c in scene.get("characters", []) or [] if c.get("visible", True)]
+        walkers = {e.get("target") for e in scene.get("animation_events", []) or []
+                   if e.get("action") in ("walk_to", "run_to", "enter", "exit", "move", "walk")}
+        if len(vis0) == 1 and vis0[0].get("ref") not in walkers and abs(float(vis0[0].get("x", 0.5)) - 0.5) < 0.06:
+            things = [float(q.get("x", 0.5)) for q in scene.get("props", []) or []
+                      if not q.get("held_by") and q.get("layer") != "background" and q.get("visible", True)]
+            marks = SHORTS_MARKS[index % len(SHORTS_MARKS):] + SHORTS_MARKS[:index % len(SHORTS_MARKS)]
+            # never onto a table or a television: a mark clear of every standing prop, else stay put
+            mx = next((m for m in marks if all(abs(m - t) >= SHORTS_PROP_CLEAR for t in things)), None)
+            if mx is not None:
+                dx = mx - float(vis0[0].get("x", 0.5))
+                vis0[0]["x"] = mx
+                if abs(mx - 0.5) > 0.05:
+                    vis0[0]["facing"] = "right" if mx < 0.5 else "left"
+                for sh in scene.get("shots") or []:  # shots made earlier aimed at the old spot
+                    if float(sh.get("zoom", 1.0)) > 1.15 and isinstance(sh.get("focus_x"), (int, float)):
+                        sh["focus_x"] = round(min(0.85, max(0.15, float(sh["focus_x"]) + dx)), 3)
     # Props parked on a figure (a badge on the face, a heart at the feet) read as clutter: move them beside it.
     figs = [float(c.get("x", 0.5)) for c in scene.get("characters", []) if c.get("visible", True)]
     side = 0
@@ -1501,6 +1523,12 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
     shots = [{"start": 0.0, "zoom": SHORTS_ZOOM, "focus_x": round(min(0.62, max(0.38, mid)), 3), "focus_y": focus_y, "label": "wide"}]
     fit_group(shots[0], scene, ground_y)
     dur = float(scene.get("duration") or 0)
+    if vis and len(vis) == 1 and index % 4 == 2:  # waist-up: the same lead, a different picture
+        c = vis[0]
+        gy = float(c["y"]) if c.get("y") is not None else ground_y
+        shots[0] = {"start": 0.0, "zoom": SHORTS_MEDIUM_ZOOM, "label": "medium",
+                    "focus_x": round(min(0.75, max(0.25, float(c.get("x", 0.5)))), 3),
+                    "focus_y": round(min(0.62, max(0.36, gy - SHORTS_FIGURE_H * float(c.get("scale", 1.0)) * 0.5)), 3)}
     if vis and index % 2 == 1 and dur >= SHORTS_CLOSE_MIN_DUR:
         c = vis[0]
         gy = float(c["y"]) if c.get("y") is not None else ground_y
