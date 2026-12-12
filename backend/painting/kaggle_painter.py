@@ -161,6 +161,8 @@ def _headers() -> dict:
     return {"Authorization": f"Bearer {c[1]}"}
 
 
+# The look, in few enough words to sit at the very front of the 77 tokens SDXL reads.
+SDXL_LEAD = "flat 2D cartoon background art, thin outlines, flat colours"
 SDXL_STYLE = ("flat 2D animated series background, flat colours, soft gradients, thin coloured outlines, "
               "eye-level wide shot, empty scene")
 
@@ -171,8 +173,14 @@ def condense(prompt: str) -> str:
     p = str(prompt)
     m = re.search(r"Scene:\s*(.+?)\.(?:\s|$)", p)
     scene = m.group(1).strip() if m else p[:300]
+    # Frames 2026-12-12 (Ohio highway Short): the kit's "paint exactly what these words name ... otherwise furnish
+    # it like ..." pushed the style words past token 77, so Kaggle painted photographs and oil paintings. The
+    # place keeps its own words and the stock look in short, and the style comes first.
+    own = re.match(r"(.+?): paint exactly what these words name.*?otherwise furnish it like (.+)$", scene)
+    if own:
+        scene = f"{own.group(1).strip()}, {own.group(2).strip()}"
     mood = re.search(r"Mood:\s*([^.]+)\.", p)
-    bits = [scene]
+    bits = [SDXL_LEAD, scene]
     low = scene.lower()
     # Frames 2026-12-12: the cast stood on a painted sofa in the middle of the room. The people are drawn on the
     # floor in the lower middle, so the painter is told, early enough to be read, to keep that floor clear.
@@ -185,13 +193,19 @@ def condense(prompt: str) -> str:
         bits.append("open clear ground in front")
     # SDXL warms every room to sunset unless the light is named plainly.
     if re.search(r"\b(?:at night|night ?time|midnight)\b", low):
-        bits[0] = scene.replace("legible cool night colours with a few warm practical lights, never crushed black",
+        bits[1] = scene.replace("legible cool night colours with a few warm practical lights, never crushed black",
                                 "a few warm lamps")
         bits.append("deep blue night palette, dark night sky in any window")
     elif re.search(r"\b(?:dusk|sunset)\b", low):
         bits.append("golden low sun, long shadows")
     elif re.search(r"\bdawn\b", low):
         bits.append("pale dawn light")
+    # A long stock room still leaves room for the light: only the place words before the time of day are cut.
+    t = re.search(r",\s*(?:in clear daylight|at dusk|at night|at dawn|at sunset)", bits[1])
+    head, tail = (bits[1][:t.start()], bits[1][t.start():]) if t else (bits[1], "")
+    if len(head.split()) > 24:
+        cut = " ".join(head.split()[:22])
+        bits[1] = (cut.rsplit(",", 1)[0] if "," in cut else cut) + tail
     if mood:
         bits.append(mood.group(1).strip() + " mood")
     bits.append(SDXL_STYLE)

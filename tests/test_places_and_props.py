@@ -48,7 +48,7 @@ def test_painter_prompt_keeps_the_floor_clear_and_the_right_light():
     c = condense(kit().prompt("bedroom", "bedroom", "dusk", "", True))
     assert "bare open floor" in c and "night palette" not in c and "golden low sun" in c
     assert "open clear ground" in condense(kit().prompt("street", "quiet street", "night", "", True))
-    assert len(condense(kit().prompt("street", "quiet street", "night", "tense", True)).split()) < 62
+    assert len(condense(kit().prompt("street", "quiet street", "night", "tense", True)).split()) < 70
 
 
 def test_idea_icons_float_above_the_head():

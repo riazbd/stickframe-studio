@@ -18,7 +18,7 @@ def test_condense_puts_the_place_and_light_first():
     p = ("Flat 2D animated-series background painting: clean shapes. Scene: a small apartment living room (a sofa and "
          "a lamp), at night, legible cool night colours. Framed like a set. Mood: tense. Palette: warm creams.")
     c = k.condense(p)
-    assert c.startswith("a small apartment living room") and "deep blue night" in c and "tense mood" in c
+    assert c.startswith(k.SDXL_LEAD + ", a small apartment living room") and "deep blue night" in c and "tense mood" in c
     assert c.endswith(k.SDXL_STYLE)
     assert "Scene:" not in k.condense("Scene: a forest path, at dusk. Mood: calm.") and "golden" in k.condense(
         "Scene: a forest path, at dusk. Mood: calm.")
@@ -77,3 +77,11 @@ def test_a_run_still_going_is_not_stacked(monkeypatch):
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
     assert "SaveKernel" not in calls
+
+
+def test_condense_keeps_the_look_inside_the_first_tokens():
+    from backend.painting.service import kit_for
+    p = kit_for("CARTOON").prompt("road", "the interstate highway at night", "night", "tense", True)
+    c = k.condense(p)
+    assert c.startswith(k.SDXL_LEAD) and "paint exactly" not in c and "interstate highway" in c
+    assert "deep blue night" in " ".join(c.split()[:45])

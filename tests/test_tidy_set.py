@@ -86,3 +86,12 @@ def test_groq_reads_the_picture_when_gemini_cannot(monkeypatch):
     monkeypatch.setattr(pc, "_testing", lambda: False)
     r = pc.check(Image.new("RGB", (8, 8)))
     assert r["text"] is True and r["model"] == pc.GROQ_VISION
+
+
+def test_photo_or_brushy_painting_is_turned_down(monkeypatch):
+    from PIL import Image
+    from backend.painting import picture_check as pc
+    assert pc._parse('{"person": false, "text": false, "not_flat": true}')["not_flat"] is True
+    monkeypatch.setattr(pc, "check", lambda img: {"person": False, "text": False, "not_flat": True})
+    ok, why = pc.acceptable(Image.new("RGB", (8, 8)))
+    assert not ok and "wrong look" in why
