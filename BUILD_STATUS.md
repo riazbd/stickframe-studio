@@ -534,3 +534,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - "A yellow sticky note reads $20/hr" drew a red-covered book because "reads" matched the book keyword "read".
   Book keywords are now book/novel/textbook/study; note gains "sticky note" and "post-it". Checked the scene: a
   lined paper note under the ruler. Test: test_a_note_that_reads_is_not_a_book.
+
+## 2026-12-12 Long scenes are split (Shorts)
+- The live horoscope Short's AI storyboard put four narration lines in its last scene, so one staging ("Exactly me!",
+  same three figures) sat on screen for over ten seconds. finish() now cuts a Shorts scene with 3+ narration lines
+  (22+ words) at the line break nearest the middle, repeatedly; the second half keeps the cast and already-shown
+  objects, drops the on-screen text and gets its own beat and framing from the layout rules. Pen styles
+  (canvas_continuation) are left alone. Scenes are renumbered. Tests: tests/test_scene_split.py. Frames checked.

@@ -740,6 +740,59 @@ def hook_on_first_frame(scene: dict, style) -> None:
             t["start"] = 0.0
 
 
+SPLIT_MIN_SEGMENTS = 3   # a Shorts scene carrying this many narration lines is one picture held too long
+SPLIT_MIN_WORDS = 22
+
+
+def split_long_scenes(scenes: list[dict], narration: dict[str, str]) -> list[str]:
+    """A scene the model gave three or more narration lines holds one staging for ten seconds or more (the judge's
+    "last four frames are the same shot"). Cut it in two at a line break: the second half keeps the cast and the
+    objects already shown, drops the on-screen text (the captions carry the words) and gets its own beat, framing
+    and motion from the layout rules that run after. Scenes are renumbered."""
+    out, notes, queue = [], [], list(scenes)
+    while queue:
+        sc = queue.pop(0)
+        ids = list(sc.get("narration_segment_ids") or [])
+        words = [len(str(narration.get(i, "")).split()) for i in ids]
+        if len(ids) < SPLIT_MIN_SEGMENTS or sum(words) < SPLIT_MIN_WORDS or sc.get("opening") or sc.get("duration_locked"):
+            out.append(sc)
+            continue
+        total, run, cut = sum(words), 0, 1
+        for k in range(1, len(ids)):  # the line break nearest the middle of the spoken words
+            run += words[k - 1]
+            if abs(run - total / 2) < abs(sum(words[:cut]) - total / 2):
+                cut = k
+        frac = sum(words[:cut]) / total
+        dur = float(sc.get("duration") or 6.0)
+        d1 = max(1.0, round(dur * frac, 2))
+        d2 = max(1.0, round(dur - d1, 2))
+        a, b = copy.deepcopy(sc), copy.deepcopy(sc)
+        a["narration_segment_ids"], a["duration"] = ids[:cut], d1
+        b["narration_segment_ids"], b["duration"] = ids[cut:], d2
+        evs = sc.get("animation_events") or []
+        a["animation_events"] = [e for e in evs if float(e.get("start", 0)) < d1 - 0.1]
+        shown = {e.get("target") for e in a["animation_events"] if e.get("action") in ("enter", "prop_reveal", "draw_on", "text_reveal")}
+        reveals = ("enter", "prop_reveal", "draw_on", "text_reveal")
+        # the motion rules give the second half its own beat; only reveals still due in it come along
+        b["animation_events"] = [{**e, "start": round(max(0.2, float(e.get("start", 0)) - d1), 2)} for e in evs
+                                 if e.get("action") in reveals and float(e.get("start", 0)) >= d1 - 0.1
+                                 and e.get("target") not in {t.get("ref") for t in sc.get("texts", [])}]
+        for el in b.get("characters", []) + b.get("props", []):
+            if el.get("ref") in shown:
+                el["visible"] = True
+        b["texts"] = []
+        b["shots"] = []
+        b.pop("transition", None)
+        b["summary"] = (str(sc.get("summary") or "") + " (continued)").strip()
+        queue[:0] = [a, b]  # a half can still be long (five or more lines)
+        notes.append(f"{sc.get('scene_id')}: {len(ids)} narration lines held one picture; split after line {cut}")
+    if notes:
+        for i, sc in enumerate(out, 1):
+            sc["sequence"], sc["scene_id"] = i, f"scene_{i:03d}"
+        scenes[:] = out
+    return notes
+
+
 def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, payoff: str | None = None,
            narration: dict[str, str] | None = None) -> dict:
     """Apply opening + motion density + shot planning; validate; measure motion. Returns new dict + report.
@@ -747,6 +800,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     st = get_style(style_id)
     sb = copy.deepcopy(storyboard)
     scenes = sb["scenes"]
+    if narration and fmt == "short" and not getattr(st.traits, "canvas_continuation", False):
+        split_long_scenes(scenes, narration)
     if scenes and (setup or payoff):
         st.build_opening(scenes[0], fmt, setup or "", payoff or "")
     if narration and fmt == "short" and getattr(st.traits, "drop_spoken_text", False):
