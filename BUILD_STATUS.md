@@ -597,3 +597,9 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - PROP_KEYWORDS: ruler no longer matches "inches" ("fingers inches away" drew a ruler on the floor); phone matches
   "texting"/"text message", not "text" ("Text overlay" in a segment's visual note drew a phone).
 - Test: `test_an_insert_keeps_a_lying_face_and_stage_words_draw_nothing`.
+
+## 2026-12-12 Whiteboard boards swap sides (RV 1.0.30)
+
+- `b9/rule_layout.draft`: every other board (a fresh canvas and its continuation) mirrors: presenter on the right
+  facing left, drawings on the left, the long-format arrow pointing left. User: "completely same template in all shorts".
+- Test: `test_every_other_board_swaps_presenter_and_drawing`. Short and long frames checked by eye.

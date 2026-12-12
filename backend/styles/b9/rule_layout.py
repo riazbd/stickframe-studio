@@ -128,7 +128,7 @@ def _ink_box(prop_id: str, x: float, y: float, scale: float, rot: float, fmt: st
     return min(v[0] for v in b) / W, min(v[1] for v in b) / H, max(v[2] for v in b) / W, max(v[3] for v in b) / H
 
 
-def _slot(fmt: str, style, which: str, prop_id: str) -> dict:
+def _slot(fmt: str, style, which: str, prop_id: str, flip: bool = False) -> dict:
     g = style.ground_y(fmt)
     pd = PROPS[prop_id]
     scale = max(0.8, min(3.4, (54.0 if fmt == "short" else 46.0) / max(1.0, pd.size[1])))
@@ -138,6 +138,8 @@ def _slot(fmt: str, style, which: str, prop_id: str) -> dict:
         x, bottom = 0.7, (0.44 if which == "A" else g)
     else:
         x, bottom = (0.47 if which == "A" else 0.8), g
+    if flip:  # mirrored board: presenter on the right, the drawing on the left
+        x = round(1.0 - x, 3)
     y = bottom
     x0, y0, x1, y1 = _ink_box(prop_id, x, y, scale, 0.0, fmt, style)
     y -= y1 - bottom  # stand the drawn object on the slot line whatever its anchor
@@ -164,6 +166,9 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
     char_h = style.char_base_height(fmt)
     for i, sc in enumerate(scenes):
         first = i % 2 == 0
+        # "completely same template in all shorts" (user, 2026-12-12): every board had the presenter on the left and
+        # the drawing on the right. Each new board (a fresh canvas and its continuation) swaps sides.
+        flip = (i // 2) % 2 == 1
         d = float(sc["duration"])
         seg = segs.get((sc.get("narration_segment_ids") or [""])[0], {})
         bg = sc.setdefault("background", {})
@@ -172,7 +177,8 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
         hero = next((c for c in sc.get("characters", []) if c["ref"] == "hero"), None)
         sc["characters"] = []
         if hero:
-            hero.update({"x": 0.22 if fmt == "short" else 0.18, "facing": "right", "pose": "stand"})
+            hx = 0.22 if fmt == "short" else 0.18
+            hero.update({"x": round(1.0 - hx, 3) if flip else hx, "facing": "left" if flip else "right", "pose": "stand"})
             sc["characters"] = [hero]
         keep_events = [e for e in sc.get("animation_events", []) if e.get("target") == "hero" and "prop" not in (e.get("params") or {})
                        and e.get("action") not in ("walk_to", "run_to", "pick_up", "give", "drop")]
@@ -183,13 +189,13 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
         sc["props"], sc["texts"], evs = [], [], keep_events
         if prop_id:
             which = "A" if first else "B"
-            sl = _slot(fmt, style, which, prop_id)
+            sl = _slot(fmt, style, which, prop_id, flip)
             same = not first and prop_id == prev_prop
             smaller = same and shrinks(seg.get("text", ""))
             scale = sl["scale"] * ((0.75 if smaller else 1.3) if same else 1.0)
             on = round(min(d * 0.3, 1.8), 2) if first else 1.0
             if not first and prev_prop:
-                a_sl = _slot(fmt, style, "A", prev_prop)
+                a_sl = _slot(fmt, style, "A", prev_prop, flip)
                 char_u = 40 * char_h / 100.0  # the arrow prop is 40 units long at scale 1
                 if fmt == "short":
                     gap_px = (sl["top"] - a_sl["bottom"]) * spec.height
@@ -197,8 +203,12 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
                 else:
                     a_box = _ink_box(prev_prop, a_sl["x"], a_sl["y"], a_sl["scale"], 0.0, fmt, style)
                     b_box = _ink_box(prop_id, sl["x"], sl["y"], scale, 0.0, fmt, style)
-                    gap_px = (b_box[0] - a_box[2]) * spec.width
-                    ax, ay, rot = (a_box[2] + b_box[0]) / 2, (sl["top"] + sl["bottom"]) / 2, 0.0
+                    if flip:  # the result sits left of the first object: the arrow points left
+                        gap_px = (a_box[0] - b_box[2]) * spec.width
+                        ax, ay, rot = (b_box[2] + a_box[0]) / 2, (sl["top"] + sl["bottom"]) / 2, 180.0
+                    else:
+                        gap_px = (b_box[0] - a_box[2]) * spec.width
+                        ax, ay, rot = (a_box[2] + b_box[0]) / 2, (sl["top"] + sl["bottom"]) / 2, 0.0
                 arrow_scale = max(0.5, min(3.0, gap_px * 0.62 / char_u))
                 sc["props"].append({"ref": "rel", "prop_id": "arrow", "x": round(ax, 3), "y": round(ay, 3),
                                     "scale": round(arrow_scale, 2), "rotation": rot, "visible": False})

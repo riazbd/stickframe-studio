@@ -251,3 +251,17 @@ def test_a_short_scene_finishes_its_label_before_the_cut():
     sp = pen_plan.build(sc, st, "long")
     assert sp.plan.overflow == 0 or sp.plan.finish < calm.plan.finish
     assert pen_schedule.KMIN_STEPS[0] == 1.0
+
+
+def test_every_other_board_swaps_presenter_and_drawing():
+    from backend.storyboard.builder import build_rule_based
+    script = {"title": "t", "hook": "h", "segments": [{"id": f"s{i}", "text": t} for i, t in enumerate(
+        ["Your wallet feels light.", "Prices climb at the store.", "The bank pays interest.", "Your savings grow.",
+         "A receipt shows the fee.", "The calculator says no."])]}
+    sb = build_rule_based(script, "B9", "short")["storyboard"]
+    heroes = [next(c for c in sc["characters"] if c["ref"] == "hero") for sc in sb["scenes"]]
+    props = [next(p for p in sc["props"] if p["prop_id"] != "arrow") for sc in sb["scenes"]]
+    for i, (h, p) in enumerate(zip(heroes, props)):
+        flipped = (i // 2) % 2 == 1
+        assert (h["x"] > 0.5) == flipped and (p["x"] < 0.5) == flipped
+        assert h["facing"] == ("left" if flipped else "right")
