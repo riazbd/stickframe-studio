@@ -104,6 +104,8 @@ class Weather:
         if self.kind == "wind":
             self.leaves = r.random((46, 5))  # u, v, depth, phase, colour
             self.dust = r.random((160, 3))
+        sl = getattr(self, "slant", 0.0)
+        self.wind_dir = 1.0 if (self.kind == "wind" or sl >= 0) else -1.0  # leaves blow to +x; rain leans with its slant
         self._glow: Image.Image | None = None
         self._fog: Image.Image | None = None
         self._grade = self._make_grade()
@@ -238,6 +240,22 @@ class Weather:
             out = self._wind(out, t)
         return out
 
+    def wind_at(self, t: float) -> float:
+        """Signed wind at the characters, about -1..1 (+ toward screen right), for hair, scarves and skirts.
+        Indoors, or on a still day, it is 0."""
+        if not self.outdoor:
+            return 0.0
+        k = self.kind
+        if k == "wind":
+            return self.wind_dir * 0.8 * (0.6 + 0.4 * math.sin(t * 0.9))
+        if k == "storm":
+            return self.wind_dir * (0.7 + 0.3 * math.sin(t * 1.7))
+        if k in ("rain", "drizzle"):
+            return self.wind_dir * (0.32 if k == "rain" else 0.14) * (0.8 + 0.2 * math.sin(t * 1.1))
+        if k == "snow":
+            return 0.18 * math.sin(t * 0.6)
+        return 0.0
+
     def _rain(self, img: Image.Image, t: float) -> Image.Image:
         w, h, k = self.w, self.h, self.k
         mask = Image.new("L", (w, h), 0)
@@ -344,3 +362,21 @@ class Weather:
             col = tuple(int(p + (q - p) * (0.25 + 0.3 * z)) for p, q in zip(px, (220, 210, 190)))
             dr.line((x, y, x - 14 * z * k, y), fill=col, width=1)
         return img
+
+
+def for_scene(scene: dict, style, fmt: str, w: int, h: int, ground: float | None = None) -> "Weather":
+    """The weather layer of one scene, the same for the compositor (drawing) and the runtime (wind on hair)."""
+    from .sets import EXTERIORS
+    spec = scene.get("background") or {}
+    tpl = spec.get("template", "blank")
+    outdoor = tpl in EXTERIORS
+    place = "|".join(str(spec.get(k, "")) for k in ("template", "location", "view")) + "|" + str(scene.get("cast_seed", ""))
+    kind = spec.get("weather") or default_kind(spec, outdoor, place)
+    if not getattr(style.traits, "weather", True):
+        kind = "clear"
+    if ground is None:
+        gfn = getattr(style, "ground_y", None)
+        ground = float(gfn(fmt)) if callable(gfn) else (0.68 if h > w else 0.84)
+    tod = spec.get("time_of_day") or getattr(style.traits, "default_time_of_day", "day")
+    return Weather(kind, tod, outdoor, place, w, h, ground, bolt_key=str(scene.get("scene_id", "scene")),
+                   open_sky=tpl in ("field", "beach", "forest", "rooftop", "road"))

@@ -83,8 +83,25 @@ def plan(scene: dict) -> list[dict]:
     bright = scene_look(scene.get("background")) == "bright"
     table = ACTION_SFX_BRIGHT if bright else ACTION_SFX
     cues = []
+    hits: dict | None = None
+    props = {p.get("ref"): p.get("prop_id") for p in scene.get("props", [])}
     for ev in scene.get("animation_events", []):
         a = ev.get("action")
+        if a in ("drop", "prop_fall"):
+            # the thud is on the landing, not on the let-go: the fall takes as long as the height says
+            from ...animation.scene_runtime import flutters, impact_times
+            from ..registry import get_style
+            if hits is None:
+                hits = impact_times(scene, get_style("CARTOON"))
+            pid = props.get((ev.get("params") or {}).get("prop") or ev.get("target"))
+            if pid and flutters(pid):
+                continue  # paper lands without a sound
+            at = hits.get(ev.get("id"))
+            if at is not None and a in table:
+                sfx, vol = table[a]
+                cues.append({"sfx": sfx, "at": round(at - 0.02, 3), "volume_db": vol, "event_id": ev.get("id"),
+                             "reason": f"{a} on {ev.get('target')} lands", "auto": True})
+                continue
         if (ev.get("intent") or "").startswith("auto:") and a in ("expression", "look", "turn", "freeze"):
             continue  # silent acting beats keep the soundscape sparse
         if a in table:

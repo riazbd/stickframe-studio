@@ -72,6 +72,18 @@ def elastic_settle(u: float) -> float:
     return 2 ** (-10 * u) * math.sin((u * 10 - 0.75) * (2 * math.pi) / 3) + 1
 
 
+def ease_in_quad(u: float) -> float:
+    """Free fall from rest: distance grows with the square of time."""
+    u = _clamp(u)
+    return u * u
+
+
+def ease_out_quad(u: float) -> float:
+    """Thrown upward: fast at first, slowing to the top of the arc."""
+    u = _clamp(u)
+    return u * (2 - u)
+
+
 def step(u: float) -> float:
     return 1.0 if u >= 1 else 0.0
 
@@ -85,6 +97,8 @@ EASINGS: dict[str, EaseFn] = {
     "overshoot": overshoot,
     "anticipate_overshoot": anticipate_overshoot,
     "bounce": bounce,
+    "ease_in_quad": ease_in_quad,
+    "ease_out_quad": ease_out_quad,
     "elastic": elastic_settle,
     "step": step,
 }

@@ -29,6 +29,7 @@ from ..database.repo import get_setting, set_setting
 log = get_logger("stickframe.painter")
 
 API = "https://www.kaggle.com/api/v1"
+API2 = "https://api.kaggle.com/v1"
 KERNEL_SLUG = "stickframe-painter"
 POLL_S = 20
 MAX_WAIT_S = 45 * 60
@@ -99,37 +100,60 @@ def build_source(jobs: list[dict]) -> str:
     return KERNEL_TEMPLATE.replace("@@JOBS_B64@@", payload)
 
 
+def _call(client: httpx.Client, name: str, body: dict, timeout: float = 60) -> tuple[int, dict]:
+    """One call to Kaggle's current API (the one the official `kaggle` client uses). The old www.kaggle.com/api/v1
+    kernels/push only saves a version and never starts a run, so a job pushed there waits as "queued" for ever."""
+    r = client.post(f"{API2}/kernels.KernelsApiService/{name}", json=body,
+                    headers={**_headers(), "Content-Type": "application/json"}, timeout=timeout)
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    return r.status_code, data if isinstance(data, dict) else {}
+
+
 def _push(src: str, client: httpx.Client) -> None:
     user = _creds()[0]
     body = {"slug": f"{user}/{KERNEL_SLUG}", "newTitle": KERNEL_SLUG, "text": src, "language": "python",
-            "kernelType": "script", "isPrivate": True, "enableGpu": True, "enableInternet": True,
+            "kernelType": "script", "isPrivate": True, "enableGpu": True, "enableTpu": False, "enableInternet": True,
             "datasetDataSources": [], "competitionDataSources": [], "kernelDataSources": [], "modelDataSources": [],
-            "categoryIds": [], "machineShape": "NvidiaTeslaT4"}
-    r = client.post(f"{API}/kernels/push", json=body, headers=_headers(), timeout=60)
-    data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-    err = data.get("error") or (None if r.status_code < 400 else f"HTTP {r.status_code}")
+            "categoryIds": [], "machineShape": "NvidiaTeslaT4", "kernelExecutionType": "SAVE_AND_RUN_ALL",
+            "sessionTimeoutSeconds": int(MAX_WAIT_S)}
+    code, data = _call(client, "SaveKernel", body)
+    err = (data.get("error") or {}) if isinstance(data.get("error"), dict) else data.get("error")
+    if isinstance(err, dict):
+        err = err.get("message") or str(err)
+    if not err and code >= 400:
+        err = f"HTTP {code}"
     if err:
         if "quota" in str(err).lower():
             _pause(_next_quota_reset(), str(err))
         raise PainterUnavailable(f"Kaggle refused the job: {str(err)[:200]}")
 
 
+def _norm_status(raw) -> str:
+    """Kaggle's run state as one word: queued, running, complete, error, cancelrequested, cancelacknowledged.
+    The API leaves the field out while the run is queued (its zero value)."""
+    s = str(raw or "queued").lower().replace("kernelworkerstatus.", "")
+    s = s.replace("kernel_worker_status_", "").replace("_", "")
+    return s or "queued"
+
+
 def _status(client: httpx.Client) -> str:
     user = _creds()[0]
-    r = client.get(f"{API}/kernels/status", params={"userName": user, "kernelSlug": KERNEL_SLUG}, headers=_headers(),
-                   timeout=30)
-    if r.status_code >= 400:
+    code, data = _call(client, "GetKernelSessionStatus", {"userName": user, "kernelSlug": KERNEL_SLUG}, 30)
+    if code >= 400:
         return "unknown"
-    return str(r.json().get("status") or "unknown").lower()
+    return _norm_status(data.get("status"))
 
 
 def _outputs(client: httpx.Client) -> tuple[dict[str, bytes], dict]:
     user = _creds()[0]
-    r = client.get(f"{API}/kernels/output", params={"userName": user, "kernelSlug": KERNEL_SLUG}, headers=_headers(),
-                   timeout=60)
-    r.raise_for_status()
+    code, data = _call(client, "ListKernelSessionOutput", {"userName": user, "kernelSlug": KERNEL_SLUG, "pageSize": 100})
+    if code >= 400:
+        raise httpx.HTTPError(f"Kaggle output list failed: HTTP {code}")
     files, meta = {}, {}
-    for f in r.json().get("files") or []:
+    for f in data.get("files") or []:
         name, url = str(f.get("fileName", "")), str(f.get("url", ""))
         if not url.startswith("https://"):
             continue
@@ -140,6 +164,8 @@ def _outputs(client: httpx.Client) -> tuple[dict[str, bytes], dict]:
                 meta = json.loads(client.get(url, timeout=60, follow_redirects=True).content)
             except ValueError:
                 meta = {}
+    if not meta and data.get("log"):
+        meta = {"log_tail": str(data["log"])[-3000:]}
     return files, meta
 
 

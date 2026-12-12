@@ -42,6 +42,7 @@ class CharacterState:
     shadow: bool = True
     mouth_shape: str = ""     # lip sync shape A-H or X (rest); "" = no lip sync, use `talking`
     steps: dict | None = None  # walking: each foot's place (rig.plant_feet); None = standing, feet planted
+    drag: float = 0.0          # loose hair, scarf and skirt swing, about -1.5..1.5 (+ toward screen right)
 
 
 @dataclass

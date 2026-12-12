@@ -366,7 +366,8 @@ def _torso(j: dict, f: float, side: float, H: float, w: Widths, build: float) ->
 def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face: FaceState, talking: float,
                 op: float = 1.0, light_dir: float = -1.0, widths: Widths | None = None, shadow: bool = True,
                 grounded: bool = True, lift: float = 0.0, closed_hands: tuple[bool, bool] = (False, False),
-                mouth_shape: str = "") -> None:
+                mouth_shape: str = "", drag: float = 0.0) -> None:
+    """`drag` (about -1.5..1.5, + toward screen right) swings loose hair, a scarf's tail and a skirt's hem."""
     w = widths or Widths()
     j = sk.joints
     f = sk.facing
@@ -459,7 +460,9 @@ def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face
         bw = (w.hip * (1 - side) + w.hip * 0.82 * side) * H * b
         band = [at(0.02, -bw), at(0.02, bw), at(0.1, bw * 0.98), at(0.1, -bw * 0.98)]
         if skirt:
-            sk_pts = [at(0.1, -bw), at(0.1, bw), (at(-0.42, bw * 1.5)[0], at(-0.42)[1]), (at(-0.42, -bw * 1.5)[0], at(-0.42)[1])]
+            sway = drag * bw * 0.28  # the hem lags and swings; the waistband stays put
+            sk_pts = [at(0.1, -bw), at(0.1, bw), (at(-0.42, bw * 1.5)[0] + sway, at(-0.42)[1]),
+                      (at(-0.42, -bw * 1.5)[0] + sway, at(-0.42)[1])]
             g.add(Part(sk_pts, look.bottom, None, None))
         g.add(Part(band, look.bottom if not skirt else shade(look.bottom, 0.85), outline=False))
         if look.top_style in ("jacket", "blazer", "coat") and side < 0.85:
@@ -513,10 +516,23 @@ def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face
         c = j["chest"]
         cw = (w.shoulder * 0.62 * (1 - side) + w.chest_depth * 0.7 * side) * H * b
         collar = sketch.ellipse_pts(c[0] + f * H * 0.006, c[1] + H * 0.006, cw, H * 0.022, 18)
-        draw_group(cv, Group(opacity=op).add(Part(collar, col)), look.line, lw)
+        g_sc = Group(opacity=op)
+        if "scarf" in look.accessory:
+            # the scarf's loose end hangs at the chest and swings out behind in motion and wind
+            d0 = 1.0 if f >= 0 else -1.0
+            root = (c[0] - d0 * cw * 0.35, c[1] + H * 0.012)
+            dl = max(-1.5, min(1.5, drag))
+            tip = (root[0] + dl * H * 0.07, root[1] + H * 0.11 - abs(dl) * H * 0.045)
+            mid = ((root[0] + tip[0]) / 2 + dl * H * 0.012, (root[1] + tip[1]) / 2)
+            tw = H * 0.016
+            tail = [(root[0] - tw, root[1]), (root[0] + tw, root[1]), (mid[0] + tw * 0.9, mid[1]),
+                    (tip[0] + tw * 0.8, tip[1]), (tip[0] - tw * 0.8, tip[1]), (mid[0] - tw * 0.9, mid[1])]
+            g_sc.add(Part(tail, shade(col, 0.9)))
+        g_sc.add(Part(collar, col))
+        draw_group(cv, g_sc, look.line, lw)
     if front_view:
         draw_group(cv, arm_group("b", 1.0), look.line, lw)
-    draw_head(cv, j["head"], prop.head_r * H, f, look, face, talking, H, op, sx, lw, back=True)
+    draw_head(cv, j["head"], prop.head_r * H, f, look, face, talking, H, op, sx, lw, back=True, drag=drag)
     draw_head(cv, j["head"], prop.head_r * H, f, look, face, talking, H, op, sx, lw, back=False,
               mouth_shape=mouth_shape)
     draw_group(cv, arm_group("f", 1.0), look.line, lw)
@@ -591,13 +607,13 @@ def _covers_ears(look: Look) -> bool:
 
 
 def draw_head(cv: Canvas, c: Pt, r: float, f: float, look: Look, fc: FaceState, talking: float, H: float, op: float,
-              sx: float, lw: float, back: bool, mouth_shape: str = "") -> None:
+              sx: float, lw: float, back: bool, mouth_shape: str = "", drag: float = 0.0) -> None:
     hx, hy = c
     side = abs(f)
     d = 1.0 if f >= 0 else -1.0
     hs = look.hair_style
     if back:
-        _hair_back(cv, hx, hy, r, f, look, op, lw)
+        _hair_back(cv, hx, hy, r, f, look, op, lw, drag)
         return
     head = _head_outline(hx, hy, r, f)
     ears = not _covers_ears(look)
@@ -757,21 +773,27 @@ def _viseme(cv: Canvas, shape: str, mx: float, my: float, mw0: float, r: float, 
     cv.polygon(mouth, stroke=line, width=lw * 0.85, opacity=op)
 
 
-def _hair_back(cv: Canvas, hx, hy, r, f, look: Look, op, lw) -> None:
-    """Hair (or hood) behind the head."""
+def _hair_back(cv: Canvas, hx, hy, r, f, look: Look, op, lw, drag: float = 0.0) -> None:
+    """Hair (or hood) behind the head. `drag` swings the loose ends (tips move most, roots stay on the head) and
+    lifts them a little, the way hair streams behind a runner or in the wind."""
     hs, col = look.hair_style, look.hair
     d = 1.0 if f >= 0 else -1.0
     side = abs(f)
+    dg = max(-1.5, min(1.5, drag))
     g = Group(opacity=op)
     if hs == "bob":
-        g.add(Part(sketch.ellipse_pts(hx - d * side * r * 0.12, hy + r * 0.12, r * 1.08, r * 1.05, 30), col))
+        g.add(Part(sketch.ellipse_pts(hx - d * side * r * 0.12 + dg * r * 0.05, hy + r * 0.12, r * 1.08, r * 1.05, 30), col))
     elif hs == "long":
-        pts = sketch.arc(hx, hy, r * 1.06, r * 1.1, 180, 360, 16) + [(hx + r * 1.05, hy + r * 1.7), (hx - r * 1.05, hy + r * 1.7)]
+        sw, lift = dg * r * 0.8, abs(dg) * r * 0.4
+        pts = sketch.arc(hx, hy, r * 1.06, r * 1.1, 180, 360, 16) + [(hx + r * 1.05 + sw, hy + r * 1.7 - lift),
+                                                                       (hx - r * 1.05 + sw, hy + r * 1.7 - lift)]
         g.add(Part(pts, col))
     elif hs == "ponytail":
         bx, by = hx - d * r * (0.7 + 0.3 * side), hy - r * 0.35
-        tail = [(bx, by - r * 0.15), (bx - d * r * 0.55, by + r * 0.5), (bx - d * r * 0.35, by + r * 1.45),
-                (bx - d * r * 0.05, by + r * 1.1), (bx + d * r * 0.1, by + r * 0.25)]
+        sw, lift = dg * r * 0.95, abs(dg) * r * 0.75
+        tail = [(bx, by - r * 0.15), (bx - d * r * 0.55 + sw * 0.4, by + r * 0.5 - lift * 0.4),
+                (bx - d * r * 0.35 + sw, by + r * 1.45 - lift),
+                (bx - d * r * 0.05 + sw * 0.8, by + r * 1.1 - lift * 0.8), (bx + d * r * 0.1, by + r * 0.25)]
         g.add(Part(tail, col))
     elif hs == "bun":
         g.add(Part(sketch.ellipse_pts(hx - d * side * r * 0.25, hy - r * 1.02, r * 0.42, r * 0.36, 18), col))

@@ -329,20 +329,9 @@ class SceneRenderer:
     def _weather(self, img: Image.Image):
         if self._wx is None or self._wx.w != img.width:
             from . import weather
-            from .sets import EXTERIORS
-            spec = self.scene.get("background") or {}
-            tpl = spec.get("template", "blank")
-            outdoor = tpl in EXTERIORS
-            place = "|".join(str(spec.get(k, "")) for k in ("template", "location", "view")) + "|" + str(self.scene.get("cast_seed", ""))
-            kind = spec.get("weather") or weather.default_kind(spec, outdoor, place)
-            if not getattr(self.style.traits, "weather", True):
-                kind = "clear"
             gfn = getattr(self.style, "ground_y", None)
             ground = float(gfn(self.fmt)) if callable(gfn) else (0.68 if self.design_h > self.design_w else 0.84)
-            tod = spec.get("time_of_day") or getattr(self.style.traits, "default_time_of_day", "day")
-            self._wx = weather.Weather(kind, tod, outdoor, place, img.width, img.height, ground,
-                                       bolt_key=str(self.scene.get("scene_id", "scene")),
-                                       open_sky=tpl in ("field", "beach", "forest", "rooftop", "road"))
+            self._wx = weather.for_scene(self.scene, self.style, self.fmt, img.width, img.height, ground)
         return self._wx
 
     def frames(self, start_frame: int = 0, end_frame: int | None = None):

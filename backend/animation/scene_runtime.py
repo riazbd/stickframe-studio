@@ -18,6 +18,13 @@ from .state import CharacterState, FaceState, FrameState, FxState, LightState, P
 from ..assets.prop_geometry import PROPS
 from ..rendering.sketch import seed_of
 
+# how much of its speed a prop keeps when it hits the floor; anything not named is a dull household object
+BOUNCY = {"coin": 0.45, "key": 0.35, "bottle": 0.35, "cup": 0.3, "phone": 0.25, "flashlight": 0.25, "calculator": 0.22,
+          "battery": 0.3, "scissors": 0.25, "piggy_bank": 0.2, "box": 0.15, "book": 0.12, "laptop": 0.1, "wallet": 0.06,
+          "backpack": 0.04, "note": 0.0, "receipt": 0.0, "cash": 0.0, "map": 0.0, "paper_plane": 0.0, "credit_card": 0.1}
+# light, flat things drift down through the air, rocking side to side, instead of dropping like a stone
+FLUTTER = {"note", "receipt", "cash", "map", "paper_plane"}
+
 FACING = {"right": 1.0, "left": -1.0, "front": 0.0}
 HORIZON = 0.46  # eye-level horizon of the painted places (painting/kit.py: horizon slightly above the middle)
 
@@ -252,6 +259,18 @@ class CharActor:
         if abs(gx) > 1e-3 or abs(gy) > 1e-3:
             face = FaceState(**{**face.__dict__, "pupil_dx": max(-1, min(1, face.pupil_dx + gx)), "pupil_dy": max(-1, min(1, face.pupil_dy + gy))})
         pose["lift"] = pose.get("lift", 0) + s["lift"]
+        drag = self._drag(t, H)
+        if walk_steps is None and pose.get("lift", 0) <= 0.025 and pose.get("crouch", 0) <= 0.02 \
+                and max(abs(pose.get("fh", 0.0)), abs(pose.get("bh", 0.0))) <= 35:
+            # standing weight shift: every few seconds the body settles over one foot, then the other, while the
+            # feet stay planted where they are (people never stand perfectly balanced and still)
+            stand = 1.0 - smoothstep(0.03, 0.12, abs(self._vel(t)) / max(1.0, H))
+            if stand > 0:
+                ph = math.sin(2 * math.pi * t / (5.5 + self.seed % 3) + self.seed % 11)
+                wsh = 0.011 * stand * math.copysign(abs(ph) ** 0.55, ph)
+                x += wsh * H
+                walk_steps = {"f": (-wsh, 0.0), "b": (-wsh, 0.0)}
+                pose = add_pose(pose, {"head": -wsh * 120})  # the head rights itself over the shift
         ik = {}
         if include_ik:
             for entry in self.ik:
@@ -264,7 +283,31 @@ class CharActor:
                     if w > 0:
                         ik[limb] = (target(t), w)
         return CharacterState(self.ref, self.cid, x, y, s["scale"], facing, pose, face, s["opacity"], ik,
-                              True, talk_amt, self.layer, mouth_shape=mouth_shape, steps=walk_steps)
+                              True, talk_amt, self.layer, mouth_shape=mouth_shape, steps=walk_steps, drag=drag)
+
+    def _vel(self, t: float, dt: float = 0.06) -> float:
+        xt = self.tr.track("x")
+        return (xt.value_at(t) - xt.value_at(max(0.0, t - dt))) / dt
+
+    def _drag(self, t: float, H: float) -> float:
+        """Loose hair, scarves and skirts: a damped spring pulled behind the body's motion and along the wind, so
+        they trail while someone walks, swing past and settle when they stop, and stream in a storm."""
+        wind = self.rt.wind_at
+        def target(tau: float) -> float:
+            v = self._vel(tau) / max(1.0, H)  # figure heights per second
+            return max(-1.2, min(1.2, -0.6 * v)) + 0.8 * wind(tau)
+        dt = 1 / 30
+        t0 = max(0.0, t - 1.4)
+        y, vy = target(t0), 0.0
+        om, zeta = 2 * math.pi * 1.5, 0.3
+        tau = t0
+        while tau < t - 1e-6:
+            tau = min(t, tau + dt)
+            acc = om * om * (target(tau) - y) - 2 * zeta * om * vy
+            vy += acc * dt
+            y += vy * dt
+        y += 0.12 * wind(t) * math.sin(t * 7.3 + self.seed)  # flutter in the gusts
+        return max(-1.5, min(1.5, y))
 
 
 def _saccade(seed: int, t: float, amp: float = 1.0) -> tuple[float, float]:
@@ -479,12 +522,70 @@ class SceneRuntime:
                 default_amb = min(default_amb, 0.7)
         amb = bg.get("ambient", 1.0)
         self.ambient = Track(min(default_amb, amb) if style.traits.lit else 1.0)
+        self._wx = None
+        self._wx_failed = False
+        self.impacts: dict[str, float] = {}  # event id -> time a dropped or falling prop first hits the floor
         self.cam = TrackSet({"zoom": 1.0, "dx": 0.0, "dy": 0.0, "shake": 0.0})
         self.fx: list[tuple[float, float, str, float, float, float, float]] = []  # t0,t1,kind,x,y,size,angle
         self.shots = sorted(scene.get("shots") or [], key=lambda s: s.get("start", 0))
         self._compile_camera()
         for ev in sorted(scene.get("animation_events", []), key=lambda e: e.get("start", 0)):
             self._compile(ev)
+
+    def _gravity_drop(self, pa: "PropActor", t0: float, y0: float, ground: float, spin: float, e: float) -> float:
+        """Real falling: the time to the floor follows the height (a figure is about 1.7 m tall, g = 9.81 m/s2),
+        the prop spins at an even rate until it lands, then bounces lower each time (restitution `e`, from the
+        material) and settles. Returns the time of the first impact, for the thud and the dust."""
+        g = 9.81
+        ppm = max(1.0, self.char_unit * 100 / 1.7)  # pixels per metre at the figures' scale
+        drop = max(0.0, ground - y0) / ppm
+        if pa.pid in FLUTTER:
+            # air holds it back: about 0.9 m/s down, swinging about 0.2 m each way and tilting as it swings
+            tf = max(0.5, drop / 0.9)
+            x0 = pa.tr.track("x").value_at(t0)
+            rot0 = pa.tr.track("rotation").value_at(t0)
+            pa.tr.key("x", t0, x0, "linear")
+            n = max(4, int(tf / 0.07))
+            for i in range(1, n + 1):
+                u = i / n
+                tt = t0 + tf * u
+                sw = math.sin(u * tf * 2 * math.pi * 0.9) * (1 - 0.6 * u)
+                vy = 0.55 + 0.45 * abs(math.cos(u * tf * 2 * math.pi * 0.9))  # slower at the ends of each swing
+                pa.tr.key("y", tt, y0 + (ground - y0) * u, "linear")
+                pa.tr.key("x", tt, x0 + sw * 0.2 * ppm, "linear")
+                pa.tr.key("rotation", tt, rot0 + sw * 28 * (1 - u) + (spin * 0.15) * u, "linear")
+                del vy
+            return t0 + tf
+        tf = max(0.12, math.sqrt(2 * drop / g))
+        hit = t0 + tf
+        rot0 = pa.tr.track("rotation").value_at(t0)
+        pa.tr.key("y", hit, ground, "ease_in_quad")
+        pa.tr.key("rotation", hit, rot0 + spin, "linear")
+        v, tb, n = g * tf * max(0.0, min(0.9, e)), hit, 0
+        while v > 0.5 and n < 4:
+            up = v / g
+            h = v * v / (2 * g) * ppm
+            pa.tr.key("y", tb + up, ground - h, "ease_out_quad")
+            pa.tr.key("y", tb + 2 * up, ground, "ease_in_quad")
+            tb += 2 * up
+            v *= e
+            n += 1
+        if n:  # the bounces carry a little more turn, then it lies still
+            pa.tr.key("rotation", tb, rot0 + spin * 1.12, "ease_out")
+        return hit
+
+    def impact_time(self, event_id: str) -> float | None:
+        return self.impacts.get(event_id)
+
+    def wind_at(self, t: float) -> float:
+        """The scene's wind at the characters (+ toward screen right), from the same weather the compositor draws."""
+        if self._wx is None and not self._wx_failed:
+            try:
+                from ..rendering import weather
+                self._wx = weather.for_scene(self.scene, self.style, self.fmt, 64, 36)
+            except Exception:
+                self._wx_failed = True
+        return self._wx.wind_at(t) if self._wx is not None else 0.0
 
     # ---------------------------------------------------------------- compile
     def _pos_of(self, ref: str, t: float, free: bool = False) -> tuple[float, float] | None:
@@ -740,9 +841,10 @@ class SceneRuntime:
                                 pp.tr.key("y", t0, hy, "step")
                                 pp.tr.key("dx", t0, 0.0, "step")
                                 pp.tr.key("dy", t0, 0.0, "step")
-                                pp.tr.key("y", t0 + 0.45, ground, "bounce")
-                                pp.tr.key("rotation", t0 + 0.45, pp.tr.track("rotation").value_at(t0) + 70, "ease_out")
-                                self.fx.append((t0 + 0.4, t0 + 0.8, "impact", hx, ground, ch.props.height * 0.1, 0))
+                                hit = self._gravity_drop(pp, t0, hy, ground, float(p.get("spin", 70)),
+                                                         float(p.get("bounciness", BOUNCY.get(pp.pid, 0.32))))
+                                self.impacts[ev.get("id") or f"drop@{t0}"] = hit
+                                self.fx.append((hit - 0.04, hit + 0.36, "impact", hx, ground, ch.props.height * 0.1, 0))
                     ch.poses.move(t0, t0 + 0.3, stand, "ease_out")
                     return
                 if pa is None:
@@ -897,9 +999,14 @@ class SceneRuntime:
                 pr.overlays.append(Overlay(t0, t1, "shake"))
             elif a == "prop_fall":
                 ground = float(p.get("ground_y", self.ground)) * self.H
-                pr.tr.hold_then_move("y", t0, t1, ground, "bounce")
-                pr.tr.hold_then_move("rotation", t0, t1, float(p.get("rotation", 80)), "ease_out")
-                self.fx.append((t1 - 0.1, t1 + 0.3, "impact", pr.tr.track("x").value_at(t1), ground, self.char_unit * 12, 0))
+                y0 = pr.tr.track("y").value_at(t0)
+                pr.tr.key("y", t0, y0, "linear")
+                rot0 = pr.tr.track("rotation").value_at(t0)
+                pr.tr.key("rotation", t0, rot0, "linear")
+                hit = self._gravity_drop(pr, t0, y0, ground, float(p.get("rotation", 80)) - rot0,
+                                         float(p.get("bounciness", BOUNCY.get(pr.pid, 0.32))))
+                self.impacts[ev.get("id") or f"fall@{t0}"] = hit
+                self.fx.append((hit - 0.04, hit + 0.36, "impact", pr.tr.track("x").value_at(hit), ground, self.char_unit * 12, 0))
             elif a == "shadow_approach":
                 dx = float(p.get("dx", -0.05)) * self.W
                 pr.tr.hold_then_move("x", t0, t1, pr.tr.track("x").value_at(t0) + dx, "ease_in_out")
@@ -1074,3 +1181,16 @@ class SceneRuntime:
             prev = sig
             t += step
         return out
+
+
+def impact_times(scene: dict, style) -> dict[str, float]:
+    """When each dropped or falling prop in a scene first hits the floor (scene time), so its thud lands on it."""
+    try:
+        rt = SceneRuntime(scene, style, "long", 1920, 1080, 30, 0.0)
+    except Exception:
+        return {}
+    return dict(rt.impacts)
+
+
+def flutters(prop_id: str) -> bool:
+    return prop_id in FLUTTER
