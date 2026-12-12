@@ -140,3 +140,107 @@ def audition(voice: str, text: str, model: str | None = None, delivery: str | No
     res = GeminiTTS().synthesize(text, voice, model, delivery, purpose="audition")
     out.write_bytes(res["wav"])
     return out
+
+
+# ------------------------------------------------------------------ one request for a whole video
+# Gemini's free TTS tier allows 10 requests a day (2026-12-12). One request per line spent the day's quota on the
+# first Short (8-12 lines), and every video after it was voiced by Kokoro. Asking for all of a Short's lines in one
+# request and cutting the answer at the pauses between them lets Puck voice up to ten videos a day.
+JOINED_MAX_CHARS = 1600          # under the provider's 1800 per request, with room for the pause marks
+JOINED_PAUSE_HINT = "Read each paragraph as its own line, with a clear, calm pause of about a second between paragraphs."
+JOINED_SEP = " <long pause>\n\n"  # a paragraph break and the model's own pause tag between lines
+JOINED_MIN_GAP_S = 0.22          # a pause shorter than this is a breath inside a sentence, not a line break
+
+
+def plan_cuts(silences: list[tuple[float, float]], weights: list[float], start: float, end: float) -> list[float] | None:
+    """Pick one pause per line break. `weights` are the lines' expected lengths (characters); the pauses chosen sit
+    as near as possible to where those lengths say the breaks fall, preferring long pauses. None when the audio
+    has fewer usable pauses than breaks, or a line would come out far off its expected length."""
+    n = len(weights)
+    if n < 2:
+        return []
+    total = float(sum(weights)) or 1.0
+    span = max(1e-6, end - start)
+    cands = [s for s in silences if s[1] - s[0] >= JOINED_MIN_GAP_S and start < s[0] and s[1] < end]
+    if len(cands) < n - 1:
+        return None
+    exp, acc = [], 0.0
+    for w in weights[:-1]:
+        acc += w
+        exp.append(start + span * acc / total)
+    avg = span / n
+    mids = [(a + b) / 2 for a, b in cands]
+
+    def cost(k: int, c: int) -> float:
+        return abs(mids[c] - exp[k]) / avg - 1.5 * min(0.8, cands[c][1] - cands[c][0])
+
+    INF = float("inf")
+    best = [[INF] * len(cands) for _ in range(n - 1)]
+    back = [[-1] * len(cands) for _ in range(n - 1)]
+    for c in range(len(cands)):
+        best[0][c] = cost(0, c)
+    for k in range(1, n - 1):
+        run, arg = INF, -1
+        for c in range(len(cands)):
+            if c - 1 >= 0 and best[k - 1][c - 1] < run:
+                run, arg = best[k - 1][c - 1], c - 1
+            if arg >= 0:
+                best[k][c] = run + cost(k, c)
+                back[k][c] = arg
+    last = min(range(len(cands)), key=lambda c: best[n - 2][c])
+    if best[n - 2][last] == INF:
+        return None
+    picks = [last]
+    for k in range(n - 2, 0, -1):
+        picks.append(back[k][picks[-1]])
+    picks.reverse()
+    cuts = [mids[c] for c in picks]
+    bounds = [start] + cuts + [end]
+    for i, w in enumerate(weights):
+        want = span * w / total
+        got = bounds[i + 1] - bounds[i]
+        if not (0.45 <= got / max(1e-6, want) <= 2.0):
+            return None
+    return cuts
+
+
+def joined_fits(segs: list[dict]) -> bool:
+    texts = [str(s.get("text") or "").strip() for s in segs]
+    return len(texts) >= 2 and all(texts) and sum(len(t) + len(JOINED_SEP) for t in texts) <= JOINED_MAX_CHARS
+
+
+def generate_joined(pid: str, seg_ids: list[str], voice: str | None = None, model: str | None = None) -> list[dict] | None:
+    """Voice several lines with one Gemini request and cut the audio at the pauses between them. Returns each
+    line's stored info in order, or None when the answer could not be cut cleanly (the caller then asks line by
+    line). Provider errors (rate limit, daily quota) are raised as they are."""
+    from ..story.projects import require
+    segs = [dict(_seg(pid, sid), id=sid) for sid in seg_ids]
+    if not joined_fits(segs):
+        return None
+    voice = _voice(pid, segs[0], voice)
+    model = model or (require(pid).settings or {}).get("tts_model") or get_setting("gemini_tts_model", "gemini-3.8-flash-tts")
+    delivery = next((s["delivery"] for s in segs if s.get("delivery")), "") or ""
+    delivery = (JOINED_PAUSE_HINT + (" " + delivery if delivery else ""))[:300]
+    text = JOINED_SEP.join(str(s["text"]).strip() for s in segs)
+    res = GeminiTTS().synthesize(text, voice, model, delivery, timeout=180.0)
+    base = project_dir(pid) / "audio" / "narration"
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    whole = resolve_inside(base, f"joined_gemini_raw_{stamp}.wav")
+    whole.write_bytes(res["wav"])
+    x = audio_io.load_any(whole)
+    sr = audio_io.SR
+    a, b = audio_io.speech_bounds(x, sr, -45.0)
+    cuts = plan_cuts(audio_io.find_silences(x, sr, -42.0, JOINED_MIN_GAP_S), [len(s["text"]) for s in segs], a, b)
+    if cuts is None:
+        log_activity("narration", f"One-request narration could not be cut into {len(segs)} lines; asking line by line", pid)
+        return None
+    bounds = [0.0] + cuts + [len(x) / sr]
+    out = []
+    for i, s in enumerate(segs):
+        piece = x[int(bounds[i] * sr): int(bounds[i + 1] * sr)]
+        raw = resolve_inside(base, f"{safe_filename(s['key'])}_gemini_raw_{stamp}.wav")
+        audio_io.write_wav(raw, piece.astype("float32"))
+        out.append(_store(pid, s["id"], raw, "gemini", voice, res["model"]))
+    log_activity("narration", f"Voiced {len(segs)} lines with one Gemini request", pid)
+    return out

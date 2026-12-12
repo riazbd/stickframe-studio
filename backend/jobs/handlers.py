@@ -200,6 +200,31 @@ def tts_batch(ctx, params):
         segs = [s for s in segs if s["id"] in params["segment_ids"]]
     done, failed, stopped, fallback = [], [], None, None
     waited = 0.0
+    asked = len(segs)
+    # Gemini allows 10 requests a day: ask for a Short's lines in one request when they fit, and cut the answer
+    if (len(segs) >= 2 and segments_service.project_engine(pid) == "gemini"
+            and segments_service.joined_fits(segs)):
+        ctx.progress("tts", 0.05, f"All {len(segs)} lines in one request")
+        try:
+            while True:
+                try:
+                    infos = segments_service.generate_joined(pid, [x["id"] for x in segs], params.get("voice"), params.get("model"))
+                    break
+                except RateLimited as e:
+                    pause = rate_limit_pause(e)
+                    if waited + pause > TTS_RATE_WAIT_BUDGET_S:
+                        raise QuotaExhausted(f"Gemini kept rate-limiting after {waited:.0f}s of waiting: {str(e)[:120]}") from e
+                    _sleep_checked(ctx, pause)
+                    waited += pause
+            if infos is not None:
+                done = [{"segment": x["segment_key"], "duration": info["duration"], "issues": info["issues"]}
+                        for x, info in zip(segs, infos) if info["ok"]]
+                okd = {x["id"] for x, info in zip(segs, infos) if info["ok"]}
+                segs = [x for x in segs if x["id"] not in okd]  # a piece that failed its checks is asked for alone
+        except QuotaExhausted:
+            pass  # the line-by-line loop below meets the same limit at once and switches the video to Kokoro
+        except Exception as e:  # noqa: BLE001 - one request failing is no reason not to try line by line
+            log_activity("narration", f"One-request narration failed ({str(e)[:200]}); asking line by line", pid)
     for i, sg in enumerate(segs):
         ctx.check()
         ctx.progress("tts", i / max(1, len(segs)), f"{sg['segment_key']} ({i + 1}/{len(segs)})")
@@ -250,7 +275,7 @@ def tts_batch(ctx, params):
     msg = f"Generated {len(done)} segment(s)" + (f"; {len(failed)} failed" if failed else "") + (f"; stopped: {stopped}" if stopped else "")
     log_activity("narration", msg, pid)
     return {"generated": done, "failed": failed, "stopped": stopped, "fallback": fallback,
-            "remaining": len(segs) - len(done) - len(failed)}
+            "remaining": max(0, (len(segs) if fallback else asked) - len(done) - len(failed))}
 
 
 def _with_provider(ctx, fn):
