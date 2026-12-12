@@ -34,7 +34,7 @@ def test_kernel_source_compiles_and_loads_no_peft():
 
 def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkeypatch):
     """2026-12-12: runs we stopped waiting for stayed queued and held both of Kaggle's GPU places, so every later job
-    was refused. A run given up in the queue removes the painter notebook; a refusal for the session count pauses."""
+    was refused. A run given up in the queue deletes nothing on Kaggle; a refusal for the session count pauses."""
     calls = []
     monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
     monkeypatch.setattr(k, "KERNEL_TEMPLATE", "x")
@@ -56,7 +56,7 @@ def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkey
     import pytest
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
-    assert calls[0] == "SaveKernel" and calls[-1] == "DeleteKernel"
+    assert calls[0] == "SaveKernel" and "DeleteKernel" not in calls
     monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (400, {"error": {"message": "Maximum batch GPU session count of 2 reached."}}))
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
