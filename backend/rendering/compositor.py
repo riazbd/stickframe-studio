@@ -49,6 +49,19 @@ class SceneRenderer:
         self.preview = preview
         self.caption_drawer = caption_drawer
         self.draw_texts = draw_texts
+        self.speech_env = speech_env
+        # 2.5D: a painted room gets its camera move as a move through the room's depth (depth.py) instead of a flat
+        # zoom or pan; the 2D runtime then keeps only the shot framing. Falls back to the flat move when the picture
+        # has no clear perspective.
+        bgs = self.scene.get("background") or {}
+        self._room = None
+        self._depth_move: tuple[str, float] | None = None
+        self._mv = None
+        if getattr(style.traits, "depth_25d", False) and bgs.get("painting") and cv2 is not None:
+            cam = dict(self.scene.get("camera") or {})
+            self._depth_move = (cam.get("move", "static") or "static", float(cam.get("intensity", 0.06) or 0.06))
+            cam["move"] = "shake" if self._depth_move[0] == "shake" else "static"
+            self.scene["camera"] = cam
         self.rt = SceneRuntime(self.scene, style, fmt, self.design_w, self.design_h, fps, scene_start, speech_env)
         self.seed = seed_of(self.scene.get("scene_id", "scene"))
         self._bg: Image.Image | None = None
@@ -60,6 +73,7 @@ class SceneRenderer:
         self._dark_np: np.ndarray | None = None
         self._light_shift: tuple[str, float, float] | None = None
         self._primary_base = 1.0
+        self._half: dict[int, np.ndarray] = {}
 
     # ------------------------------------------------------------------ helpers
     def ctx(self, t: float, frame: int) -> RenderContext:
@@ -75,9 +89,30 @@ class SceneRenderer:
             bg = None
             if spec.get("painting"):
                 from ..painting.service import load_for_render
+                if self._depth_move is not None:
+                    # the dolly enlarges the near parts of the picture: keep more pixels so they stay sharp
+                    mz = min(2.6, mz * 1.25)
+                    self._bg_zoom = mz
+                    bw, bh = int(math.ceil(self.out_w * mz)), int(math.ceil(self.out_h * mz))
                 bg = load_for_render(spec["painting"], bw, bh)
                 if bg is not None:
                     bg = self.style.grade_painting(bg, spec, self.ctx(0.0, 0))
+                if bg is not None and self._depth_move is not None:
+                    from . import depth
+                    self._room = depth.find_room(bg, self.design_w, self.design_h)
+                if self._room is None and self._depth_move is not None:
+                    self._restore_flat_move()
+                    mz2 = min(2.4, self.rt.max_zoom())
+                    if bg is not None and mz2 > mz + 1e-6:
+                        self._bg_zoom = mz2
+                        bw, bh = int(math.ceil(self.out_w * mz2)), int(math.ceil(self.out_h * mz2))
+                        bg = self.style.grade_painting(load_for_render(spec["painting"], bw, bh), spec,
+                                                       self.ctx(0.0, 0))
+            elif self._depth_move is not None:
+                self._restore_flat_move()
+                mz = min(2.4, self.rt.max_zoom())
+                self._bg_zoom = mz
+                bw, bh = int(math.ceil(self.out_w * mz)), int(math.ceil(self.out_h * mz))
             self.painted = bg is not None
             if bg is None:
                 bg = self.style.render_background(spec, bw, bh, self.ctx(0.0, 0))
@@ -88,6 +123,56 @@ class SceneRenderer:
             if self.painted:
                 self._fit_painting(spec)
         return self._bg
+
+    def _restore_flat_move(self) -> None:
+        """No depth for this picture: give the runtime back the scene's own 2D camera move."""
+        kind, k = self._depth_move
+        self._depth_move = None
+        cam = dict(self.scene.get("camera") or {})
+        cam["move"], cam["intensity"] = kind, k
+        self.scene["camera"] = cam
+        self.rt = SceneRuntime(self.scene, self.style, self.fmt, self.design_w, self.design_h, self.fps,
+                               self.scene_start, self.speech_env)
+
+    def _depth_frame(self, fs: FrameState, t: float) -> None:
+        """Moves everything drawn in world space with the camera's move through the room: a figure, prop or light
+        moves and scales like the floor (or surface) under it."""
+        from . import depth
+        kind, k = self._depth_move
+        mv = depth.move_at(kind, k, t / max(1e-3, self.rt.dur))
+        self._mv = mv
+        room = self._room
+
+        def floor_d(y: float) -> float:
+            return max(room.d0, (y - room.vy) / room.R)
+
+        def surf_d(x: float, y: float) -> float:
+            return float(room.d(np.float64(x), np.float64(y)))
+
+        def move(x: float, y: float, d: float):
+            return mv.point(room, x, y, d)
+
+        shifts: dict[str, tuple[float, float, float]] = {}  # character ref -> (d, x before, y before)
+        for c in fs.characters:
+            d = floor_d(c.y) if c.grounded else surf_d(c.x, c.y)
+            shifts[c.ref] = (d, c.x, c.y)
+            x2, y2, sc = move(c.x, c.y, d)
+            if c.ik:
+                c.ik = {limb: ((move(p[0], p[1], d)[0], move(p[0], p[1], d)[1]), w) for limb, (p, w) in c.ik.items()}
+            c.x, c.y, c.scale = x2, y2, c.scale * sc
+        for p in fs.props:
+            holder = shifts.get((p.held_by or "").partition(".")[0])
+            d = holder[0] if holder is not None else floor_d(p.y) if p.layer != "background" else surf_d(p.x, p.y)
+            p.x, p.y, sc = move(p.x, p.y, d)
+            p.scale *= sc
+        for lt in fs.lights:
+            if lt.kind == "ambient":
+                continue
+            lt.x, lt.y, sc = move(lt.x, lt.y, surf_d(lt.x, lt.y))
+            lt.radius *= sc
+        for f in fs.fx:
+            f.x, f.y, sc = move(f.x, f.y, surf_d(f.x, f.y))
+            f.size *= sc
 
     def _fit_painting(self, spec: dict) -> None:
         from ..painting import scene_fit
@@ -110,6 +195,19 @@ class SceneRenderer:
     def _bg_view(self, cam: tuple[float, float, float, float, float], arr: np.ndarray | None = None) -> Image.Image:
         bg = self.background()
         src = self._bg_np if arr is None else arr
+        if self._room is not None and self._mv is not None and src is not None:
+            from . import depth
+            mx, my = depth.remap_maps(self._room, self._mv, cam, self.out_w, self.out_h, self.design_w, self.design_h,
+                                      src.shape[1], src.shape[0])
+            # sampling far down a large raster with bilinear taps aliases: read a half-size copy instead
+            ratio = src.shape[1] / (self.out_w * cam[2])
+            if ratio > 1.6:
+                half = self._half.get(id(src))
+                if half is None:
+                    half = cv2.resize(src, (src.shape[1] // 2, src.shape[0] // 2), interpolation=cv2.INTER_AREA)
+                    self._half[id(src)] = half
+                src, mx, my = half, (mx + 0.5) * 0.5 - 0.5, (my + 0.5) * 0.5 - 0.5
+            return Image.fromarray(cv2.remap(src, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE))
         cx, cy, z, ox, oy = cam
         W, H = self.design_w, self.design_h
         x0 = cx - (W / 2 + ox) / z
@@ -155,15 +253,22 @@ class SceneRenderer:
     def render(self, t: float, frame: int = 0) -> Image.Image:
         fs = self.rt.frame(t, frame)
         ctx = self.ctx(t, frame)
-        img = self._bg_view(fs.camera)
-        if self.painted:
-            fs.props = [p for p in fs.props if p.ref not in self._hidden_props]
+        self.background()
         if self._light_shift is not None:
             ref, dx, dy = self._light_shift
             for lt in fs.lights:
                 if lt.ref == ref:
                     lt.x += dx
                     lt.y += dy
+        if self._room is not None:
+            self._depth_frame(fs, t)
+        img = self._bg_view(fs.camera)
+        if self.painted:
+            fs.props = [p for p in fs.props if p.ref not in self._hidden_props]
+        if self._light_shift is not None:
+            ref = self._light_shift[0]
+            for lt in fs.lights:
+                if lt.ref == ref:
                     level = max(0.0, min(1.0, lt.intensity / self._primary_base))
                     if level < 0.985 and self._dark_np is not None:
                         img = Image.blend(img, self._bg_view(fs.camera, self._dark_np), 1.0 - level)

@@ -40,6 +40,7 @@ TRAITS = StyleTraits(
     opening_scrim=True,
     rule_profile="thriller",
     drop_spoken_text=True,
+    depth_25d=True,
     content_keywords=("night", "alone", "dark", "lost", "survive", "storm", "stranger", "door", "noise", "follow", "trapped",
                       "forest", "power", "outage", "basement", "alley", "escape", "signal", "shadow", "silence"),
     publish_category="Film & Animation",
