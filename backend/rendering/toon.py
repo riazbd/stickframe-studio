@@ -485,6 +485,20 @@ def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face
                 for t in (0.55, 0.35):
                     p = at(t, sw * 1.35)
                     g.add(Part(sketch.ellipse_pts(p[0], p[1], H * 0.005, H * 0.005, 8), look.line, outline=False))
+        if look.top_style in ("jacket", "blazer", "coat") and side >= 0.85:
+            # seen side-on, the open front still shows: a strip of the shirt along the chest's front edge,
+            # so the jacket reads the same as in the front view
+            outline, _, _, _ = _torso(j, f, side, H, w, b)
+            edge = outline[0:6] if d > 0 else outline[10:16][::-1]
+            qx, qy = -uy, ux
+            if qx < 0:
+                qx, qy = -qx, -qy
+            ins, sw = H * 0.004, H * 0.016
+            outer = [(x - d * qx * ins, y - d * qy * ins) for x, y in edge[1:6]]
+            inner = [(x - d * qx * (ins + sw * (0.6 if i == 4 else 1.0)), y - d * qy * (ins + sw)) for i, (x, y) in enumerate(edge[1:6])]
+            g.add(Part(outer + inner[::-1], look.top_inner, outline=False))
+            lap = [inner[3], inner[1], (inner[2][0] - d * qx * sw * 0.7, inner[2][1])]
+            g.add(Part(lap, shade(look.top, 0.86), outline=False))
         if look.top_style == "hoodie" and side < 0.9:
             p1, p2 = at(0.42, -H * 0.01), at(0.42, H * 0.01)
             pk = [at(0.42, -H * 0.045), at(0.42, H * 0.045), at(0.14, H * 0.055), at(0.14, -H * 0.055)]

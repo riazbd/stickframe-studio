@@ -210,3 +210,39 @@ def stage_sitting(scene: dict, fmt: str) -> bool:
                                      if e.get("target") != seat["ref"] or e.get("action") in ("prop_shake",)]
         changed = True
     return changed
+
+
+HAND_SIZE_U = 24.0       # a handheld prop no bigger than this (rig units) is a hand-sized thing
+HAND_SCALE_MAX = 0.75    # drawn sizes run large; at this scale a letter, phone or cup is the size of a real one
+FACE_HANDS = {"think", "cower", "hide"}  # poses that bring the front hand up to the face
+
+
+def stage_holding(scene: dict) -> bool:
+    """Hand-sized things are real size, and a held thing never covers the holder's face.
+
+    Judge 2026-12-12 on "The Midnight Bus Stop Rule": an envelope held at scale 1.4 was as big as the man's chest
+    and, in a hand raised to the chin, hid his whole face. Small handheld props are capped at a real size, and a
+    figure that holds something keeps it at chest height: a pose that would bring that hand to the face becomes a
+    still, tense stand instead."""
+    from ...assets.prop_geometry import PROPS
+    changed = False
+    holders: set[str] = set()
+    for p in scene.get("props", []) or []:
+        pdef = PROPS.get(p.get("prop_id") or "")
+        if not pdef or not pdef.handheld or max(pdef.size) > HAND_SIZE_U:
+            continue
+        s = float(p.get("scale", 1.0) or 1.0)
+        if s > HAND_SCALE_MAX:
+            p["scale"] = HAND_SCALE_MAX
+            changed = True
+        if p.get("held_by"):
+            holders.add(str(p["held_by"]).split(".")[0])
+    for c in scene.get("characters", []) or []:
+        if c.get("ref") in holders and c.get("pose") in FACE_HANDS:
+            c["pose"] = "hold"
+            changed = True
+    for e in scene.get("animation_events", []) or []:
+        if e.get("target") in holders and e.get("action") in FACE_HANDS:
+            e["action"] = "freeze"
+            changed = True
+    return changed

@@ -287,6 +287,7 @@ class CartoonStyle(StyleDefinition):
         staging.tidy_set(scene)
         staging.stage_sitting(scene, fmt)
         staging.stage_lying(scene, self.ground_y(fmt), fmt)
+        staging.stage_holding(scene)
         staging.float_symbols(scene, self.ground_y(fmt), fmt)
         motion_rules.ensure_motion_density(scene)
         return camera_rules.plan_shots(scene, fmt)
