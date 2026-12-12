@@ -90,7 +90,8 @@ class B4Style(StyleDefinition):
         return backgrounds.TEMPLATES
 
     def render_background(self, spec: dict, w: int, h: int, ctx: RenderContext) -> Image.Image:
-        return backgrounds.render(spec, w, h, ctx.design_w, ctx.design_h, ctx.seed, ctx.fmt, self.ground_y(ctx.fmt))
+        return backgrounds.render(spec, w, h, ctx.design_w, ctx.design_h, ctx.seed, ctx.fmt, self.ground_y(ctx.fmt),
+                                  salt=str((ctx.scene or {}).get("cast_seed") or ""))
 
     def paint_kit(self):
         from .paint_kit import kit

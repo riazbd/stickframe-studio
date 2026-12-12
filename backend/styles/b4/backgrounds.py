@@ -72,7 +72,16 @@ class Painter:
         self.line([(x + w / 2, y + h * 0.1), (x + w / 2, y + h * 0.9)], 0.6)
 
 
-def render(spec: dict, w: int, h: int, design_w: int, design_h: int, seed: int, fmt: str, ground_y: float) -> Image.Image:
+def render(spec: dict, w: int, h: int, design_w: int, design_h: int, seed: int, fmt: str, ground_y: float,
+           salt: str = "") -> Image.Image:
+    """The place as a full-colour cartoon set (rendering/sets.py), in the night-thriller look."""
+    from ...rendering.sets import render_set
+    from .character_system import BASE_HEIGHT
+    return render_set(spec, w, h, design_w, design_h, design_h * ground_y, BASE_HEIGHT.get(fmt, 660.0), "b4", salt=salt,
+                      default_tod="night")
+
+
+def render_flat(spec: dict, w: int, h: int, design_w: int, design_h: int, seed: int, fmt: str, ground_y: float) -> Image.Image:
     pal = env(spec.get("time_of_day", "night"))
     img = Image.new("RGB", (w, h), rgb(pal["sky_bottom"]))
     tpl = spec.get("template", "blank")

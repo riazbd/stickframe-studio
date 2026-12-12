@@ -37,7 +37,16 @@ def paper(w: int, h: int, design_w: int) -> Image.Image:
     return Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), "RGB")
 
 
-def render(spec: dict, w: int, h: int, design_w: int, design_h: int, seed: int, fmt: str) -> Image.Image:
+def render(spec: dict, w: int, h: int, design_w: int, design_h: int, seed: int, fmt: str, salt: str = "") -> Image.Image:
+    """The place as a full-colour cartoon set (rendering/sets.py)."""
+    from ...rendering.sets import render_set
+    from .character_system import BASE_HEIGHT
+    gy = design_h * (0.68 if design_h > design_w else 0.84) + design_w * 0.006
+    return render_set(spec, w, h, design_w, design_h, gy, BASE_HEIGHT.get(fmt, 600.0), "b1", salt=salt, default_tod="day")
+
+
+def render_sketch(spec: dict, w: int, h: int, design_w: int, design_h: int, seed: int, fmt: str) -> Image.Image:
+    """The old pencil-on-paper sketch of the place (kept for the whiteboard-like previews)."""
     img = paper(w, h, design_w).copy()
     cv = Canvas(img, design_w, design_h, screen_space=True)
     tpl = spec.get("template", "blank")

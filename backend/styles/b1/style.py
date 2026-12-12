@@ -125,7 +125,8 @@ class B1Style(StyleDefinition):
         return kit()
 
     def render_background(self, spec: dict, w: int, h: int, ctx: RenderContext) -> Image.Image:
-        return backgrounds.render(spec, w, h, ctx.design_w, ctx.design_h, ctx.seed, ctx.fmt)
+        return backgrounds.render(spec, w, h, ctx.design_w, ctx.design_h, ctx.seed, ctx.fmt,
+                                  salt=str((ctx.scene or {}).get("cast_seed") or ""))
 
     def prop_ids(self) -> list[str]:
         from ...assets.prop_geometry import PROPS
