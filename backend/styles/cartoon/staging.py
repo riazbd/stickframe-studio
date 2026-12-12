@@ -156,3 +156,33 @@ def tidy_set(scene: dict) -> list[str]:
         placed.append(nx)
         notes.append(f"{q.get('prop_id')} moved off a stack")
     return notes
+
+
+# Frames 2026-12-12: the "sit" pose drew a person sitting on thin air in a painted street, which the judge read as
+# "floating". A sitting person sits on a seat: the scene's own seat moves under the hips, else a chair is set there.
+SIT = "sit"
+SEAT_PROPS = ("chair", "stool", "bench", "sofa", "couch")
+SEAT_SHIFT_U = -2.0     # seat centre this far behind x: the chair's 24-unit seat under the hips, the back behind the back
+
+
+def stage_sitting(scene: dict, fmt: str) -> bool:
+    ux, _ = _unit(fmt)
+    props = scene.setdefault("props", [])
+    used: set[str] = set()
+    changed = False
+    for c in scene.get("characters", []) or []:
+        if not c.get("visible", True) or c.get("pose") != SIT:
+            continue
+        s = float(c.get("scale", 1.0) or 1.0)
+        left = c.get("facing", "right") == "left"
+        seat = next((p for p in props if p.get("prop_id") in SEAT_PROPS and not p.get("held_by") and p.get("ref") not in used), None)
+        if seat is None:
+            seat = {"ref": f"seat_{c['ref']}", "prop_id": "chair", "visible": True, "layer": "main"}
+            props.insert(0, seat)
+        x = float(c.get("x", 0.5))
+        seat.update(x=round(x + (-SEAT_SHIFT_U if left else SEAT_SHIFT_U) * ux * s, 4), y=c.get("y"), scale=s, flip=left, visible=True)
+        used.add(seat["ref"])
+        scene["animation_events"] = [e for e in scene.get("animation_events", []) or []
+                                     if e.get("target") != seat["ref"] or e.get("action") in ("prop_shake",)]
+        changed = True
+    return changed

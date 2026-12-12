@@ -34,3 +34,11 @@ def test_paper_plane_goes_in_a_hand_and_stacks_spread():
     assert plane["held_by"] == "rowan.f"
     xs = sorted(q["x"] for q in sc["props"] if not q.get("held_by"))
     assert all(b - a >= 0.14 - 1e-9 for a, b in zip(xs, xs[1:]))
+
+
+def test_a_sitting_person_gets_a_chair_under_them():
+    from backend.styles.cartoon.staging import stage_sitting
+    sc = {"characters": [{"ref": "rowan", "x": 0.4, "pose": "sit", "facing": "left", "visible": True}], "props": []}
+    assert stage_sitting(sc, "short")
+    chair = sc["props"][0]
+    assert chair["prop_id"] == "chair" and chair["flip"] is True and abs(chair["x"] - 0.4) < 0.03
