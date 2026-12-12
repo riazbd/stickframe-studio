@@ -304,6 +304,9 @@ class CloudflareProvider(TextProvider):
         return out
 
 
+THINK_ROOM = 2048
+
+
 class GeminiTextProvider(TextProvider):
     """Gemini through the AI Studio free tier (the same key as the narration voice). Only models the pricing page
     lists as free of charge are seeded. Each model has its own daily cap, so a spent model fails alone and the router
@@ -328,9 +331,14 @@ class GeminiTextProvider(TextProvider):
         turns = [types.Content(role="model" if m.get("role") == "assistant" else "user",
                                parts=[types.Part.from_text(text=str(m.get("content", "")))])
                  for m in req.messages if m.get("role") != "system"]
-        cfg = types.GenerateContentConfig(temperature=req.temperature, max_output_tokens=req.max_tokens,
+        # The newer Flash models think before answering and the thinking counts against max_output_tokens: a short
+        # ask came back empty on 2026-12-12. Give the thinking its own room, and keep it light for short asks.
+        extra = {}
+        if req.max_tokens <= 1500 and "lite" not in mid:
+            extra["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+        cfg = types.GenerateContentConfig(temperature=req.temperature, max_output_tokens=int(req.max_tokens) + THINK_ROOM,
                                           system_instruction=system or None,
-                                          response_mime_type="application/json" if req.json_mode else None)
+                                          response_mime_type="application/json" if req.json_mode else None, **extra)
         t0 = _t.time()
         try:
             r = client.models.generate_content(model=mid, contents=turns, config=cfg)

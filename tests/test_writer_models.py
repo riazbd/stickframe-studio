@@ -25,6 +25,7 @@ def test_gemini_text_maps_a_spent_model_to_rate_limited_and_reads_text(monkeypat
             if self.fail:
                 raise Err("429 RESOURCE_EXHAUSTED GenerateRequestsPerDayPerProjectPerModel-FreeTier")
             assert config.response_mime_type == "application/json" and config.system_instruction == "be json"
+            assert config.max_output_tokens == 50 + text_providers.THINK_ROOM and config.thinking_config.thinking_level
             return types.SimpleNamespace(text='{"ok": 1}', usage_metadata=types.SimpleNamespace(prompt_token_count=5,
                                                                                                candidates_token_count=3))
 
