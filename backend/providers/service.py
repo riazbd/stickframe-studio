@@ -252,10 +252,14 @@ def eligible_models(kind: str = "text") -> list[tuple[dict, dict]]:
     return out
 
 
-def complete(req: ChatRequest, prefer: str | None = None, timeout: float | None = None) -> ChatResult:
-    """Run a chat request through the free-only router. Raises AllProvidersFailed with every attempt."""
+def complete(req: ChatRequest, prefer: str | None = None, timeout: float | None = None,
+             avoid: set[tuple[str, str]] | None = None) -> ChatResult:
+    """Run a chat request through the free-only router. Raises AllProvidersFailed with every attempt.
+    `avoid` holds (provider, model) pairs to skip, e.g. a model whose answer just came back broken."""
     timeout = timeout or float(get_setting("request_timeout_s", 120))
     cands = eligible_models("text")
+    if avoid:
+        cands = [pm for pm in cands if (pm[0]["id"], pm[1]["model_id"]) not in avoid] or cands
     if is_writing(req.purpose):  # the words people hear: the strongest free writers first (2026-12-12)
         cands.sort(key=lambda pm: WRITER_ORDER.index(pm[0]["id"]) if pm[0]["id"] in WRITER_ORDER else len(WRITER_ORDER))
     if prefer:

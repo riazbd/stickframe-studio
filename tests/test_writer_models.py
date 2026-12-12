@@ -64,3 +64,18 @@ def test_groq_models_are_seeded_as_free_with_limits():
     from backend.providers.model_catalog import GROQ_MODELS
     assert [m["model_id"] for m in GROQ_MODELS][0] == "openai/gpt-oss-120b"
     assert all(m["status"] == "FREE_WITH_LIMITS" for m in GROQ_MODELS)
+
+
+def test_a_broken_answer_gets_one_fresh_try_from_another_model(monkeypatch):
+    from backend.content import engine
+    from backend.providers.base import ChatResult
+    calls = []
+
+    def fake(req, prefer=None, timeout=None, avoid=None):
+        calls.append(avoid)
+        if len(calls) < 3:
+            return ChatResult('{"a": ', "gemini_text", "m1")
+        return ChatResult('{"a": 1}', "groq", "m2")
+    monkeypatch.setattr(engine, "complete", fake)
+    data, res = engine._ask_json("p", "script", 500)
+    assert data == {"a": 1} and res.provider == "groq" and ("gemini_text", "m1") in calls[2]

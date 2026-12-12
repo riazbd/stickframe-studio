@@ -18,7 +18,7 @@ from ..config.settings import FORMATS
 from ..core.paths import PROMPTS_DIR
 from ..providers.base import ChatRequest
 from ..providers.model_catalog import GEMINI_AUDIO_TAGS
-from ..providers.service import complete
+from ..providers.service import AllProvidersFailed, complete
 from ..styles.registry import get_style
 from .jsonfix import JSONRepairError, extract_json
 from .script_model import CLICHES, MAX_SEGMENTS, ScriptDoc, check_script, overlap_ratio
@@ -77,8 +77,19 @@ def _ask_json(prompt: str, purpose: str, max_tokens: int, expect: str = "object"
         data2 = extract_json(res2.text, expect)
         return (validate(data2) if validate else data2), res2
     except (JSONRepairError, ValidationError, ValueError) as e:
-        raise GenerationFailed(f"The model's output was not valid after one repair pass: {str(e)[:400]}",
-                               res.attempts + res2.attempts, res2.text[:2000]) from e
+        err2 = e
+    # 2026-12-12: a script came back as broken JSON twice and the whole video was lost; one fresh answer from another
+    # free model costs nothing and usually comes back whole
+    req3 = ChatRequest(req.messages, max_tokens=max_tokens, temperature=temperature, json_mode=True,
+                       purpose=purpose + ":retry", use_cache=False)
+    try:
+        res3 = complete(req3, prefer=None, avoid={(res.provider, res.model), (res2.provider, res2.model)})
+        data3 = extract_json(res3.text, expect)
+        return (validate(data3) if validate else data3), res3
+    except (JSONRepairError, ValidationError, ValueError, AllProvidersFailed):
+        pass
+    raise GenerationFailed(f"The model's output was not valid after one repair pass: {str(err2)[:400]}",
+                           res.attempts + res2.attempts, res2.text[:2000]) from err2
 
 
 def score_idea(idea: dict, style_id: str, fmt: str, existing_titles: list[str]) -> dict:
