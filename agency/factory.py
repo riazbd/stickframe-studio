@@ -222,7 +222,7 @@ class Factory:
             sb = self.get(f"/projects/{pid}/storyboard")["latest"]
             self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
         except FactoryError as e:
-            log(f"AI storyboard failed ({str(e)[:120]}); using the rule-based storyboard")
+            log(f"AI storyboard failed ({' '.join(str(e).split())[:400]}); using the rule-based storyboard")
             self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "rule"}), "storyboard", 900)
             sb = self.get(f"/projects/{pid}/storyboard")["latest"]
             self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
