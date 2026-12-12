@@ -56,8 +56,24 @@ def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkey
     import pytest
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
-    assert calls[0] == "SaveKernel" and "DeleteKernel" not in calls
+    assert "SaveKernel" in calls and "DeleteKernel" not in calls
     monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (400, {"error": {"message": "Maximum batch GPU session count of 2 reached."}}))
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
-    assert paused["h"] == 1.0 and "session count" in paused["why"]
+    assert paused["h"] == k.SLOTS_BUSY_PAUSE_H and "session count" in paused["why"]
+
+
+def test_a_run_still_going_is_not_stacked(monkeypatch):
+    import pytest
+    monkeypatch.setattr(k, "available", lambda: True)
+    monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
+    monkeypatch.setattr(k, "LOCK_PATH", "/tmp/sf-kaggle-test.lock")
+    calls = []
+
+    def call(client, name, body, timeout=60):
+        calls.append(name)
+        return 200, {"status": "RUNNING"}
+    monkeypatch.setattr(k, "_call", call)
+    with pytest.raises(k.PainterUnavailable):
+        k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
+    assert "SaveKernel" not in calls

@@ -132,6 +132,9 @@ def paused_until() -> float:
     return float(_state().get("paused_until", 0.0))
 
 
+SLOTS_BUSY_PAUSE_H = 0.25   # "Maximum batch GPU session count of 2 reached"
+
+
 def _pause(hours: float, why: str) -> None:
     st = _state()
     st["paused_until"] = time.time() + hours * 3600
@@ -236,7 +239,8 @@ def _push(src: str, client: httpx.Client) -> None:
         if "quota" in str(err).lower():
             _pause(_next_quota_reset(), str(err))
         elif "session count" in str(err).lower():
-            _pause(1.0, str(err))  # earlier runs still hold Kaggle's two GPU places: try again in an hour
+            # earlier runs still hold Kaggle's two GPU places; they finish within minutes, so look again soon
+            _pause(SLOTS_BUSY_PAUSE_H, str(err))
         raise PainterUnavailable(f"Kaggle refused the job: {str(err)[:200]}")
 
 
@@ -287,6 +291,11 @@ def paint(jobs: list[dict]) -> dict:
     with open(LOCK_PATH, "w") as lock, httpx.Client() as c:
         fcntl.flock(lock, fcntl.LOCK_EX)
         t0 = time.time()
+        prev = _status(c)
+        if prev == "running":
+            # a run we gave up on is still going: a new push would stack a second GPU session beside it
+            # (a missing status also reads as queued, so only an explicit running run counts)
+            raise PainterUnavailable(f"An earlier Kaggle run is still {prev}; painting elsewhere this time.")
         _push(build_source(jobs), c)
         time.sleep(POLL_S)
         st, started = "queued", False
