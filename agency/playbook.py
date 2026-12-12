@@ -52,16 +52,19 @@ NICHES = [
      "audience": "curious adults 18-35", "topic": "surprising everyday psychology: why your brain does weird things",
      "direction": "Explain one real, well-known psychology effect through a relatable everyday moment. "
                   "Name the effect at the payoff. Make the viewer recognise themselves.",
+     "keywords": ["psychology", "psychological", "brain", "mind", "effect", "bias", "habit", "memory", "think", "why you", "why we", "people who", "trick", "behavior", "behaviour", "personality", "mental", "fact"],
      "queries": ["psychology facts shorts", "why your brain does this", "psychology trick shorts"]},
     {"id": "rules", "name": "Survival rule stories", "style": "B4", "pillar": "Survival rules",
      "audience": "suspense and creepy-story fans 16-30", "topic": "eerie rule-based mini horror stories at night",
      "direction": "A second-person mini horror story built around one strange rule ('If X happens, never do Y'). "
                   "Escalate fast, end on a twist that re-frames the rule. Spooky, not gory.",
+     "keywords": ["rule", "rules", "horror", "scary", "creepy", "night", "ghost", "haunted", "knock", "monster", "story", "stories", "never", "don't", "midnight", "survive", "survival", "dark", "spooky"],
      "queries": ["scary rules story shorts", "horror rules animation", "creepy story shorts animated"]},
     {"id": "money", "name": "Money explained simply", "style": "B9", "pillar": "Money basics",
      "audience": "young adults starting out", "topic": "money and economics ideas explained with drawings",
      "direction": "Explain one money/economics idea (inflation, compound growth, opportunity cost, scarcity, "
                   "how banks create money...) with a tiny story and a drawing. No investment advice, no products.",
+     "keywords": ["money", "dollar", "bank", "inflation", "economy", "economics", "economic", "rich", "debt", "save", "saving", "invest", "price", "prices", "cost", "cash", "budget", "coin", "tax", "salary", "credit", "finance", "financial", "pay"],
      "queries": ["money explained shorts", "economics explained simply", "how money works shorts"]},
 ]
 

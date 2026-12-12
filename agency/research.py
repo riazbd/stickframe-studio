@@ -21,6 +21,17 @@ def is_english(title: str) -> bool:
     return not re.search(r"\b(hindi|kaise|kya|hai|nahi|kabhi|bhi|ki|ko|mein|ka)\b", title, re.I)
 
 
+def on_topic(title: str, niche: dict) -> bool:
+    """YouTube search for "scary rules story shorts" also returned a GTA clip and war news, and every hot title was fed
+    to idea generation and packaging as inspiration. Keep only titles that name something of the niche's own."""
+    words = niche.get("keywords") or next((x.get("keywords") for x in playbook.NICHES if x["id"] == niche.get("id")), None) or []
+    if not words:
+        return True
+    low = title.lower()
+    # word starts: "knock" finds "knocked"; words of three letters or less must stand alone ("pay" is not "paypal")
+    return any(re.search(r"(?<![a-z])" + re.escape(w) + (r"(?![a-z])" if len(w) <= 3 else ""), low) for w in words)
+
+
 def scan_niche(niche: dict, days: int = 14) -> list[dict]:
     seen: dict[str, dict] = {}
     for q in niche["queries"]:
@@ -34,7 +45,7 @@ def scan_niche(niche: dict, days: int = 14) -> list[dict]:
             continue
         for it in r.get("items", []):
             vid = it["id"].get("videoId")
-            if vid and is_english(it["snippet"]["title"]):
+            if vid and is_english(it["snippet"]["title"]) and on_topic(it["snippet"]["title"], niche):
                 seen[vid] = {"id": vid, "title": it["snippet"]["title"], "channel": it["snippet"]["channelId"],
                              "published": it["snippet"]["publishedAt"]}
     if not seen:
@@ -77,4 +88,5 @@ def run_daily(niches: list[dict]) -> dict:
 
 
 def inspiration(niche_id: str, n: int = 8) -> list[str]:
-    return [v["title"] for v in (db.kv_get("research", {}) or {}).get(niche_id, [])[:n]]
+    titles = [v["title"] for v in (db.kv_get("research", {}) or {}).get(niche_id, []) if on_topic(v["title"], {"id": niche_id})]
+    return titles[:n]

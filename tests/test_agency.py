@@ -359,3 +359,12 @@ def test_judge_looks_at_each_scene_finished():
     assert len(ts) == 12 and all(0 < t < 20 for t in ts)
     assert 10.0 - judge.SETTLE in ts and 20.0 - judge.SETTLE in ts
     assert len(judge.sample_times(30.0, None)) == 12  # no timeline: evenly spaced as before
+
+
+def test_research_keeps_only_titles_on_the_niche():
+    from agency import research
+    assert not research.on_topic("GTA V gulli bulli #cartoon #gta5 #short", {"id": "rules"})
+    assert research.on_topic("I spent 1,000 days in a bunker. Then someone knocked", {"id": "rules"})
+    assert research.on_topic("How Money Works", {"id": "money"})
+    assert not research.on_topic("The Fastest Gunman Never Draws First!", {"id": "psych"})
+    assert research.on_topic("anything at all", {"id": "unknown"})

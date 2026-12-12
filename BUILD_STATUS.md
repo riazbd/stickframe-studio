@@ -603,3 +603,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - `b9/rule_layout.draft`: every other board (a fresh canvas and its continuation) mirrors: presenter on the right
   facing left, drawings on the left, the long-format arrow pointing left. User: "completely same template in all shorts".
 - Test: `test_every_other_board_swaps_presenter_and_drawing`. Short and long frames checked by eye.
+
+## 2026-12-12 Trend research stays on topic
+
+- `research.on_topic` + per-niche `keywords` in playbook.NICHES: YouTube search for the rules niche returned a GTA
+  clip and war news as "hot" titles, and those were fed to idea generation and packaging. Off-topic titles are now
+  dropped at scan time and again when inspiration is read (so today's stored scan is filtered too).
+- Test: `test_research_keeps_only_titles_on_the_niche`.
