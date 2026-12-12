@@ -240,7 +240,8 @@ def _torso(j: dict, f: float, side: float, H: float, w: Widths, build: float) ->
 
 def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face: FaceState, talking: float,
                 op: float = 1.0, light_dir: float = -1.0, widths: Widths | None = None, shadow: bool = True,
-                grounded: bool = True, lift: float = 0.0, closed_hands: tuple[bool, bool] = (False, False)) -> None:
+                grounded: bool = True, lift: float = 0.0, closed_hands: tuple[bool, bool] = (False, False),
+                mouth_shape: str = "") -> None:
     w = widths or Widths()
     j = sk.joints
     f = sk.facing
@@ -392,7 +393,8 @@ def draw_person(cv: Canvas, sk: Skeleton, prop: RigProportions, look: Look, face
     if front_view:
         draw_group(cv, arm_group("b", 1.0), look.line, lw)
     draw_head(cv, j["head"], prop.head_r * H, f, look, face, talking, H, op, sx, lw, back=True)
-    draw_head(cv, j["head"], prop.head_r * H, f, look, face, talking, H, op, sx, lw, back=False)
+    draw_head(cv, j["head"], prop.head_r * H, f, look, face, talking, H, op, sx, lw, back=False,
+              mouth_shape=mouth_shape)
     draw_group(cv, arm_group("f", 1.0), look.line, lw)
 
 
@@ -451,7 +453,7 @@ def _covers_ears(look: Look) -> bool:
 
 
 def draw_head(cv: Canvas, c: Pt, r: float, f: float, look: Look, fc: FaceState, talking: float, H: float, op: float,
-              sx: float, lw: float, back: bool) -> None:
+              sx: float, lw: float, back: bool, mouth_shape: str = "") -> None:
     hx, hy = c
     side = abs(f)
     d = 1.0 if f >= 0 else -1.0
@@ -473,7 +475,7 @@ def draw_head(cv: Canvas, c: Pt, r: float, f: float, look: Look, fc: FaceState, 
     outer = sketch.arc(hx, hy, r * 0.9, r * 0.97, a0, a1, 14)
     inner = [(x - sx * r * 0.2, y) for x, y in reversed(outer)]
     cv.polygon(outer + inner, fill=shade(look.skin, look.shade + 0.08), opacity=op * 0.8)
-    _face(cv, hx, hy, r, f, look, fc, talking, H, op, lw)
+    _face(cv, hx, hy, r, f, look, fc, talking, H, op, lw, mouth_shape)
     _hair_front(cv, hx, hy, r, f, look, op, lw)
     if ears and side > 0.45 and hs not in ("cap", "hat"):  # turned: the near ear sits on the head, over the hairline
         ex, ey = _ear_pos(hx, hy, r, f)
@@ -483,7 +485,7 @@ def draw_head(cv: Canvas, c: Pt, r: float, f: float, look: Look, fc: FaceState, 
         _ear(cv, ex, ey + r * 0.04, r, d, look, op, lw)
 
 
-def _face(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, talking: float, H, op, lw) -> None:
+def _face(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, talking: float, H, op, lw, mouth_shape: str = "") -> None:
     side = abs(f)
     d = 1.0 if f >= 0 else -1.0
     cx = hx + f * r * 0.42
@@ -539,7 +541,9 @@ def _face(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, talking: float, H
     mx, my = cx + d * side * r * 0.1, hy + r * 0.47
     mw = r * 0.42 * fc.mouth_width * (1 - 0.4 * side)
     c = fc.mouth_curve
-    if mo > 0.08:
+    if mouth_shape and mouth_shape != "X":
+        _viseme(cv, mouth_shape, mx, my, r * 0.42 * (1 - 0.4 * side), r, c, line, lw, op)
+    elif mo > 0.08:
         oh = r * (0.05 + 0.2 * mo)
         top = sketch.quad((mx - mw / 2, my - c * r * 0.04), (mx, my - oh * 0.35 + c * r * 0.05), (mx + mw / 2, my - c * r * 0.04), 8)
         bot = sketch.quad((mx + mw / 2, my - c * r * 0.04), (mx, my + oh + c * r * 0.06), (mx - mw / 2, my - c * r * 0.04), 8)
@@ -569,6 +573,50 @@ def _face(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, talking: float, H
     if "tears" in fc.extras:
         for ex, _s in eyes:
             cv.ellipse(ex, ey + eh + r * 0.12, r * 0.05, r * 0.09, fill="#9cc8e6", opacity=op * 0.9)
+
+
+def _viseme(cv: Canvas, shape: str, mx: float, my: float, mw0: float, r: float, curve: float, line: str, lw: float,
+            op: float) -> None:
+    """One lip-sync mouth shape (A-H), centred at (mx, my); `curve` keeps the expression's smile or frown at the corners.
+    A pressed lips (M B P), B teeth just apart, C open, D wide open, E rounded, F small pucker (OO W), G top teeth on the
+    lower lip (F V), H open with the tongue up (L)."""
+    inside, teeth, tongue = "#5a2228", "#f6f1ea", "#c95b62"
+    lift = curve * r * 0.04
+    if shape == "A":  # pressed lips: a firm line, the lips rolled in a little
+        w = mw0 * 0.8
+        pts = sketch.quad((mx - w / 2, my - lift), (mx, my + curve * r * 0.06), (mx + w / 2, my - lift), 8)
+        cv.ink(pts, line, lw * 1.35, opacity=op, taper=0.25)
+        cv.ink(sketch.quad((mx - w * 0.3, my + r * 0.05), (mx, my + r * 0.07), (mx + w * 0.3, my + r * 0.05), 6),
+               line, lw * 0.6, opacity=op * 0.45, taper=0.5)
+        return
+    if shape == "F":  # small round pucker
+        cv.ellipse(mx, my + r * 0.03, mw0 * 0.26, r * 0.11, fill=inside, stroke=line, width=lw * 0.9, opacity=op)
+        cv.ellipse(mx, my + r * 0.03, mw0 * 0.42, r * 0.15, stroke=shade("#c97a72", 0.85), width=lw * 0.9, opacity=op * 0.6)
+        return
+    # open shapes: (width, open height, teeth on top, tongue)
+    w, h, top_teeth, tng = {
+        "B": (0.85, 0.09, True, False), "C": (1.0, 0.2, True, False), "D": (1.1, 0.33, True, True),
+        "E": (0.62, 0.24, False, False), "G": (0.82, 0.07, True, False), "H": (0.95, 0.21, True, True),
+    }.get(shape, (0.9, 0.15, True, False))
+    w *= mw0
+    oh = r * h
+    top = sketch.quad((mx - w / 2, my - lift), (mx, my - oh * 0.3 + curve * r * 0.03), (mx + w / 2, my - lift), 10)
+    bot = sketch.quad((mx + w / 2, my - lift), (mx, my + oh + curve * r * 0.05), (mx - w / 2, my - lift), 10)
+    mouth = top + bot
+    cv.polygon(mouth, fill=inside, opacity=op)
+    if tng:
+        # the lower lip's curve dips to about half of oh at the centre; L lifts the tongue tip to the top teeth
+        ty = my + oh * (0.08 if shape == "H" else 0.3)
+        cv.ellipse(mx, ty, w * 0.22, oh * (0.14 if shape == "H" else 0.16), fill=tongue, opacity=op)
+    if top_teeth:
+        band = oh * (0.55 if shape in ("B", "G") else 0.32)
+        tt = [(x, y) for x, y in top[1:-1]]
+        cv.polygon(tt + [(mx + w * 0.34, my - lift + band * 0.5), (mx, my - oh * 0.3 + band), (mx - w * 0.34, my - lift + band * 0.5)],
+                   fill=teeth, opacity=op * 0.95)
+    if shape == "G":  # the lower lip tucks up under the top teeth
+        cv.ink(sketch.quad((mx - w * 0.42, my + oh * 0.6), (mx, my + oh * 1.25), (mx + w * 0.42, my + oh * 0.6), 8),
+               shade("#c97a72", 0.9), lw * 1.6, opacity=op * 0.9, taper=0.3)
+    cv.polygon(mouth, stroke=line, width=lw * 0.85, opacity=op)
 
 
 def _hair_back(cv: Canvas, hx, hy, r, f, look: Look, op, lw) -> None:

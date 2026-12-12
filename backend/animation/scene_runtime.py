@@ -198,7 +198,12 @@ class CharActor:
                 pose["lift"] = pose.get("lift", 0) + ov.params.get("h", 0.22) * 4 * u2 * (1 - u2)
             elif ov.kind == "celebrate":
                 pose = add_pose(pose, {"fs": 10 * math.sin((t - ov.t0) * 14), "bs": -10 * math.sin((t - ov.t0) * 14)}, env)
-        if talk > 0:
+        mouth_shape = ""
+        if talk > 0 and rt.mouth is not None:
+            # lip sync: the shape the voice is making now; between lines the mouth closes
+            mouth_shape = rt.mouth(rt.scene_start + t) if talk >= 0.5 else "X"
+            talk_amt = talk if mouth_shape not in ("", "X") else 0.0
+        elif talk > 0:
             env_v = rt.speech_env(rt.scene_start + t) if rt.speech_env else 0.6 + 0.4 * math.sin(t * 31)
             talk_amt = talk * max(0.0, (0.5 + 0.5 * math.sin(t * 2 * math.pi * 5.2 + self.seed)) * env_v)
         else:
@@ -223,7 +228,7 @@ class CharActor:
                     if w > 0:
                         ik[limb] = (target(t), w)
         return CharacterState(self.ref, self.cid, x, y, s["scale"], facing, pose, face, s["opacity"], ik,
-                              True, talk_amt, self.layer)
+                              True, talk_amt, self.layer, mouth_shape=mouth_shape)
 
 
 class PropActor:
@@ -389,7 +394,7 @@ class LightActor:
 
 class SceneRuntime:
     def __init__(self, scene: dict, style, fmt: str, design_w: int, design_h: int, fps: int = 30, scene_start: float = 0.0,
-                 speech_env: Callable[[float], float] | None = None):
+                 speech_env: Callable[[float], float] | None = None, mouth: Callable[[float], str] | None = None):
         self.scene = scene
         self.style = style
         self.fmt = fmt
@@ -398,6 +403,7 @@ class SceneRuntime:
         self.dur = float(scene["duration"])
         self.scene_start = scene_start
         self.speech_env = speech_env
+        self.mouth = mouth  # lip sync: episode time -> mouth shape (A-H, X), from the narration
         self.ground = style.ground_y(fmt)
         self.horizon = HORIZON
         self.char_unit = style.char_base_height(fmt) / 100.0

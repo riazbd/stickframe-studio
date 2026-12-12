@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..animation.timeline import build_timeline
-from ..audio import mixer
+from ..audio import lipsync, mixer
 from ..captions.engine import CaptionDrawer, build_captions, glyph_report, to_srt, to_vtt
 from ..config.settings import FORMATS
 from ..core.ids import sha256_file, sha256_json
@@ -28,7 +28,7 @@ from . import encoder
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.45"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
+RENDERER_VERSION = "1.0.46"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
 OPENING_SECONDS = 20.0
 
 
@@ -69,6 +69,13 @@ class RenderRequest:
 
 def _scale_for(req: RenderRequest) -> float:
     return req.preview_scale if req.mode == "preview" else 1.0
+
+
+def _mouth_sig(track, s0: float, dur: float) -> list:
+    """The lip-sync cues inside one scene, so a re-voiced line re-renders the scene it falls in."""
+    if track is None:
+        return []
+    return [(round(t, 3), sh) for t, sh in zip(track.times, track.shapes) if s0 - 1.0 <= t <= s0 + dur]
 
 
 def plan_audio(req: RenderRequest, tl, end_time: float) -> dict:
@@ -245,6 +252,14 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
                                       cache_dir=req.cache_dir)
         mix_report_path.write_text(json.dumps(mix_report, indent=1), encoding="utf-8")
     (out_dir / "audio_plan.json").write_text(json.dumps(plan, indent=1, default=str), encoding="utf-8")
+    # lip sync: every talking character's mouth follows the narration's words and voice
+    mouth = None
+    try:
+        mouth = lipsync.episode_track(plan.get("narration") or [],
+                                      {sid: (seg or {}).get("text", "") for sid, seg in req.segments.items()},
+                                      Path(req.cache_dir) if req.cache_dir else None)
+    except Exception:  # noqa: BLE001 - without a track the mouths fall back to the voice-level flap
+        mouth = None
 
     # video segments ------------------------------------------------------------------------
     scale = _scale_for(req)
@@ -270,7 +285,7 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
         cue_sig = [c.to_dict() for c in cues if c.end > s0 and c.start < s0 + sc["duration"]] if drawer else []
         clean = {k: v for k, v in sc.items() if not k.startswith("_")}
         h = sha256_json({"scene": clean, "style": [style.info.id, style.info.version, style.variant], "w": out_w, "fps": fps, "f0": f0, "n": nfr,
-                         "cues": cue_sig, "crf": crf, "preset": preset, "rv": RENDERER_VERSION,
+                         "cues": cue_sig, "mouth": _mouth_sig(mouth, s0, sc["duration"]), "crf": crf, "preset": preset, "rv": RENDERER_VERSION,
                          "prev_tr": (scenes[idx - 1].get("transition") if idx > 0 else None), "has_next": idx + 1 < len(scenes)})[:20]
         key = sc["scene_id"]
         seg_path = seg_dir / f"{key}_{h}.mp4"
@@ -292,7 +307,7 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
             continue
         hooks.check()
         r = SceneRenderer(sc, style, req.fmt, out_w=out_w, fps=fps, scene_start=s0, caption_drawer=drawer,
-                          preview=req.mode == "preview")
+                          preview=req.mode == "preview", mouth=mouth)
         enc = encoder.FrameEncoder(seg_path.with_suffix(".part.mp4"), encoder.VideoParams(r.out_w, r.out_h, fps, crf, preset))
         t_sc = time.perf_counter()
         prev = scenes[idx - 1] if idx > 0 else None

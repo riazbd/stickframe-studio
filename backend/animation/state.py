@@ -40,6 +40,7 @@ class CharacterState:
     talking: float = 0.0
     layer: int = 0
     shadow: bool = True
+    mouth_shape: str = ""     # lip sync shape A-H or X (rest); "" = no lip sync, use `talking`
 
 
 @dataclass

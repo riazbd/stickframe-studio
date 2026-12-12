@@ -32,6 +32,7 @@ class SceneRenderer:
 
     def __init__(self, scene: dict, style, fmt: str, out_w: int | None = None, fps: int = 30, scene_start: float = 0.0,
                  speech_env: Callable[[float], float] | None = None, preview: bool = False,
+                 mouth: Callable[[float], str] | None = None,
                  caption_drawer: Callable[[Image.Image, float, RenderContext], None] | None = None,
                  draw_texts: bool = True):
         spec = FORMATS[fmt]
@@ -50,6 +51,7 @@ class SceneRenderer:
         self.caption_drawer = caption_drawer
         self.draw_texts = draw_texts
         self.speech_env = speech_env
+        self.mouth = mouth
         # 2.5D: a painted room gets its camera move as a move through the room's depth (depth.py) instead of a flat
         # zoom or pan; the 2D runtime then keeps only the shot framing. Falls back to the flat move when the picture
         # has no clear perspective.
@@ -62,7 +64,7 @@ class SceneRenderer:
             self._depth_move = (cam.get("move", "static") or "static", float(cam.get("intensity", 0.06) or 0.06))
             cam["move"] = "shake" if self._depth_move[0] == "shake" else "static"
             self.scene["camera"] = cam
-        self.rt = SceneRuntime(self.scene, style, fmt, self.design_w, self.design_h, fps, scene_start, speech_env)
+        self.rt = SceneRuntime(self.scene, style, fmt, self.design_w, self.design_h, fps, scene_start, speech_env, mouth)
         self.seed = seed_of(self.scene.get("scene_id", "scene"))
         self._bg: Image.Image | None = None
         self._bg_np: np.ndarray | None = None
@@ -132,7 +134,7 @@ class SceneRenderer:
         cam["move"], cam["intensity"] = kind, k
         self.scene["camera"] = cam
         self.rt = SceneRuntime(self.scene, self.style, self.fmt, self.design_w, self.design_h, self.fps,
-                               self.scene_start, self.speech_env)
+                               self.scene_start, self.speech_env, self.mouth)
 
     def _depth_frame(self, fs: FrameState, t: float) -> None:
         """Moves everything drawn in world space with the camera's move through the room: a figure, prop or light

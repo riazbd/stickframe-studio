@@ -122,6 +122,6 @@ def draw(cv: Canvas, st: CharacterState, boil: int, fmt: str, light_dir: float =
     for limb, (target, w) in st.ik.items():
         apply_hand_ik(sk, prop, limb, target, w)
     look = look_for(st.character_id, cast_seed)
-    toon.draw_person(cv, sk, prop, look, st.face, st.talking, op=st.opacity, light_dir=light_dir, shadow=st.shadow,
+    toon.draw_person(cv, sk, prop, look, st.face, st.talking, op=st.opacity, light_dir=light_dir, shadow=st.shadow, mouth_shape=st.mouth_shape,
                      grounded=st.grounded, lift=st.pose.get("lift", 0),
                      closed_hands=(st.pose.get("fe", 0) > 100, st.pose.get("be", 0) > 100))
