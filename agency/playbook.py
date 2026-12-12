@@ -103,6 +103,8 @@ VERTICAL SHORT VISUAL RULES (viewers watch on a phone):
    The story's person is in nearly every scene; a scene with nobody in it is rare.
 8. Every place belongs to the story's world: name it with its setting ("the snowy cabin's kitchen", "the hallway of
    the log cabin", "the woods behind the cabin"), never a bare "the kitchen" or "the street" that could be anywhere.
+9. A Short happens in two or three places, reusing the exact same location name; move only when the narration
+   clearly goes somewhere else, never to a place for one scene and back.
 7. Every scene has at least two visible actions (gesture, reaction, prop reveal/move, camera move).
 """
 

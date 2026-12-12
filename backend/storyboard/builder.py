@@ -1698,6 +1698,38 @@ def split_long_scenes(scenes: list[dict], narration: dict[str, str]) -> list[str
     return notes
 
 
+SHORT_MAX_PLACES = 4
+
+
+def fold_stray_places(scenes: list[dict], max_places: int = SHORT_MAX_PLACES) -> list[str]:
+    """A Short stays in a few places. Judge 2026-12-12 on "The Rooftop Water Tank Rule": the story jumped from a
+    balcony to a hallway, a lobby, back to the balcony and out to a street, eight places in twelve scenes, and
+    read as disjointed (and every place is one more painting). While a Short has more than `max_places` places,
+    a place seen in only one scene is folded into the place of the scene before it (the first scene: the one after)."""
+    def key(sc: dict) -> str:
+        return str((sc.get("background") or {}).get("location") or "").strip().lower()
+
+    notes: list[str] = []
+    for _ in range(len(scenes)):
+        counts: dict[str, int] = {}
+        for sc in scenes:
+            counts[key(sc)] = counts.get(key(sc), 0) + 1
+        if len(counts) <= max_places:
+            break
+        i = next((i for i, sc in enumerate(scenes) if counts[key(sc)] == 1 and len(scenes) > 1), None)
+        if i is None:
+            break
+        src = scenes[i - 1] if i > 0 else scenes[1]
+        old = key(scenes[i])
+        bg = dict(scenes[i].get("background") or {})
+        for k in ("template", "location", "view", "time_of_day", "weather"):
+            if k in (src.get("background") or {}):
+                bg[k] = src["background"][k]
+        scenes[i]["background"] = bg
+        notes.append(f"{scenes[i].get('scene_id')}: '{old}' folded into '{key(scenes[i])}'")
+    return notes
+
+
 def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, payoff: str | None = None,
            narration: dict[str, str] | None = None) -> dict:
     """Apply opening + motion density + shot planning; validate; measure motion. Returns new dict + report.
@@ -1723,6 +1755,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         for sc in scenes:
             keep_figure_texts(sc)
         fill_void_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
+        if fmt == "short":
+            fold_stray_places(scenes)
         tense = bool(narration) and story_tone(narration) == "tense"
         no_clones(scenes, tense)
         people_in_every_scene(scenes, tense)
