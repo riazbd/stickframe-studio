@@ -46,7 +46,7 @@ def main(argv: list[str]) -> int:
         strategist.ensure_niches()
         f = Factory()
         f.ensure_up()
-        print(runner.produce_one(f))
+        print(runner.produce_one(f, "long" if "--long" in argv else "short"))
     elif cmd in ("pause", "resume"):
         db.kv_set("paused", cmd == "pause")
         print("paused" if cmd == "pause" else "running")

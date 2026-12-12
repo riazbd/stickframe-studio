@@ -165,9 +165,10 @@ class Factory:
 
     # ------------------------------------------------------------ production
     def produce(self, name: str, niche: dict, notes: str, fmt: str = "short", log=print, storyboard_notes: str = "") -> dict:
+        lng = fmt == "long"
         settings = {"topic": niche["topic"], "pillar": niche["pillar"], "audience": niche["audience"], "language": "en",
                     # models write ~20% under the asked length: asking for 46-56 s lands at the 40-50 s we want
-                    "min_s": 46, "max_s": 56,
+                    "min_s": playbook.LONG["ask_min_s"] if lng else 46, "max_s": playbook.LONG["ask_max_s"] if lng else 56,
                     "notes": notes[:4000], "storyboard_notes": storyboard_notes[:3000]}
         host = (getattr(playbook, "SERIES", {}).get(niche.get("id")) or {}).get("host")
         if host:
@@ -176,11 +177,12 @@ class Factory:
         pid = p["id"]
         log(f"project {pid} ({niche['style']})")
         try:
-            return self._run(pid, niche, notes, log)
+            return self._run(pid, niche, notes, log, fmt)
         except Exception as e:
             raise FactoryError(f"[{pid}] {e}") from e
 
-    def _run(self, pid: str, niche: dict, notes: str, log) -> dict:
+    def _run(self, pid: str, niche: dict, notes: str, log, fmt: str = "short") -> dict:
+        min_words = playbook.LONG["min_words"] if fmt == "long" else MIN_WORDS
         self.wait(self.post(f"/projects/{pid}/ideas/generate", {"topic": niche["topic"], "pillar": niche["pillar"],
                                                                  "audience": niche["audience"], "notes": notes[:4000]}), "ideas", 900)
         cands = (self.get(f"/projects/{pid}").get("episode") or {}).get("candidates") or []
@@ -209,7 +211,7 @@ class Factory:
                 if cand is None:
                     continue
                 words = script_words(cand["doc"])
-            if words < MIN_WORDS:
+            if words < min_words:
                 log(f"script attempt {attempt + 1} too short ({words} words)")
                 if fallback is None or words > script_words(fallback["doc"]):
                     fallback = cand

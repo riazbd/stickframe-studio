@@ -387,3 +387,27 @@ def test_every_series_has_one_recurring_host():
     ids = {c["ref"]: c["character_id"] for sc in sb["scenes"] for c in sc.get("characters", [])}
     assert ids[lead] == "b4_mara" and ids["other"] != "b4_mara"
     assert builder.cast_host(sb, "b9_lena", "B4") is None  # a host from another style is ignored
+
+
+def test_long_videos_twice_a_week_in_their_own_slot(agency):
+    """Plan item 4: a long video on each long-video weekday, never two in a row, never in a Shorts slot or queue."""
+    import calendar
+    db, playbook, strategist, runner = agency
+    from agency import packaging
+    day = next(d for d in range(1, 8) if time.gmtime(calendar.timegm((2027, 1, d, 9, 0, 0))).tm_wday in playbook.LONG["weekdays_utc"])
+    on = calendar.timegm((2027, 1, day, 9, 0, 0))
+    off = next(on + k * 86400 for k in range(1, 7) if time.gmtime(on + k * 86400).tm_wday not in playbook.LONG["weekdays_utc"])
+    assert runner.long_due(on) and not runner.long_due(off)
+    db.execute("INSERT INTO videos (id,niche,fmt,status,created_at) VALUES ('L1','money','long','ready',?)", (on - 3600,))
+    assert not runner.long_due(on)          # one is already made
+    assert runner.backlog() == 0             # and it doesn't fill the Shorts queue
+    slot = runner._slots(on, fmt="long")[0]
+    assert time.strftime("%H:%M", time.gmtime(slot)) == playbook.LONG["slot_utc"]
+    assert all(time.strftime("%H:%M", time.gmtime(t)) in playbook.PUBLISH_SLOTS_UTC for t in runner._slots(on))
+    assert "LONG VIDEO RULES" in strategist.notes_for(strategist.niches()[0], "long")
+    assert "HORIZONTAL" in strategist.storyboard_notes_for(strategist.niches()[0], "long")
+    meta = packaging.build(lambda p, n: {"title": "How banks really make money", "description": "Where your deposit goes."},
+                           {"name": "Money", "pillar": "Money basics", "audience": "adults"}, {"title": "t"},
+                           {"segments": []}, [], {}, fmt="long")
+    assert "#shorts" not in meta["description"]
+    assert runner.watch_url({"fmt": "long", "yt_id": "abc"}).endswith("watch?v=abc")

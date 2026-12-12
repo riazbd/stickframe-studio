@@ -27,8 +27,8 @@ OPENROUTER_MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl
 PASS_SCORE = 5.0  # 10 = top 1% of Shorts; below 5 the video is weak enough to hurt the channel
 N_FRAMES = 12
 
-PROMPT = """You are a strict YouTube Shorts editor. Above is a 3x4 grid of frames, in order, each the finished picture of a scene just before its cut, from a {dur:.0f}-second
-vertical Short (read left-to-right, top-to-bottom). Narration:
+PROMPT = """You are a strict YouTube {kind} editor. Above is a 3x4 grid of frames, in order, each the finished picture of a scene just before its cut, from a {dur:.0f}-second
+{shape} (read left-to-right, top-to-bottom). Narration:
 \"\"\"{script}\"\"\"
 
 Judge as a viewer scrolling on a phone. Score each 1-10 (10 = top 1% of Shorts):
@@ -184,7 +184,7 @@ def _openrouter(img: bytes, prompt: str) -> tuple[dict | None, str]:
     return None, last
 
 
-def judge(video: Path, script_text: str, duration: float, keep_sheet: Path | None = None) -> dict:
+def judge(video: Path, script_text: str, duration: float, keep_sheet: Path | None = None, fmt: str = "short") -> dict:
     """{"verdict": "pass"|"fail"|"unjudged", "score": float, ...scores, problems, fixes}
     keep_sheet: also save the frame grid there (for the owner's Telegram report and later review)."""
     try:
@@ -196,7 +196,8 @@ def judge(video: Path, script_text: str, duration: float, keep_sheet: Path | Non
             keep_sheet.write_bytes(img)
         except OSError:
             pass
-    prompt = PROMPT.format(dur=duration or 40, script=script_text[:2500])
+    kind, shape = ("long-form video", "horizontal YouTube video") if fmt == "long" else ("Shorts", "vertical Short")
+    prompt = PROMPT.format(dur=duration or 40, script=script_text[:2500], kind=kind, shape=shape)
     reasons = ""
     for fn in (_gemini, _openrouter):
         out, why = fn(img, prompt)

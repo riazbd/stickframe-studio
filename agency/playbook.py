@@ -91,3 +91,42 @@ MAX_ATTEMPTS_PER_DAY = 12   # every attempt incl. rejected/failed: caps free-API
 CAP_COUNTS_FROM = 1796992000  # VPS go-live (2026-12-11 12:26 UTC): earlier rows were PC test runs
 LIMITS_RESET_AT = 1797020216  # owner asked to reset the daily limits (2026-12-11 20:17 UTC): earlier attempts don't count
 MIN_SAMPLE_PER_NICHE = 12   # published videos before a niche can be judged
+
+# ---------------------------------------------------------------- long videos
+# Plan item 4: long-form builds watch time and gives a Shorts viewer somewhere to go next. Two a week, made on the
+# listed UTC weekdays, published at their own slot (17:00 UTC = 12:00 ET) so they never take a Short's slot.
+LONG = {
+    "weekdays_utc": [2, 5],      # Wednesday and Saturday
+    "slot_utc": "17:00",
+    "ask_min_s": 420, "ask_max_s": 560,   # models write ~20% under the asked length: lands at about 6-8 minutes
+    "min_words": 650,            # under ~4.5 minutes it is not a long video
+    "attempts_per_day": 2,
+    "gap_days": 2.5,             # a good long video in this window means the next one isn't due yet
+}
+
+LONG_RULES = """\
+LONG VIDEO RULES (a 6-8 minute horizontal YouTube video; follow all):
+1. Hook in the first 10 seconds: the most surprising claim or a "you" situation, then promise what the viewer will
+   know by the end. Never introduce yourself or the channel.
+2. Structure: 4-6 chapters. Each chapter makes one sub-point with its own mini story or concrete example, and they
+   build to one payoff. End each chapter on a question the next chapter answers, so the viewer stays.
+3. "text" is exactly what the narrator SAYS out loud, like a friend explaining over coffee: concrete, uses "you".
+   It NEVER describes the screen or camera ("appears", "shows", "on screen", "zooms"). Visuals go ONLY in "visual".
+4. LENGTH: 850-1100 spoken words in total. Fewer than 750 words is a failure.
+5. Write 50-80 segments of 10-20 words each. Every segment is a new shot.
+6. Close with a one-line recap and a CTA of at most 5 words tied to the series. Never "like and subscribe".
+7. Must be TRUE or clearly framed as a story/rule-game. No fake statistics, no medical/financial advice, no real
+   private people.
+"""
+
+LONG_STORYBOARD_RULES = """\
+HORIZONTAL LONG VIDEO VISUAL RULES (16:9, watched on laptops and TVs as well as phones):
+1. Show literally what each line says: an object or action the narration names is on screen, large and clear.
+2. A new shot every line: change place, camera (push_in for close-ups), prop or action. Never the same room and pose
+   for more than two segments.
+3. Scene 1 is the hook: one large, clear subject that matches the first line.
+4. Each chapter opens somewhere new (a new place or a fresh board), so the viewer feels the video move on.
+5. On-screen text: at most 6 words per scene, a keyword or number, never the narration sentence.
+6. Only characters and props the narration mentions. No unexplained figures or objects.
+7. Every scene has at least two visible actions (gesture, reaction, prop reveal/move, camera move).
+"""

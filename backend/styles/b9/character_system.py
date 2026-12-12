@@ -31,7 +31,7 @@ CAST: dict[str, dict] = {
 
 LINE_W = 0.0072       # pen width as a fraction of figure height
 FACE_W = 0.85         # face paths relative to body paths
-BASE_HEIGHT = {"short": 600.0, "long": 470.0}
+BASE_HEIGHT = {"short": 600.0, "long": 580.0}  # = TRAITS.char_height
 
 
 def proportions(character_id: str, fmt: str) -> RigProportions:

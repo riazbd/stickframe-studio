@@ -40,10 +40,12 @@ def strokes(st: PropState, char_height: float) -> list[Stroke]:
             (wx, wy), = sketch.transform([(cx, cy)], st.x, st.y, unit, st.rotation, st.flip)
             rxs, rys = abs(rx * unit), abs(ry * unit)
             if not pr.stroke:
-                if max(rxs, rys) > char_height * 0.03:
-                    continue  # a colour field: not drawn on a whiteboard
-                pts = pen.loop(wx, wy, max(rxs, width * 0.3), max(rys, width * 0.3), seed + i, 0.0, step=2.0)
-                out.append(Stroke(st.ref, pts, width * 1.4, color, "mark", meta={"seed": seed + i}))
+                if max(rxs, rys) / max(st.scale, 1e-6) > char_height * 0.03:
+                    continue  # a colour field: not drawn on a whiteboard (judged at scale 1: a big "?" keeps its dot)
+                # a dot is a solid pen mark: a small loop under a stroke wide enough to fill it (a big one read as a ring)
+                r = max(rxs, rys, width * 0.3)
+                pts = pen.loop(wx, wy, max(rxs * 0.5, width * 0.3), max(rys * 0.5, width * 0.3), seed + i, 0.0, step=2.0)
+                out.append(Stroke(st.ref, pts, max(width * 1.4, r * 1.15), color, "mark", meta={"seed": seed + i}))
                 continue
             pts = pen.loop(wx, wy, rxs, rys, seed + i, amp, step=max(2.5, char_height * 0.01))
             out.append(Stroke(st.ref, pts, width, color, "line", 1.1, meta={"seed": seed + i}))

@@ -131,9 +131,10 @@ def _ink_box(prop_id: str, x: float, y: float, scale: float, rot: float, fmt: st
 def _slot(fmt: str, style, which: str, prop_id: str, flip: bool = False) -> dict:
     g = style.ground_y(fmt)
     pd = PROPS[prop_id]
-    scale = max(0.8, min(3.4, (54.0 if fmt == "short" else 46.0) / max(1.0, pd.size[1])))
+    # long (16:9): drawings were a fifth of the board's height with its top bare; they now read across a room
+    scale = max(0.8, min(4.2, (54.0 if fmt == "short" else 70.0) / max(1.0, pd.size[1])))
     # a long flat thing (a ruler) sized by its height alone ran off the board and across the figure
-    scale = max(0.6, min(scale, (90.0 if fmt == "short" else 80.0) / max(1.0, pd.size[0])))
+    scale = max(0.6, min(scale, (90.0 if fmt == "short" else 120.0) / max(1.0, pd.size[0])))
     if fmt == "short":
         x, bottom = 0.7, (0.44 if which == "A" else g)
     else:
@@ -227,7 +228,13 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
                 keyword_label(seg.get("text", ""), name if first or prop_id != prev_prop else (f"smaller {name}" if smaller else f"more {name}s"),
                               avoid="" if first else prev_label, prop_id=prop_id)
             prev_label = label
-            sc["texts"].append({"ref": "lab" if first else "lab2", "text": label, "role": "label", "x": sl["x"], "y": sl["label_y"],
+            label_y = sl["label_y"]
+            if abs(scale - sl["scale"]) > 1e-3:  # a grown or shrunk drawing: the label follows its real edge
+                bx = _ink_box(prop_id, sl["x"], sl["y"], scale, 0.0, fmt, style)
+                cap = typography.role_size("label", fmt == "short") / spec.height
+                above = fmt != "short" or which == "A"
+                label_y = round(bx[1] - cap * 0.5 - 0.03 if above else bx[3] + cap * 0.5 + 0.035, 3)
+            sc["texts"].append({"ref": "lab" if first else "lab2", "text": label, "role": "label", "x": sl["x"], "y": label_y,
                                 "start": round(min(d - 0.8, on + 1.0), 2)})
             prev_prop = prop_id
         sc["animation_events"] = sorted(evs, key=lambda e: e.get("start", 0))

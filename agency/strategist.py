@@ -84,10 +84,10 @@ def series_for(niche_id: str) -> dict | None:
     return {**base, "episode": done + 1}
 
 
-def notes_for(niche: dict) -> str:
+def notes_for(niche: dict, fmt: str = "short") -> str:
     lessons = db.kv_get("lessons", []) or []
     hot = research.inspiration(niche["id"])
-    parts = [playbook.SHORTS_RULES, playbook.AUDIENCE_RULES, f"NICHE DIRECTION: {niche['direction']}"]
+    parts = [playbook.LONG_RULES if fmt == "long" else playbook.SHORTS_RULES, playbook.AUDIENCE_RULES, f"NICHE DIRECTION: {niche['direction']}"]
     series = series_for(niche["id"])
     if series:
         parts.append(f"SERIES: this is episode {series['episode']} of our series \"{series['name']}\". Each episode stands "
@@ -107,8 +107,8 @@ def notes_for(niche: dict) -> str:
     return "\n\n".join(parts)
 
 
-def storyboard_notes_for(niche: dict) -> str:
-    parts = [playbook.STORYBOARD_RULES]
+def storyboard_notes_for(niche: dict, fmt: str = "short") -> str:
+    parts = [playbook.LONG_STORYBOARD_RULES if fmt == "long" else playbook.STORYBOARD_RULES]
     host = (getattr(playbook, "SERIES", {}).get(niche["id"]) or {}).get("host")
     if host:
         parts.append(f"RECURRING HOST: the lead character (the 'you' of the story or the presenter) is always "
@@ -137,7 +137,9 @@ def score(snap: dict | None) -> float | None:
 def performance(min_age_h: float = 48) -> list[dict]:
     cutoff = time.time() - min_age_h * 3600
     out = []
-    for v in db.rows("SELECT * FROM videos WHERE status='published' AND publish_at < ?", (cutoff,)):
+    # Shorts only: a long video's views grow on another curve and would skew the niche weights
+    for v in db.rows("SELECT * FROM videos WHERE status='published' AND COALESCE(fmt,'short')='short' AND publish_at < ?",
+                     (cutoff,)):
         s = latest_snapshot(v["id"])
         sc = score(s)
         if sc is not None:

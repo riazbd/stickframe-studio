@@ -35,7 +35,7 @@ CAST: dict[str, dict] = {
 LINE_W = 0.0058       # limb ink width as fraction of height
 HEAD_LINE_W = 0.0052
 ARM_HIDE_CLEARANCE = 0.035  # side view: the far arm within this of the torso is behind the body
-BASE_HEIGHT = {"short": 600.0, "long": 470.0}
+BASE_HEIGHT = {"short": 600.0, "long": 540.0}  # = TRAITS.char_height
 
 
 def proportions(character_id: str, fmt: str) -> RigProportions:

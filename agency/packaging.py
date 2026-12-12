@@ -64,7 +64,7 @@ def _hashtags(items) -> list[str]:
 
 
 def build(ask_json, niche: dict, idea: dict, script_doc: dict, hot_titles: list[str], fallback: dict,
-          series: dict | None = None) -> dict:
+          series: dict | None = None, fmt: str = "short") -> dict:
     """Returns {title, alt_titles, description, tags, hashtags, pinned_comment, thumb_text}. Never raises."""
     script = " ".join(re.sub(r"\[[^\]]*\]", "", s.get("text", "")) for s in (script_doc.get("segments") or []))
     prompt = PROMPT.format(niche=niche.get("name", ""), pillar=niche.get("pillar", ""), audience=niche.get("audience", ""),
@@ -77,8 +77,9 @@ def build(ask_json, niche: dict, idea: dict, script_doc: dict, hot_titles: list[
     except Exception:  # LLM down or bad JSON: fall back to StickFrame's metadata
         d = {}
     title = _clean_title(d.get("title")) or _clean_title((fallback.get("titles") or [idea.get("title")])[0])
-    if len(title) > 60:  # Shorts titles get cut on phones
-        title = title[:57].rsplit(" ", 1)[0] + "..."
+    cap = 70 if fmt == "long" else 60  # Shorts titles get cut on phones; long-video titles show up to ~70
+    if len(title) > cap:
+        title = title[:cap - 3].rsplit(" ", 1)[0] + "..."
     alts = [_clean_title(t) for t in (d.get("alt_titles") or []) if _clean_title(t)][:2]
     tags = _tags(d.get("keywords")) or _tags(fallback.get("tags"))
     hashtags = _hashtags(d.get("hashtags")) or _hashtags([niche.get("pillar", "").replace(" ", "")])
@@ -93,7 +94,7 @@ def build(ask_json, niche: dict, idea: dict, script_doc: dict, hot_titles: list[
         tag = re.sub(r"[^A-Za-z0-9]", "", series["name"])
         if tag.lower() not in {h.lower() for h in hashtags}:
             hashtags = hashtags + [tag]
-    tag_line = " ".join(f"#{h}" for h in hashtags + ["shorts"])
+    tag_line = " ".join(f"#{h}" for h in hashtags + ([] if fmt == "long" else ["shorts"]))
     description = f"{head}{desc}\n\n{tag_line}\n\nAnimated with AI assistance."
     return {"title": title, "alt_titles": alts, "description": description, "tags": tags, "hashtags": hashtags,
             "pinned_comment": comment, "thumb_text": thumb, "llm": bool(d)}

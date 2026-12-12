@@ -978,7 +978,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         split_long_scenes(scenes, narration)
     if scenes and (setup or payoff):
         st.build_opening(scenes[0], fmt, setup or "", payoff or "")
-    if narration and fmt == "short" and getattr(st.traits, "drop_spoken_text", False):
+    # long videos burn captions too: a text that repeats the spoken line is noise in either format
+    if narration and getattr(st.traits, "drop_spoken_text", False):
         for sc in scenes:
             drop_spoken_texts(sc, narration)
     hang_wall_props(scenes, st.ground_y(fmt))

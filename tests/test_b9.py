@@ -265,3 +265,34 @@ def test_every_other_board_swaps_presenter_and_drawing():
         flipped = (i // 2) % 2 == 1
         assert (h["x"] > 0.5) == flipped and (p["x"] < 0.5) == flipped
         assert h["facing"] == ("left" if flipped else "right")
+
+
+def test_long_whiteboard_drawings_fill_the_board_and_keep_their_dots():
+    """16:9 boards: drawings were a fifth of the board's height with its top bare; a big "?" lost its dot (it was
+    judged a colour field at its drawn size) and the label of a grown drawing sat on top of it."""
+    from backend.animation.state import PropState
+    from backend.assets.prop_geometry import PROPS
+    from backend.storyboard.builder import build_rule_based, finish
+    from backend.styles.b9 import props as b9_props
+    from tests.scripts import SCRIPTS
+
+    qid = next(k for k in PROPS if "question" in k)
+    st = get_style("B9")
+    marks = [s for s in b9_props.strokes(PropState("q", qid, 500, 500, 3.0, 0.0), st.char_base_height("long")) if s.kind == "mark"]
+    assert marks, "the dot of a large question mark is drawn"
+    sb = finish(build_rule_based(SCRIPTS["phone"], "B9", "long")["storyboard"], "B9", "long", "", "")["storyboard"]
+    H = FORMATS["long"].height
+    for sc in sb["scenes"]:
+        for p in sc["props"]:
+            if p["prop_id"] == "arrow":
+                continue
+            box = [s.bounds() for s in b9_props.strokes(PropState(p["ref"], p["prop_id"], p["x"] * FORMATS["long"].width, p["y"] * H,
+                                                                   p["scale"], 0.0), st.char_base_height("long"))]
+            top, bottom = min(b[1] for b in box) / H, max(b[3] for b in box) / H
+            assert bottom - top > 0.2 or p["prop_id"] in ("ruler", "arrow")
+            lab = next((t for t in sc["texts"] if t["ref"] == ("lab" if p["ref"] == "p1" else "lab2")), None)
+            if lab is None:
+                continue
+            drag = next((e for e in sc["animation_events"] if e.get("action") == "drag" and e.get("target") == lab["ref"]), None)
+            final_y = drag["params"]["y"] if drag else lab["y"]  # an auto-drag writes the label aside, then moves it home
+            assert final_y < top, (sc["scene_id"], p["prop_id"], lab, top)

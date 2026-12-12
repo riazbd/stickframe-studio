@@ -118,8 +118,28 @@ def _pin(v: dict) -> None:
 
 # ---------------------------------------------------------------- producing
 def backlog() -> int:
-    return db.rows("SELECT COUNT(*) n FROM videos WHERE status IN ('ready','scheduled') AND "
-                   "(publish_at IS NULL OR publish_at > ?)", (time.time(),))[0]["n"]
+    """Finished Shorts waiting to go out (long videos have their own slot and don't fill the Shorts queue)."""
+    return db.rows("SELECT COUNT(*) n FROM videos WHERE status IN ('ready','scheduled') AND COALESCE(fmt,'short')='short' "
+                   "AND (publish_at IS NULL OR publish_at > ?)", (time.time(),))[0]["n"]
+
+
+def long_due(now: float | None = None) -> bool:
+    """A long video is due on a long-video weekday when none was made in the last few days and today's long
+    attempts aren't used up."""
+    now = now or time.time()
+    cfg = playbook.LONG
+    if time.gmtime(now).tm_wday not in cfg["weekdays_utc"]:
+        return False
+    good = db.rows("SELECT COUNT(*) n FROM videos WHERE fmt='long' AND status IN ('producing','ready','scheduled','published') "
+                   "AND created_at > ?", (now - cfg["gap_days"] * 86400,))[0]["n"]
+    tries = db.rows("SELECT COUNT(*) n FROM videos WHERE fmt='long' AND created_at > ? "
+                    "AND NOT (status='failed' AND COALESCE(error,'') LIKE 'interrupted%')", (now - 86400,))[0]["n"]
+    return not good and tries < cfg["attempts_per_day"]
+
+
+def watch_url(v: dict) -> str:
+    return (f"https://youtube.com/watch?v={v['yt_id']}" if (v.get("fmt") or "short") == "long"
+            else f"https://youtube.com/shorts/{v['yt_id']}")
 
 
 def attempts_today() -> dict:
@@ -130,22 +150,22 @@ def attempts_today() -> dict:
                    (max(time.time() - 86400, playbook.CAP_COUNTS_FROM, getattr(playbook, "LIMITS_RESET_AT", 0)),))[0]
 
 
-def produce_one(f: Factory) -> dict | None:
+def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     niche = strategist.pick_niche()
     vid = f"v{int(time.time())}"
     now = time.time()
-    db.execute("INSERT INTO videos (id,niche,status,created_at,updated_at,attempts) VALUES (?,?,?,?,?,1)",
-               (vid, niche["id"], "producing", now, now))
-    db.log("produce", f"{vid}: making a {niche['name']} short")
+    db.execute("INSERT INTO videos (id,niche,fmt,status,created_at,updated_at,attempts) VALUES (?,?,?,?,?,?,1)",
+               (vid, niche["id"], fmt, "producing", now, now))
+    db.log("produce", f"{vid}: making a {niche['name']} {'long video' if fmt == 'long' else 'short'}")
     try:
-        out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche),
-                        log=lambda m: db.log("produce", f"{vid}: {m}"), storyboard_notes=strategist.storyboard_notes_for(niche))
+        out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche, fmt), fmt=fmt,
+                        log=lambda m: db.log("produce", f"{vid}: {m}"), storyboard_notes=strategist.storyboard_notes_for(niche, fmt))
     except (FactoryError, Exception) as e:  # one failed video never stops the channel
         db.update_video(vid, status="failed", error=str(e)[:1000])
         db.log("produce", f"{vid} failed: {str(e)[:300]}")
         return None
     meta = packaging.build(f.ask_json, niche, out["idea"], out["script"], research.inspiration(niche["id"]), out["meta"],
-                           series=strategist.series_for(niche["id"]))
+                           series=strategist.series_for(niche["id"]), fmt=fmt)
     title = meta["title"]
     out["idea"]["comment"] = meta["pinned_comment"]
     db.update_video(vid, status="ready", project_id=out["project_id"], title=title, idea=out["idea"],
@@ -154,7 +174,8 @@ def produce_one(f: Factory) -> dict | None:
                                 "lessons": len(db.kv_get("lessons", []) or [])})
     storage.slim_render(out["project_id"], Path(out["video"]))
     script_text = " ".join(s.get("text", "") for s in out["script"].get("segments") or [])
-    verdict = judge.judge(Path(out["video"]), script_text, float(out.get("duration") or 0), keep_sheet=storage.sheet_path(vid))
+    verdict = judge.judge(Path(out["video"]), script_text, float(out.get("duration") or 0), keep_sheet=storage.sheet_path(vid),
+                          fmt=fmt)
     db.update_video(vid, experiment={"niche": niche["id"], "style": niche["style"], "duration": out.get("duration"),
                                      "lessons": len(db.kv_get("lessons", []) or []), "judge": verdict})
     if verdict.get("verdict") == "fail":
@@ -169,12 +190,13 @@ def produce_one(f: Factory) -> dict | None:
 
 
 # ---------------------------------------------------------------- publishing
-def _slots(after: float, n: int = 40) -> list[float]:
+def _slots(after: float, n: int = 40, fmt: str = "short") -> list[float]:
     taken = {round(r["publish_at"]) for r in db.rows("SELECT publish_at FROM videos WHERE publish_at IS NOT NULL")}
     out, day = [], time.gmtime(after)
     base = calendar.timegm((day.tm_year, day.tm_mon, day.tm_mday, 0, 0, 0))
+    times = [playbook.LONG["slot_utc"]] if fmt == "long" else playbook.PUBLISH_SLOTS_UTC
     for d in range(14):
-        for hhmm in playbook.PUBLISH_SLOTS_UTC:
+        for hhmm in times:
             h, m = map(int, hhmm.split(":"))
             t = base + d * 86400 + h * 3600 + m * 60
             if t > after and round(t) not in taken:
@@ -185,11 +207,12 @@ def _slots(after: float, n: int = 40) -> list[float]:
 def publish_ready() -> int:
     n = 0
     for v in db.rows("SELECT * FROM videos WHERE status='ready' ORDER BY created_at"):
-        slot = _slots(time.time() + 45 * 60)[0]
+        lng = (v.get("fmt") or "short") == "long"
+        slot = _slots(time.time() + 45 * 60, fmt="long" if lng else "short")[0]
         meta = json.loads(v["meta"] or "{}")
         tags = [t for t in (meta.get("tags") or []) if t][:15]
         desc = (meta.get("description") or "").strip()
-        if "#shorts" not in desc.lower():
+        if not lng and "#shorts" not in desc.lower():
             desc = f"{desc}\n\n#shorts".strip()
         try:
             yt = youtube.upload(Path(v["video_path"]), v["title"], desc, tags, slot)
@@ -203,8 +226,8 @@ def publish_ready() -> int:
         when = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(slot))
         db.log("publish", f"{v['id']} uploaded as {yt}, goes public {when}: {v['title']}")
         score = (json.loads(v["experiment"] or "{}").get("judge") or {}).get("score", "-")
-        telegram.send_photo(storage.sheet_path(v["id"]), f"New short scheduled ({when}), judge {score}\n{v['title']}\n"
-                                                         f"https://youtube.com/shorts/{yt}")
+        telegram.send_photo(storage.sheet_path(v["id"]), f"New {'long video' if lng else 'short'} scheduled ({when}), "
+                                                         f"judge {score}\n{v['title']}\n{watch_url({**v, 'yt_id': yt})}")
         n += 1
     return n
 
@@ -220,7 +243,7 @@ def daily_report() -> str:
              f"New videos today: {len(good)}. Live videos: {len(live)}. Waiting to go out: {backlog()}."]
     for v in good:
         when = time.strftime("%d %b %H:%M UTC", time.gmtime(v["publish_at"])) if v["publish_at"] else "soon"
-        lines.append(f"- {v['title'][:60]} ({when})" + (f" https://youtube.com/shorts/{v['yt_id']}" if v["yt_id"] else ""))
+        lines.append(f"- {v['title'][:60]} ({when})" + (f" {watch_url(v)}" if v["yt_id"] else ""))
     if dropped:
         lines.append(f"Quality filter: {dropped} drafts did not meet the bar and were discarded. Only videos that pass go out.")
     top = []
@@ -271,11 +294,14 @@ def tick(produce: bool = True) -> None:
                 db.kv_set("budget_alert_day", time.strftime("%Y-%m-%d"))
         if produce:
             for _ in range(playbook.MAX_PRODUCE_PER_TICK):
-                if backlog() >= playbook.BACKLOG_TARGET:
-                    break
                 day = attempts_today()
                 if (day["good"] or 0) >= playbook.MAX_PRODUCE_PER_DAY or day["n"] >= playbook.MAX_ATTEMPTS_PER_DAY:
                     db.log("tick", f"daily cap reached ({day['good'] or 0} good, {day['n']} attempts in 24h): not producing")
+                    break
+                if long_due():
+                    produce_one(f, "long")  # its own slot: doesn't wait for room in the Shorts queue
+                    break
+                if backlog() >= playbook.BACKLOG_TARGET:
                     break
                 produce_one(f)
         publish_ready()

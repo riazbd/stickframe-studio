@@ -176,7 +176,7 @@ def generate_script(style_id: str, fmt: str, idea: dict, settings: dict, previou
                                          ensure_ascii=False),
                          hook_words=16 if fmt == "short" else 26, audio_tags=", ".join(GEMINI_AUDIO_TAGS))
     prompt = _with_instructions(prompt, {"notes": settings.get("notes")})
-    doc, res = _ask_json(prompt, "script", 3500 if fmt == "long" else 1600, validate=lambda d: ScriptDoc.model_validate(d),
+    doc, res = _ask_json(prompt, "script", 7000 if fmt == "long" else 1600, validate=lambda d: ScriptDoc.model_validate(d),
                          use_cache=False)
     checks = check_script(doc, fmt, min_s, max_s, previous_texts)
     return {"doc": doc.model_dump(), "checks": checks, "source": res.source, "attempts": res.attempts}

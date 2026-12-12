@@ -634,3 +634,17 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   notes name it, and `builder.cast_host` (run on both the AI and rule storyboards in the `ai_storyboard` job) gives the
   lead (the ref in the most scenes, never a threat figure) that look, swapping with any other ref already wearing it.
 - Test `test_every_series_has_one_recurring_host`. One frame per style checked by eye.
+
+## 2026-12-12 Long videos, twice a week (RV 1.0.33)
+
+- Plan item 4. `playbook.LONG`: on Wednesdays and Saturdays (UTC) the tick makes one 16:9 long video (asked 420-560 s,
+  so 6-8 min lands; at least 650 words) before Shorts, at most 2 attempts a day, none if a good one exists from the last
+  2.5 days. It publishes in its own slot (17:00 UTC) and never fills the Shorts queue (`backlog()` counts Shorts only).
+  `LONG_RULES` (chapters, re-hooks, 850-1100 words, 50-80 segments) and `LONG_STORYBOARD_RULES` replace the Shorts rules
+  for it; packaging drops `#shorts` and allows 70-character titles; the judge is told it is a horizontal video; links
+  use watch?v=; niche weights read Shorts only. `python -m agency produce --long` makes one by hand.
+- Script generation for long videos may use 7000 output tokens (was 3500, too few for 900 words plus visuals).
+- 16:9 frames checked for B1, B4 and B9: B9 long figures (BASE_HEIGHT 580) and drawings (70 units tall) are larger, so
+  the board's top is no longer bare; a grown drawing's label follows its real top edge; B1 long figures 540. A large "?"
+  kept losing its dot (judged a colour field at drawn size); dots are now judged at scale 1 and drawn solid.
+- Tests: `test_long_videos_twice_a_week_in_their_own_slot`, `test_long_whiteboard_drawings_fill_the_board_and_keep_their_dots`.
