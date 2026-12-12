@@ -90,6 +90,34 @@ def names_other_place(template: str, location: str) -> bool:
     return False
 
 
+PLAIN = {"the", "a", "an", "of", "in", "on", "at", "by", "with", "and", "outside", "inside", "near", "next", "to", "old",
+         "small", "big", "dark", "empty", "quiet", "same", "other", "his", "her", "their", "your", "my", "house", "home",
+         "front", "back", "side", "place", "area", "spot", "room", "corner", "night", "day", "evening", "morning"}
+
+
+WORLD_WORDS = ("snowy", "snow", "cabin", "log", "beach", "seaside", "desert", "farm", "barn", "mountain", "lakeside",
+               "jungle", "tropical", "medieval", "castle", "space", "spaceship", "underwater", "winter", "rainy", "village",
+               "ranch", "island", "arctic", "camp", "campsite")
+
+
+def story_world(locations: list[str]) -> list[str]:
+    """Setting words that several of a video's places share, or that its outdoor places carry ('snowy', 'cabin')."""
+    found: list[str] = []
+    for loc in locations:
+        for w in re.findall(r"[a-z]+", (loc or "").lower()):
+            if w in WORLD_WORDS and w not in found:
+                found.append(w)
+    return found[:3]
+
+
+def own_words(location: str, template: str) -> list[str]:
+    """The words of a place name that its stock description does not cover ('cabin', 'hearth' in 'cabin hearth')."""
+    from ..storyboard.places import template_nouns
+    own = " ".join(template_nouns(template)).lower()
+    words = re.findall(r"[a-z][a-z'-]{2,}", (location or "").lower())
+    return [w for w in words if w not in PLAIN and w.rstrip("s") not in own and w not in own]
+
+
 def positive_location(text: str) -> str:
     """Rewrite negated features as positive words ('with no windows' -> 'windowless, solid bare walls all round')."""
     def sub(m: re.Match) -> str:
@@ -144,11 +172,17 @@ class PaintKit:
                     "of the floor bare" if template in self.indoor else "an outdoor place")
             return f"{loc} ({kind})"
         base = without_features(self.places.get(template) or self.places.get("blank") or "an empty stage", neg)
+        if loc and own_words(loc, template):
+            # frames 2026-12-12: "cabin hearth" came out as a suburban living room with a sofa and no fireplace,
+            # because the stock description outweighed the place's own words
+            return (f"{loc}: paint exactly what these words name, with the building, materials, era and the things "
+                    f"they name (the words that matter most: {', '.join(own_words(loc, template)[:3])}); otherwise furnish it "
+                    f"like {base}")
         return f"{loc} ({base})" if loc else base
 
     def prompt(self, template: str, location: str, time_of_day: str, mood: str, portrait: bool,
                same_place_as_reference: bool = False, features: list[str] | None = None, view: int = 0,
-               view_ref: bool = False) -> str:
+               view_ref: bool = False, world: list[str] | None = None) -> str:
         parts = []
         if view and view_ref:
             parts.append("The same place as the reference image, same painting style, palette, time of day and light, "
@@ -162,6 +196,11 @@ class PaintKit:
         if template not in PASSAGES and not re.search(r"\b(hall|hallway|corridor|alley|tunnel|stair)", location or "", re.I) \
                 and view in (0, 1):
             parts.append(STAGE if template in self.indoor else OUTDOOR_STAGE)
+        lacking = [w for w in (world or []) if w not in (location or "").lower()]
+        if lacking:
+            # frames 2026-12-12: a snowy-cabin story painted its "kitchen" and "hallway" as a suburban flat
+            parts.append(f"This place is part of the same story world: {' '.join(lacking)}; let that show in the "
+                         "building, its materials and whatever is seen through a window or door.")
         if features:
             features = [f for f in (scrub(x) for x in features) if f]
         if features:

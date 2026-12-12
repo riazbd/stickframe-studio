@@ -27,6 +27,7 @@ from ..database.repo import log_activity
 from ..rendering.mood import scene_look
 from ..styles.registry import canonical, get_style
 from . import budget, cloudflare_painter, kaggle_painter, modal_app, modal_client, picture_check, scene_fit
+from .kit import story_world
 
 log = get_logger("stickframe.painter")
 
@@ -212,10 +213,12 @@ def paint_project(pid: str, scenes: list[dict], style_id: str, fmt: str, keys: l
     painted, errors, notes = [], [], []
     stats = {"rejected": 0}
 
+    world = story_world([g["location"] for g in groups])
+
     def job(g: dict, ref: dict | None) -> dict:
         prompt = kit.prompt(g["template"], g["location"], g["time_of_day"], g["mood"], portrait,
                             same_place_as_reference=bool(ref) and not g["view"], features=g.get("features"),
-                            view=g["view"], view_ref=False)
+                            view=g["view"], view_ref=False, world=world)
         return {"group": g, "prompt": prompt, "seed": _seed(pid, g["key"], attempts.get(g["key"], 0)), "ref": ref}
 
     # Main views first (a place painted earlier at another time of day is the reference, keeping the layout), then

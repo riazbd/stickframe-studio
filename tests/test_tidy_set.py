@@ -45,3 +45,13 @@ def test_a_sitting_person_gets_a_chair_under_them():
     assert stage_sitting(sc, "short")
     chair = sc["props"][0]
     assert chair["prop_id"] == "chair" and chair["flip"] is True and abs(chair["x"] - 0.4) < 0.03
+
+
+def test_a_place_name_beats_the_stock_room_and_the_story_world_carries():
+    from backend.painting.kit import story_world
+    from backend.painting.service import kit_for
+    kit = kit_for("CARTOON")
+    p = kit.prompt("room", "cabin hearth", "night", "tense", True, world=story_world(["cabin hearth", "snowy cabin roof", "the kitchen"]))
+    assert "the words that matter most: cabin, hearth" in p
+    q = kit.prompt("kitchen", "the kitchen", "night", "tense", True, world=["cabin", "snowy"])
+    assert "same story world: cabin snowy" in q

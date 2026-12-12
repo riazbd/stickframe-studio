@@ -101,6 +101,8 @@ VERTICAL SHORT VISUAL RULES (viewers watch on a phone):
 5. On-screen text only for a number or an amount ("3 AM", "$40"), at most 3 words. Captions already carry the words, so no keyword labels.
 6. Only use characters and props that the narration mentions. No unexplained figures, shadows or objects.
    The story's person is in nearly every scene; a scene with nobody in it is rare.
+8. Every place belongs to the story's world: name it with its setting ("the snowy cabin's kitchen", "the hallway of
+   the log cabin", "the woods behind the cabin"), never a bare "the kitchen" or "the street" that could be anywhere.
 7. Every scene has at least two visible actions (gesture, reaction, prop reveal/move, camera move).
 """
 
