@@ -523,3 +523,9 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   half a prop) and scored pictures viewers only see for a moment. It now takes each scene's finished picture just
   before its cut (from the render's timeline.json); with fewer scenes than frames the longest scenes add middle frames.
   The prompt says so. Test: test_judge_looks_at_each_scene_finished.
+
+## 2026-12-12 Whiteboard figures stand on two legs (RV 1.0.24)
+- B9 poses that set no hip angles (talk, think, give, shrug, freeze, determined…) drew both legs on one line, and a
+  back arm hanging nearly straight down hid behind the body, so the figure read as a stick with a head. Poses now
+  default to a small stance (hips ±5°) and the talk/point/give/lean_in back arm swings far enough back to show.
+  Test: test_b9_figures_stand_on_two_legs_and_show_both_arms. Frames checked at full size.

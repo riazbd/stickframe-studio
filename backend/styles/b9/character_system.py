@@ -47,35 +47,44 @@ def proportions(character_id: str, fmt: str) -> RigProportions:
 
 
 # B9 pose library: clear silhouettes, calmer than a cartoon, readable as diagram figures.
+STANCE = {"fh": 5, "fk": 2, "bh": -5, "bk": 2}  # a pose that leaves the legs alone stands on two legs, not one line
+
+
+def _pose(**kw: float) -> Pose:
+    if "fh" not in kw and "bh" not in kw:
+        kw = {**STANCE, **kw}
+    return make_pose(**kw)
+
+
 POSES: dict[str, Pose] = {
-    "stand": make_pose(fs=16, fe=10, bs=-16, be=10, fh=5, fk=2, bh=-5, bk=2),
-    "idle": make_pose(fs=14, fe=14, bs=-14, be=10, fh=5, fk=3, bh=-5, bk=2, head=-2),
-    "think": make_pose(fs=30, fe=130, bs=22, be=88, head=-8, lean=-3),
-    "point": make_pose(fs=86, fe=0, bs=-12, be=14, lean=4, fh=6, bh=-5),
-    "reach": make_pose(fs=70, fe=6, bs=26, be=22, lean=12, fh=12, fk=5, bh=-14, bk=4),
-    "hold": make_pose(fs=44, fe=60, bs=38, be=64, lean=2),
-    "push": make_pose(fs=80, fe=12, bs=74, be=18, lean=20, fh=20, fk=10, bh=-26, bk=6),
-    "pull": make_pose(fs=70, fe=22, bs=64, be=28, lean=-18, fh=22, fk=16, bh=-12, bk=20),
-    "wave": make_pose(fs=122, fe=38, bs=-8, be=8, head=-3),
-    "celebrate": make_pose(fs=128, fe=-10, bs=118, be=14, head=-8, lean=-4),  # arms up and forward: clear of the big head
-    "shrug": make_pose(fs=34, fe=94, bs=32, be=94, head=10),
-    "cower": make_pose(fs=118, fe=110, bs=108, be=100, lean=-12, head=10, fh=10, fk=24, bh=-4, bk=22, crouch=0.04),
-    "slump": make_pose(fs=-4, fe=2, bs=6, be=2, lean=22, head=26, fk=6, bk=6),
-    "lean_in": make_pose(fs=18, fe=28, bs=-6, be=12, lean=14, head=8),
-    "react": make_pose(fs=60, fe=44, bs=74, be=32, lean=-16, head=-10, fh=10, fk=4, bh=-18, bk=6),
-    "sit": make_pose(fs=32, fe=40, bs=22, be=38, fh=88, fk=88, bh=84, bk=86),
-    "crouch": make_pose(fs=54, fe=4, bs=18, be=28, lean=36, head=10, fh=60, fk=110, bh=18, bk=94),
-    "jump_prep": make_pose(fs=-40, fe=20, bs=-46, be=20, lean=20, fh=46, fk=82, bh=40, bk=80, sx=1.04, sy=0.94),
-    "jump_air": make_pose(fs=126, fe=12, bs=116, be=14, lean=-4, fh=30, fk=70, bh=-12, bk=42, sx=0.97, sy=1.04),
-    "land": make_pose(fs=38, fe=28, bs=28, be=28, lean=16, fh=42, fk=76, bh=38, bk=74, sx=1.05, sy=0.92),
-    "fall": make_pose(fs=124, fe=20, bs=146, be=22, lean=-56, head=-18, fh=50, fk=10, bh=28, bk=22),
-    "lying": make_pose(fs=150, fe=10, bs=170, be=10, lean=-90, head=0, fh=90, fk=0, bh=84, bk=6),
-    "embrace": make_pose(fs=74, fe=70, bs=80, be=76, lean=8, head=6),
-    "talk": make_pose(fs=32, fe=56, bs=-6, be=12, head=-3),
-    "determined": make_pose(fs=26, fe=116, bs=-20, be=20, lean=5, fh=9, bh=-11),
-    "give": make_pose(fs=72, fe=8, bs=-10, be=12, lean=7),
-    "freeze": make_pose(fs=38, fe=48, bs=34, be=42, lean=-5, head=-5),
-    "step_back": make_pose(fs=48, fe=38, bs=28, be=28, lean=-10, fh=-10, bh=-28, bk=10),
+    "stand": _pose(fs=16, fe=10, bs=-16, be=10, fh=5, fk=2, bh=-5, bk=2),
+    "idle": _pose(fs=14, fe=14, bs=-14, be=10, fh=5, fk=3, bh=-5, bk=2, head=-2),
+    "think": _pose(fs=30, fe=130, bs=22, be=88, head=-8, lean=-3),
+    "point": _pose(fs=86, fe=0, bs=-18, be=14, lean=4, fh=6, bh=-5),
+    "reach": _pose(fs=70, fe=6, bs=26, be=22, lean=12, fh=12, fk=5, bh=-14, bk=4),
+    "hold": _pose(fs=44, fe=60, bs=38, be=64, lean=2),
+    "push": _pose(fs=80, fe=12, bs=74, be=18, lean=20, fh=20, fk=10, bh=-26, bk=6),
+    "pull": _pose(fs=70, fe=22, bs=64, be=28, lean=-18, fh=22, fk=16, bh=-12, bk=20),
+    "wave": _pose(fs=122, fe=38, bs=-8, be=8, head=-3),
+    "celebrate": _pose(fs=128, fe=-10, bs=118, be=14, head=-8, lean=-4),  # arms up and forward: clear of the big head
+    "shrug": _pose(fs=34, fe=94, bs=32, be=94, head=10),
+    "cower": _pose(fs=118, fe=110, bs=108, be=100, lean=-12, head=10, fh=10, fk=24, bh=-4, bk=22, crouch=0.04),
+    "slump": _pose(fs=-4, fe=2, bs=6, be=2, lean=22, head=26, fk=6, bk=6),
+    "lean_in": _pose(fs=18, fe=28, bs=-14, be=12, lean=14, head=8),
+    "react": _pose(fs=60, fe=44, bs=74, be=32, lean=-16, head=-10, fh=10, fk=4, bh=-18, bk=6),
+    "sit": _pose(fs=32, fe=40, bs=22, be=38, fh=88, fk=88, bh=84, bk=86),
+    "crouch": _pose(fs=54, fe=4, bs=18, be=28, lean=36, head=10, fh=60, fk=110, bh=18, bk=94),
+    "jump_prep": _pose(fs=-40, fe=20, bs=-46, be=20, lean=20, fh=46, fk=82, bh=40, bk=80, sx=1.04, sy=0.94),
+    "jump_air": _pose(fs=126, fe=12, bs=116, be=14, lean=-4, fh=30, fk=70, bh=-12, bk=42, sx=0.97, sy=1.04),
+    "land": _pose(fs=38, fe=28, bs=28, be=28, lean=16, fh=42, fk=76, bh=38, bk=74, sx=1.05, sy=0.92),
+    "fall": _pose(fs=124, fe=20, bs=146, be=22, lean=-56, head=-18, fh=50, fk=10, bh=28, bk=22),
+    "lying": _pose(fs=150, fe=10, bs=170, be=10, lean=-90, head=0, fh=90, fk=0, bh=84, bk=6),
+    "embrace": _pose(fs=74, fe=70, bs=80, be=76, lean=8, head=6),
+    "talk": _pose(fs=32, fe=56, bs=-16, be=12, head=-3),
+    "determined": _pose(fs=26, fe=116, bs=-20, be=20, lean=5, fh=9, bh=-11),
+    "give": _pose(fs=72, fe=8, bs=-16, be=12, lean=7),
+    "freeze": _pose(fs=38, fe=48, bs=34, be=42, lean=-5, head=-5),
+    "step_back": _pose(fs=48, fe=38, bs=28, be=28, lean=-10, fh=-10, bh=-28, bk=10),
 }
 
 GAIT = {

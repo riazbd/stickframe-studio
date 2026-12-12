@@ -70,3 +70,15 @@ def test_b9_long_flat_props_stay_on_the_board():
     for which in ("A", "B"):
         sl = _slot("short", st, which, "ruler")
         assert sl["scale"] * 60 <= 90.5
+
+
+def test_b9_figures_stand_on_two_legs_and_show_both_arms():
+    """A whiteboard pose that leaves the legs alone used to draw them as one fused line, and a back arm hanging
+    straight down hid behind the body: the figure read as a stick with a head."""
+    from backend.styles.b9.character_system import POSES
+    for name, p in POSES.items():
+        if name in ("lying", "fall", "sit", "jump_prep", "land"):  # side-on bent legs read as a pair
+            continue
+        assert abs(p["fh"] - p["bh"]) >= 8, f"{name}: legs fused ({p['fh']}, {p['bh']})"
+    for name in ("point", "talk", "give", "stand", "idle"):
+        assert POSES[name]["bs"] <= -14, f"{name}: back arm hides behind the body"
