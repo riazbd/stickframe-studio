@@ -148,3 +148,15 @@ def test_close_ups_keep_faces_below_on_screen_text():
 def test_no_tiny_text():
     from backend.styles.cartoon import typography
     assert typography.ROLE["label"][1] >= typography.MIN_SIZE[True] and typography.MIN_SIZE[True] >= 56
+
+
+def test_sanitize_reads_other_narration_keys_and_camera_moves():
+    from backend.storyboard.builder import sanitize
+    data = {"scenes": [{"segment_ids": ["seg_001", "seg_002"], "background": {"template": "room"},
+                        "camera": {"move": "zoom-in"}},
+                       {"narration_segments": [{"id": "seg_003"}], "background": {"template": "room"},
+                        "camera": {"move": "orbit"}}]}
+    clean, notes = sanitize(data, "CARTOON", "long")
+    assert clean["scenes"][0]["narration_segment_ids"] == ["seg_001", "seg_002"]
+    assert clean["scenes"][1]["narration_segment_ids"] == ["seg_003"]
+    assert clean["scenes"][0]["camera"]["move"] == "push_in" and clean["scenes"][1]["camera"]["move"] == "static"

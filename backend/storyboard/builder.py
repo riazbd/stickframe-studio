@@ -49,6 +49,26 @@ def sanitize(data: dict, style_id: str, fmt: str) -> tuple[dict, list[str]]:
     for i, sc in enumerate(data.get("scenes", []), start=1):
         sc["sequence"] = i
         sc["scene_id"] = f"scene_{i:03d}"
+        if not sc.get("narration_segment_ids"):
+            # a long video failed because the model filed its lines under another key (2026-12-12)
+            for key in ("segment_ids", "narration_ids", "narration_segments", "segments", "segment_id", "narration"):
+                v = sc.get(key)
+                if isinstance(v, (str, int)):
+                    v = [v]
+                if isinstance(v, list) and v:
+                    ids = [str(x.get("id")) if isinstance(x, dict) else str(x) for x in v]
+                    if all(len(x) < 40 for x in ids):
+                        sc["narration_segment_ids"] = ids
+                        notes.append(f"{sc['scene_id']}: narration ids read from '{key}'")
+                        break
+        cam = sc.get("camera")
+        if isinstance(cam, dict) and cam.get("move") not in CAMERA_MOVES:
+            mv = str(cam.get("move") or "").lower().replace("-", "_").replace(" ", "_")
+            near = next((m for m in CAMERA_MOVES if m in mv or mv in m and mv), None)
+            near = near or ("push_in" if "zoom_in" in mv or "dolly_in" in mv else "pull_out" if "zoom_out" in mv or "dolly_out" in mv
+                            else "pan_left" if "left" in mv else "pan_right" if "right" in mv else "static")
+            notes.append(f"{sc['scene_id']}: camera move '{cam.get('move')}' -> '{near}'")
+            cam["move"] = near
         sc["visual_style"] = style_id
         bg = sc.setdefault("background", {})
         bg.pop("painting", None)  # set only by the studio at render time, never by a model
@@ -290,7 +310,7 @@ def _generate_ai_part(script: dict, style_id: str, fmt: str, notes: str = "") ->
         match_segment_ids(scenes, order)
         covered = {sid for sc in scenes for sid in (sc.get("narration_segment_ids") or [])}
         missing = [sid for sid in order if sid not in covered]
-        if scenes and not covered and len(scenes) * 2 >= len(order):
+        if scenes and not covered:  # long scenes hold several lines; split_long_scenes cuts Shorts' apart later
             spread_segments(scenes, order)
             notes_holder.append("no scene had narration: segments spread over the scenes in order")
             missing = []
