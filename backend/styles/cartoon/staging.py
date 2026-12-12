@@ -113,7 +113,8 @@ def tidy_set(scene: dict) -> list[str]:
     if not props:
         return []
     cast = [c for c in scene.get("characters", []) or [] if c.get("visible", True)]
-    sitting = any(str(c.get("pose") or "") in SIT_POSES for c in cast)
+    sitting = any(str(c.get("pose") or "") in SIT_POSES for c in cast) or any(
+        e.get("action") in SIT_POSES for e in scene.get("animation_events", []) or [])
     drop: set[str] = set()
     notes = []
     for q in props:
@@ -189,21 +190,55 @@ SEAT_PROPS = ("chair", "stool", "bench", "sofa", "couch")
 SEAT_SHIFT_U = -2.0     # seat centre this far behind x: the chair's 24-unit seat under the hips, the back behind the back
 
 
+def _x_when_sitting(scene: dict, c: dict, ev: dict) -> tuple[float, bool]:
+    """Where a figure is, and which way it faces, when its "sit" event starts: its own x moved by the
+    walks and entrances before that event (a walk "to" something stops just short of it)."""
+    x = float(c.get("x", 0.5))
+    left = c.get("facing", "right") == "left"
+    t_sit = float(ev.get("start", 0) or 0)
+    where = {str(o.get("ref")): float(o.get("x", 0.5) or 0.5) for o in (scene.get("props", []) or []) + (scene.get("characters", []) or [])}
+    for e in sorted(scene.get("animation_events", []) or [], key=lambda e: float(e.get("start", 0) or 0)):
+        if e.get("target") != c.get("ref") or float(e.get("start", 0) or 0) >= t_sit:
+            continue
+        p = e.get("params") or {}
+        if e.get("action") in ("walk_to", "run_to", "enter"):
+            x0 = x
+            if e.get("action") != "enter" and p.get("to") in where:
+                tx = where[p["to"]]
+                x = tx - 0.08 * (1 if tx > x0 else -1)
+            elif isinstance(p.get("x"), (int, float)):
+                x = float(p["x"])
+            if x != x0:
+                left = x < x0
+        elif e.get("action") == "turn" and p.get("facing") in ("left", "right"):
+            left = p["facing"] == "left"
+    return x, left
+
+
 def stage_sitting(scene: dict, fmt: str) -> bool:
     ux, _ = _unit(fmt)
     props = scene.setdefault("props", [])
     used: set[str] = set()
     changed = False
+    sitters: list[tuple[dict, float, bool]] = []
     for c in scene.get("characters", []) or []:
-        if not c.get("visible", True) or c.get("pose") != SIT:
+        if not c.get("visible", True) and not any(e.get("target") == c.get("ref") and e.get("action") == "enter"
+                                                  for e in scene.get("animation_events", []) or []):
             continue
+        if c.get("pose") == SIT:
+            sitters.append((c, float(c.get("x", 0.5)), c.get("facing", "right") == "left"))
+            continue
+        # judge 2026-12-12 on "The midnight barber": a customer who sat down partway through a scene sat on air
+        ev = next((e for e in scene.get("animation_events", []) or [] if e.get("target") == c.get("ref") and e.get("action") == SIT), None)
+        if ev is not None:
+            x, left = _x_when_sitting(scene, c, ev)
+            sitters.append((c, x, left))
+    for c, x, left in sitters:
         s = float(c.get("scale", 1.0) or 1.0)
-        left = c.get("facing", "right") == "left"
         seat = next((p for p in props if p.get("prop_id") in SEAT_PROPS and not p.get("held_by") and p.get("ref") not in used), None)
         if seat is None:
             seat = {"ref": f"seat_{c['ref']}", "prop_id": "chair", "visible": True, "layer": "main"}
             props.insert(0, seat)
-        x = float(c.get("x", 0.5))
         seat.update(x=round(x + (-SEAT_SHIFT_U if left else SEAT_SHIFT_U) * ux * s, 4), y=c.get("y"), scale=s, flip=left, visible=True)
         used.add(seat["ref"])
         scene["animation_events"] = [e for e in scene.get("animation_events", []) or []
@@ -245,4 +280,27 @@ def stage_holding(scene: dict) -> bool:
         if e.get("target") in holders and e.get("action") in FACE_HANDS:
             e["action"] = "freeze"
             changed = True
+    return changed
+
+
+PEOPLE_GAP = 0.14   # fraction of frame width between two people's centres: side by side, never one inside the other
+CLOSE_ACTIONS = {"embrace", "give"}
+
+
+def space_people(scene: dict) -> bool:
+    """Judge 2026-12-12 on "The midnight barber": two people were placed at nearly the same x and drawn one inside
+    the other. People on the main layer start at least PEOPLE_GAP apart, unless the scene has them touch."""
+    evs = scene.get("animation_events", []) or []
+    if any(e.get("action") in CLOSE_ACTIONS for e in evs):
+        return False
+    cast = sorted((c for c in scene.get("characters", []) or [] if c.get("visible", True) and c.get("layer", "main") == "main"
+                   and c.get("pose") != "lying"), key=lambda c: float(c.get("x", 0.5)))
+    changed = False
+    for a, b in zip(cast, cast[1:]):
+        xa, xb = float(a.get("x", 0.5)), float(b.get("x", 0.5))
+        if xb - xa >= PEOPLE_GAP:
+            continue
+        mid = min(max((xa + xb) / 2, 0.12 + PEOPLE_GAP / 2), 0.88 - PEOPLE_GAP / 2)
+        a["x"], b["x"] = round(mid - PEOPLE_GAP / 2, 3), round(mid + PEOPLE_GAP / 2, 3)
+        changed = True
     return changed

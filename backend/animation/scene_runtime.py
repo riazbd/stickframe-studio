@@ -737,7 +737,9 @@ class SceneRuntime:
                     ch.poses.move(t1, t1 + 0.35, stand, "ease_in_out")
                 else:
                     if "to" in p and self._pos_of(p["to"], t0):
-                        x1 = self._pos_of(p["to"], t0)[0] - self.W * 0.08 * (1 if self._pos_of(p["to"], t0)[0] > x0 else -1)
+                        # stop just short of a thing; a person keeps a conversational distance, never inside them
+                        gap = 0.14 if p["to"] in self.chars else 0.08
+                        x1 = self._pos_of(p["to"], t0)[0] - self.W * gap * (1 if self._pos_of(p["to"], t0)[0] > x0 else -1)
                     else:
                         x1 = float(p.get("x", 0.5)) * self.W
                 if a != "step_back":
