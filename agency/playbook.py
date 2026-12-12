@@ -99,7 +99,8 @@ LONG = {
     "weekdays_utc": [2, 5],      # Wednesday and Saturday
     "slot_utc": "17:00",
     "ask_min_s": 420, "ask_max_s": 560,   # models write ~20% under the asked length: lands at about 6-8 minutes
-    "min_words": 650,            # under ~4.5 minutes it is not a long video
+    "min_words": 600,            # under ~4 minutes it is not a long video (650 cost three extra 5-minute script tries
+                                 # on 2026-12-12 for a first draft of 618 words that was used in the end)
     "attempts_per_day": 3,
     "gap_days": 2.5,             # a good long video in this window means the next one isn't due yet
 }
