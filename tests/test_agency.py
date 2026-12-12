@@ -423,3 +423,18 @@ def test_long_tries_dont_use_up_the_shorts_cap(agency):
     db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", ("s1", "psych", "ready", t))
     day = runner.attempts_today()
     assert day["n"] == 1 and day["good"] == 1
+
+
+def test_playbook_changes_reach_the_live_ledger(agency):
+    """A niche seeded on the whiteboard moves when the playbook moves it; review weight and status are kept."""
+    db, playbook, strategist, _ = agency
+    db.execute("UPDATE niches SET style='B9', weight=2.5, status='winning' WHERE id='money'")
+    db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
+               "VALUES ('ai1','AI niche','B9','p','a','t','d','[]','testing',1.0,0)")
+    strategist.ensure_niches()
+    rows = {r["id"]: r for r in db.rows("SELECT * FROM niches")}
+    want = next(n for n in playbook.NICHES if n["id"] == "money")
+    assert rows["money"]["style"] == want["style"] != "B9"
+    assert rows["money"]["weight"] == 2.5 and rows["money"]["status"] == "winning"
+    assert rows["ai1"]["style"] == playbook.DEFAULT_STYLE
+    assert not any(n["style"] in playbook.RETIRED_STYLES for n in strategist.niches(False))

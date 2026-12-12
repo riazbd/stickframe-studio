@@ -45,6 +45,11 @@ PINNED_COMMENTS = {
     "default": "What would you have done? Tell me below.",
 }
 
+# Styles the agency no longer uses. B9 is the whiteboard: the owner rejected "a single canvas paper" as not being
+# video (2026-12-12). It stays in the studio for hand-made projects; agency niches never land on it.
+RETIRED_STYLES = {"B9"}
+DEFAULT_STYLE = "B1"
+
 # Starting niche portfolio. Each maps to a StickFrame style that exists today; the review kills losers and
 # boosts winners. `queries` drive the trend research (YouTube search for what is getting views right now).
 NICHES = [

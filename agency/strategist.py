@@ -18,12 +18,43 @@ from .factory import Factory
 
 def ensure_niches() -> None:
     if db.rows("SELECT id FROM niches LIMIT 1"):
+        _sync_niches()
         return
     for n in playbook.NICHES:
         db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (n["id"], n["name"], n["style"], n["pillar"], n["audience"], n["topic"],
                                                      n["direction"], json.dumps(n["queries"]), "testing", 1.0, time.time()))
     db.log("strategy", f"Started niche portfolio: {', '.join(n['name'] for n in playbook.NICHES)}")
+
+
+_SYNCED = ("name", "style", "pillar", "audience", "topic", "direction")
+
+
+def _sync_niches() -> None:
+    """The playbook owns its niches' style and brief: a change there reaches the live ledger on the next tick
+    (the money series stayed on the whiteboard for a day because only the first run seeded the table).
+    Weight and status stay the review's. A niche the agency invented on a retired style moves to the default."""
+    for n in playbook.NICHES:
+        row = db.rows("SELECT * FROM niches WHERE id=?", (n["id"],))
+        if not row:
+            db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (n["id"], n["name"], n["style"], n["pillar"], n["audience"],
+                                                         n["topic"], n["direction"], json.dumps(n["queries"]), "testing",
+                                                         1.0, time.time()))
+            db.log("strategy", f"Added niche {n['name']}")
+            continue
+        changed = [k for k in _SYNCED if row[0].get(k) != n[k]]
+        if changed or json.loads(row[0].get("queries") or "[]") != n["queries"]:
+            db.execute("UPDATE niches SET name=?, style=?, pillar=?, audience=?, topic=?, direction=?, queries=? WHERE id=?",
+                       (n["name"], n["style"], n["pillar"], n["audience"], n["topic"], n["direction"],
+                        json.dumps(n["queries"]), n["id"]))
+            if "style" in changed:
+                db.log("strategy", f"{n['name']} moves from {row[0].get('style')} to {n['style']} (playbook)")
+    own = {n["id"] for n in playbook.NICHES}
+    for r in db.rows("SELECT id, name, style FROM niches"):
+        if r["id"] not in own and r["style"] in playbook.RETIRED_STYLES:
+            db.execute("UPDATE niches SET style=? WHERE id=?", (playbook.DEFAULT_STYLE, r["id"]))
+            db.log("strategy", f"{r['name']} moves from retired {r['style']} to {playbook.DEFAULT_STYLE}")
 
 
 def niches(active_only: bool = True) -> list[dict]:
@@ -208,7 +239,7 @@ def _learn(factory: Factory, perf: list[dict]) -> list[str]:
 
 
 def _new_niche(factory: Factory) -> str | None:
-    styles = factory.styles_ready()
+    styles = [s for s in factory.styles_ready() if s["id"] not in playbook.RETIRED_STYLES]
     tried = [n["name"] for n in niches(False)]
     prompt = ("Propose ONE new niche for a faceless animated English YouTube Shorts channel with high RPM and proven "
               f"demand, that one of these animation styles can show well: {json.dumps(styles)}. Already tried: {tried}. "
