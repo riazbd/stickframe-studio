@@ -60,7 +60,10 @@ NICHES = [
                   "Escalate fast, end on a twist that re-frames the rule. Spooky, not gory.",
      "keywords": ["rule", "rules", "horror", "scary", "creepy", "night", "ghost", "haunted", "knock", "monster", "story", "stories", "never", "don't", "midnight", "survive", "survival", "dark", "spooky"],
      "queries": ["scary rules story shorts", "horror rules animation", "creepy story shorts animated"]},
-    {"id": "money", "name": "Money explained simply", "style": "B9", "pillar": "Money basics",
+    # Owner (2026-12-12): "why always whiteboard and a single canvas paper... is this video?" The whiteboard style
+    # showed a nearly empty page most of the time (a long video rejected 3.82 for it). Money now uses the drawn
+    # style with places, props and colour.
+    {"id": "money", "name": "Money explained simply", "style": "B1", "pillar": "Money basics",
      "audience": "young adults starting out", "topic": "money and economics ideas explained with drawings",
      "direction": "Explain one money/economics idea (inflation, compound growth, opportunity cost, scarcity, "
                   "how banks create money...) with a tiny story and a drawing. No investment advice, no products.",
@@ -74,7 +77,7 @@ NICHES = [
 SERIES = {
     "psych": {"name": "Brain Glitches", "cta": "Follow for more brain glitches.", "host": "b1_juno"},
     "rules": {"name": "Rules of the Night", "cta": "Follow for tomorrow night's rule.", "host": "b4_rowan"},
-    "money": {"name": "Money on the Whiteboard", "cta": "Follow for more money basics.", "host": "b9_lena"},
+    "money": {"name": "Money Made Simple", "cta": "Follow for more money basics.", "host": "b1_ada"},
 }
 
 # Owner's decision (2026-12-11): English only; audience mainly the US, then UK and worldwide.
