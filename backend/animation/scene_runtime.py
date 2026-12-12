@@ -530,9 +530,34 @@ class SceneRuntime:
         self.cam = TrackSet({"zoom": 1.0, "dx": 0.0, "dy": 0.0, "shake": 0.0})
         self.fx: list[tuple[float, float, str, float, float, float, float]] = []  # t0,t1,kind,x,y,size,angle
         self.shots = sorted(scene.get("shots") or [], key=lambda s: s.get("start", 0))
+        self.seed_cam = seed_of(str(scene.get("scene_id", "")), "cam")
+        from ..rendering.mood import scene_look as _look
+        self._tense = _look(bg) == "dark"
         self._compile_camera()
         for ev in sorted(scene.get("animation_events", []), key=lambda e: e.get("start", 0)):
             self._compile(ev)
+        self._impact_shake()
+
+    HEAVY = {"box", "laptop", "backpack", "piggy_bank", "book", "flashlight", "bottle", "toolbox", "suitcase"}
+
+    def _impact_shake(self) -> None:
+        """A heavy thing hitting the floor, or a person falling, jolts the camera for a moment."""
+        if (self.scene.get("camera") or {}).get("move") == "shake":
+            return
+        hits = []
+        for ev in self.scene.get("animation_events", []):
+            a = ev.get("action")
+            if a == "fall" and ev.get("target") in self.chars:
+                hits.append((float(ev.get("start", 0)) + float(ev.get("duration", 0.8)) * 0.5, 0.45))
+            elif a in ("drop", "prop_fall") and ev.get("id") in self.impacts:
+                pa = self.props.get((ev.get("params") or {}).get("prop") or ev.get("target"))
+                if pa and pa.pid in self.HEAVY:
+                    hits.append((self.impacts[ev["id"]], 0.3))
+        for th, amt in sorted(hits):
+            if th < self.dur - 0.05 and self.cam.track("shake").value_at(th) < 0.01:
+                self.cam.key("shake", th - 0.001, 0.0, "linear")
+                self.cam.key("shake", th, amt, "step")
+                self.cam.key("shake", min(self.dur, th + 0.32), 0.0, "ease_out")
 
     def _gravity_drop(self, pa: "PropActor", t0: float, y0: float, ground: float, spin: float, e: float) -> float:
         """Real falling: the time to the floor follows the height (a figure is about 1.7 m tall, g = 9.81 m/s2),
@@ -1096,18 +1121,64 @@ class SceneRuntime:
             self.cam.key("shake", t0, float(p.get("amount", 0.5)), "step")
             self.cam.key("shake", t1, 0.0, "ease_out")
 
+    # ---------------------------------------------------------------- camera operator
+    FOLLOW_LAG = 0.35      # s: the operator reacts a beat after the subject moves, and settles a beat after it stops
+    FOLLOW_SHARE = 0.85    # the frame keeps up with most of the move; the subject drifts a little within it
+
+    def _shot_subjects(self, i: int, sh: dict, zoom: float) -> list[str]:
+        """The characters a framed shot is about: those inside the frame when the shot starts."""
+        cache = self.__dict__.setdefault("_subj", {})
+        if i not in cache:
+            t0 = float(sh.get("start", 0))
+            fx = float(sh.get("focus_x", 0.5)) * self.W
+            half = self.W / (2 * zoom)
+            cache[i] = [ref for ref, ch in self.chars.items()
+                        if ch.tr.sample(t0)["opacity"] > 0.5 and abs(ch.tr.sample(t0)["x"] - fx) < half * 0.9]
+        return cache[i]
+
+    def _follow_dx(self, i: int, sh: dict, zoom: float, t: float) -> float:
+        """How far the operator has panned to keep the shot's subjects framed as they walk: a lagged, eased follow."""
+        if zoom < 1.05:
+            return 0.0
+        refs = self._shot_subjects(i, sh, zoom)
+        if not refs:
+            return 0.0
+        t0 = float(sh.get("start", 0))
+        out = 0.0
+        for ref in refs:
+            tr = self.chars[ref].tr
+            x0 = tr.sample(t0)["x"]
+            # average position over the lag window: a smooth start and stop, never a jump at a step
+            xs = [tr.sample(max(t0, t - self.FOLLOW_LAG * k / 4))["x"] for k in range(5)]
+            out += sum(xs) / len(xs) - x0
+        return out / len(refs) * self.FOLLOW_SHARE
+
+    def _handheld(self, t: float, zoom: float) -> tuple[float, float]:
+        """A held camera is never perfectly still: a slow, small drift on framed shots, a little more when it is tense."""
+        if zoom < 1.03:
+            return 0.0, 0.0
+        amp = (0.0032 if self.__dict__.get("_tense") else 0.0013) * self.W * min(1.0, (zoom - 1.0) * 3)
+        ph = (self.seed_cam % 97) * 0.37
+        dx = math.sin(t * 2 * math.pi * 0.23 + ph) + 0.6 * math.sin(t * 2 * math.pi * 0.41 + ph * 1.7) \
+            + 0.3 * math.sin(t * 2 * math.pi * 0.83 + ph * 2.3)
+        dy = math.sin(t * 2 * math.pi * 0.19 + ph * 0.6) + 0.5 * math.sin(t * 2 * math.pi * 0.57 + ph * 1.3)
+        return dx * amp / 1.9, dy * amp * 0.7 / 1.5
+
     # ---------------------------------------------------------------- evaluate
     def camera_at(self, t: float) -> tuple[float, float, float, float, float]:
         s = self.cam.sample(t)
         zoom = max(1.0, s["zoom"])
         fx, fy = self.W / 2, self.H / 2
         if self.shots:
-            cur = self.shots[0]
-            for sh in self.shots:
+            cur, ci = self.shots[0], 0
+            for k, sh in enumerate(self.shots):
                 if sh.get("start", 0) <= t + 1e-6:
-                    cur = sh
+                    cur, ci = sh, k
             zoom = max(1.0, zoom * float(cur.get("zoom", 1.0)))
             fx, fy = float(cur.get("focus_x", 0.5)) * self.W, float(cur.get("focus_y", 0.5)) * self.H
+            fx += self._follow_dx(ci, cur, zoom, t)
+            hx, hy = self._handheld(t, zoom)
+            fx, fy = fx + hx, fy + hy
         elif self.scene.get("camera"):
             c = self.scene["camera"]
             fx = lerp(self.W / 2, float(c.get("focus_x", 0.5)) * self.W, min(1.0, (zoom - 1) * 4))
