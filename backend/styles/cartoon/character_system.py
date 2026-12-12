@@ -195,7 +195,7 @@ POSES: dict[str, Pose] = {
     "celebrate": make_pose(fs=140, fe=10, bs=150, be=12, head=-6),
     "shrug": make_pose(fs=24, fe=80, bs=22, be=80, head=8),
     "cower": make_pose(fs=110, fe=118, bs=100, be=110, lean=-10, head=14, fh=16, fk=34, bh=0, bk=30, crouch=0.05),
-    "freeze": make_pose(fs=14, fe=20, bs=10, be=18, lean=-3, head=-2, fh=2, bh=-2),
+    "freeze": make_pose(fs=16, fe=32, bs=12, be=28, lean=-4, head=-3, fh=2, bh=-2),  # stiff, straight-kneed: reads against the soft stand
     "slump": make_pose(fs=-2, fe=4, bs=4, be=4, lean=18, head=22, fk=6, bk=6),
     "lean_in": make_pose(fs=-30, fe=62, bs=-34, be=70, lean=14, head=8),
     "react": make_pose(fs=42, fe=118, bs=36, be=112, lean=-12, head=-8, fh=8, fk=4, bh=-14, bk=6),

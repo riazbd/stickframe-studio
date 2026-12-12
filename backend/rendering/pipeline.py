@@ -28,7 +28,7 @@ from . import encoder, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.73"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
+RENDERER_VERSION = "1.0.74"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
 OPENING_SECONDS = 20.0
 
 
@@ -208,11 +208,17 @@ def fill_measured_gaps(sc: dict, style_id: str, fmt: str, rounds: int = 6) -> di
             break
         a, b = m["window"]
         t = round(min(max(0.0, dur - 0.9), a + min(m["limit_s"] * 0.6, max(0.3, (b - a) / 2))), 2)
-        cands = [("char", c) for c in sc.get("characters", []) if c.get("visible", True)]
-        cands += [("prop", p) for p in sc.get("props", []) if p.get("visible", True) and not p.get("held_by")]
+        seen = _on_screen_at(sc, style_id, fmt, t)
+        cands = [("char", c) for c in sc.get("characters", []) if c.get("ref") in seen]
+        cands += [("prop", p) for p in sc.get("props", []) if p.get("ref") in seen and not p.get("held_by")]
         cands += [("light", lt) for lt in sc.get("lights", [])]
         if not cands:
-            break
+            # nobody and nothing on screen to move (a place shot): a light drifts across it, as from a passing
+            # car or a lamp swaying, rather than the whole video failing the still-picture check
+            lt = {"ref": f"gap_light_{i}", "kind": "point", "x": 0.3, "y": 0.35, "radius": 0.32, "intensity": 0.7,
+                  "color": "#ffd9a0", "on": True}
+            sc.setdefault("lights", []).append(lt)
+            cands = [("light", lt)]
         kind, obj = cands[i % len(cands)]
         if kind == "char":
             ev = {"action": _GAP_ACTIONS[i % len(_GAP_ACTIONS)], "target": obj["ref"], "params": {}, "duration": 0.8}
@@ -225,6 +231,19 @@ def fill_measured_gaps(sc: dict, style_id: str, fmt: str, rounds: int = 6) -> di
         evs.append(ev)
         evs.sort(key=lambda e: e.get("start", 0))
     return sc
+
+
+def _on_screen_at(sc: dict, style_id: str, fmt: str, t: float) -> set[str]:
+    """Refs of the people and props actually visible at time t (someone who walked out is not a candidate)."""
+    from ..animation.scene_runtime import SceneRuntime
+    spec = FORMATS[fmt]
+    try:
+        rt = SceneRuntime(sc, get_style(style_id), fmt, spec.width, spec.height, spec.fps)
+        out = {r for r, ch in rt.chars.items() if ch.state(t, include_ik=False).opacity > 0.5}
+        out |= {r for r, pr in rt.props.items() if pr.state(t).opacity > 0.5}
+        return out
+    except Exception:  # noqa: BLE001 - fall back to the scene's own visible flags
+        return {x.get("ref") for k in ("characters", "props") for x in sc.get(k, []) or [] if x.get("visible", True)}
 
 
 def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
