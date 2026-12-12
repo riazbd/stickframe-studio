@@ -80,3 +80,30 @@ def test_a_place_keeps_its_layout_in_any_weather():
     assert (ea & eb).sum() > 0.6 * ea.sum()
     sky_clear, sky_rain = imgs["clear"][:40].mean(axis=(0, 1)), imgs["rain"][:40].mean(axis=(0, 1))
     assert sky_clear[2] - sky_clear[0] > sky_rain[2] - sky_rain[0] + 10  # rain: a grey sky, not blue
+
+
+def test_every_place_has_a_bed_that_fits_day_and_night():
+    from backend.styles.cartoon import sound_design as sd
+    from backend.styles.cartoon.backgrounds import TEMPLATES
+    for tod in ("day", "night"):
+        for t in TEMPLATES:
+            name, db = sd.ambience_for(t, {"template": t, "time_of_day": tod})
+            assert name in synth.AMBIENCES and -42 <= db <= -28
+    day = {t: sd.ambience_for(t, {"template": t, "time_of_day": "day"})[0] for t in TEMPLATES}
+    assert day["kitchen"] == "amb_kitchen" and day["city"] == "amb_city_day" and day["alley"] != "amb_city_night"
+    assert sd.ambience_for("kitchen", {"template": "kitchen", "location": "a busy café", "time_of_day": "day"})[0] == "amb_walla"
+    assert sd.ambience_for("classroom", {"template": "classroom", "location": "school", "time_of_day": "night"})[0] != "amb_school"
+
+
+def test_duck_holds_through_pauses_between_words():
+    from backend.audio import mixer
+    sr = synth.SR
+    rng = np.random.default_rng(1)
+    parts = []
+    for _ in range(6):
+        parts += [rng.standard_normal(int(0.35 * sr)) * 0.1, np.zeros(int(0.18 * sr))]
+    v = np.concatenate(parts + [np.zeros(int(1.5 * sr))]).astype(np.float32)
+    g = mixer.duck_curve(v, len(v), -8.0)
+    inside = 20 * np.log10(g[int(0.5 * sr):int(2.9 * sr)])
+    assert inside.max() - inside.min() < 0.3  # no pumping inside the sentence
+    assert g[-int(0.3 * sr):].max() > 0.9      # the music comes back in the real pause

@@ -18,14 +18,16 @@ def music_for(scenes: list[dict] | None) -> dict:
     return dict(MUSIC_TENSE if scenes and film_tone(scenes) == "tense" else MUSIC_LIGHT)
 
 
-# Places by day: air, distant life and birds outdoors, a soft room tone indoors.
+# Places by day: birds and air in quiet places, traffic in the city, the life of each kind of room indoors.
 AMBIENCE_BRIGHT = {
-    "street": ("amb_day_out", -33.0), "city": ("amb_day_out", -33.0), "road": ("amb_day_out", -34.0),
+    "street": ("amb_day_out", -33.0), "city": ("amb_city_day", -32.0), "road": ("amb_city_day", -34.0),
     "forest": ("amb_day_out", -30.0), "field": ("amb_day_out", -30.0), "beach": ("amb_wind", -32.0),
-    "rooftop": ("amb_wind", -33.0), "alley": ("amb_city_night", -36.0), "space": ("amb_drone_low", -36.0),
-    "hallway": ("amb_room_soft", -38.0), "office": ("amb_hum", -36.0), "elevator": ("amb_hum", -34.0),
+    "rooftop": ("amb_wind", -33.0), "alley": ("amb_city_day", -37.0), "space": ("amb_drone_low", -36.0),
+    "hallway": ("amb_room_soft", -38.0), "office": ("amb_office_day", -36.0), "elevator": ("amb_hum", -34.0),
     "basement": ("amb_basement", -34.0), "stairwell": ("amb_basement", -35.0), "parking": ("amb_basement", -34.0),
-    "store": ("amb_hum", -36.0), "blank": ("amb_room_soft", -40.0), "default": ("amb_room_soft", -40.0),
+    "store": ("amb_walla", -36.0), "room": ("amb_home_day", -37.0), "bedroom": ("amb_home_day", -39.0),
+    "kitchen": ("amb_kitchen", -37.0), "classroom": ("amb_school", -36.0), "lab": ("amb_lab", -36.0),
+    "blank": ("amb_room_soft", -40.0), "default": ("amb_home_day", -38.0),
 }
 # Places at night or in tense moments: crickets, wind, the hum of a building, an empty room.
 AMBIENCE_DARK = {
@@ -34,15 +36,33 @@ AMBIENCE_DARK = {
     "beach": ("amb_wind", -30.0), "rooftop": ("amb_wind", -30.0), "space": ("amb_drone_low", -32.0),
     "hallway": ("amb_hum", -32.0), "office": ("amb_hum", -32.0), "elevator": ("amb_hum", -31.0),
     "basement": ("amb_basement", -30.0), "stairwell": ("amb_basement", -31.0), "parking": ("amb_basement", -31.0),
-    "room": ("amb_room_night", -33.0), "bedroom": ("amb_room_night", -33.0), "kitchen": ("amb_room_night", -33.0),
-    "classroom": ("amb_room_night", -33.0), "lab": ("amb_hum", -32.0), "store": ("amb_hum", -32.0),
+    "room": ("amb_room_night", -33.0), "bedroom": ("amb_room_night", -33.0), "kitchen": ("amb_kitchen", -35.0),
+    "classroom": ("amb_room_night", -33.0), "lab": ("amb_lab", -33.0), "store": ("amb_hum", -32.0),
     "blank": ("amb_drone_low", -32.0), "default": ("amb_room_night", -33.0),
 }
 AMBIENCE = AMBIENCE_DARK
 
 
+# A named place can be busier or different from its drawing template: a café drawn as a kitchen is full of people.
+PLACE_WORDS = (
+    (("cafe", "café", "coffee shop", "restaurant", "diner", "canteen", "cafeteria", "bar ", "pub", "food court",
+      "market", "mall", "supermarket", "bakery"), ("amb_walla", -35.0, -37.0)),
+    (("hospital", "clinic", "ward", "laboratory", "pharmacy"), ("amb_lab", -35.0, -33.0)),
+    (("school", "college", "lecture", "university", "library"), ("amb_school", -37.0, None)),
+    (("train station", "bus stop", "station platform", "airport", "terminal"), ("amb_walla", -34.0, -36.0)),
+)
+
+
 def ambience_for(template: str, bg: dict | None = None) -> tuple[str, float]:
-    table = AMBIENCE_DARK if scene_look(bg or {}) == "dark" else AMBIENCE_BRIGHT
+    bg = bg or {}
+    dark = scene_look(bg) == "dark"
+    words = f" {str(bg.get('location') or '').lower()} "
+    for keys, (name, day_db, night_db) in PLACE_WORDS:
+        if any(k in words for k in keys):
+            if dark and night_db is None:
+                break  # a school at night is just a quiet room
+            return name, night_db if dark else day_db
+    table = AMBIENCE_DARK if dark else AMBIENCE_BRIGHT
     return table.get(template, table["default"])
 
 

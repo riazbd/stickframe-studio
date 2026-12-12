@@ -44,13 +44,28 @@ def _smooth_env(env: np.ndarray, win: float, attack: float, release: float) -> n
     return out
 
 
+def _hold_gaps(active: np.ndarray, frames: int) -> np.ndarray:
+    """Fill silent runs shorter than `frames` that sit between two active runs: pauses between words and short breaths
+    keep the duck down, so the music does not pump up and down inside a sentence."""
+    out = active.copy()
+    idx = np.flatnonzero(active > 0.5)
+    if len(idx) < 2:
+        return out
+    gaps = np.diff(idx)
+    for i in np.flatnonzero((gaps > 1) & (gaps <= frames + 1)):
+        out[idx[i]:idx[i + 1]] = 1.0
+    return out
+
+
 def duck_curve(voice: np.ndarray, n: int, duck_db: float, win: float = 0.02, thresh_db: float = -38.0,
-               attack: float = 0.08, release: float = 0.45, lead: float = 0.12) -> np.ndarray:
-    """Per-sample gain (<= 1) that dips by duck_db while the voice is active (with a short pre-roll)."""
+               attack: float = 0.08, release: float = 0.45, lead: float = 0.12, hold: float = 0.6) -> np.ndarray:
+    """Per-sample gain (<= 1) that dips by duck_db while the voice is active (with a short pre-roll). Gaps shorter
+    than `hold` seconds stay ducked; the music comes back up only in real pauses between lines."""
     if duck_db >= 0 or len(voice) == 0:
         return np.ones(n, dtype=np.float32)
     env = audio_io.rms_envelope(voice, SR, win)
     active = (20 * np.log10(np.maximum(env, 1e-9)) > thresh_db).astype(np.float32)
+    active = _hold_gaps(active, int(hold / win))
     shift = int(lead / win)
     if shift:
         active = np.maximum(active, np.concatenate([active[shift:], np.zeros(shift, dtype=np.float32)]))

@@ -437,13 +437,85 @@ def _amb_chunk(name: str, idx: int, n: int) -> np.ndarray:
             f0 = 2600 + r.random() * 1800
             chirp = sine(f0 + 600 * np.sin(2 * np.pi * (7 + r.random() * 5) * tt), m) * ((tt % 0.12) < 0.07) * env_bell(m, 0.5, 0.45) * 0.18
             place(x, chirp, int(r.random() * max(1, n - m)))
+    elif name == "amb_home_day":  # a lived-in room by day: room tone, the world faintly through a window
+        x = band(pink(n, r), 60, 800) * 0.4 + band(brown(n, r), 25, 160) * 0.2
+        for _ in range(int(1 + r.random() * 3)):  # birds outside, muffled by the glass
+            m = n_of(0.45)
+            tt = t_of(m)
+            f0 = 2300 + r.random() * 1500
+            chirp = sine(f0 + 500 * np.sin(2 * np.pi * (6 + r.random() * 5) * tt), m) * ((tt % 0.13) < 0.07)
+            place(x, band(chirp * env_bell(m, 0.5, 0.45), None, 3500) * 0.07, int(r.random() * max(1, n - m)))
+        if r.random() < 0.45:  # a car passes in the street below
+            m = n_of(3.5)
+            car = band(r.standard_normal(m), 90, 700) * env_bell(m, 0.5, 0.32) * 0.22
+            place(x, car, int(r.random() * max(1, n - m)))
+    elif name == "amb_kitchen":  # fridge compressor, room tone, now and then a dish or a cupboard
+        x = band(pink(n, r), 60, 900) * 0.35 + (np.sin(2 * np.pi * 118 * t) * 0.10 + np.sin(2 * np.pi * 236 * t) * 0.04) \
+            * (0.85 + 0.15 * np.sin(2 * np.pi * 0.05 * t))
+        for _ in range(int(r.random() * 2.4)):
+            m = n_of(0.5)
+            tt = t_of(m)
+            f = 2400 + r.random() * 1800
+            clink = (np.sin(2 * np.pi * f * tt) + 0.6 * np.sin(2 * np.pi * f * 2.76 * tt) + 0.3 * np.sin(2 * np.pi * f * 5.4 * tt))
+            place(x, clink * env_exp(m, 0.001, 0.09) * 0.12, int(r.random() * max(1, n - m)))
+    elif name == "amb_walla":  # a café or shop with people in it: murmur of many voices, cups and a till
+        x = band(pink(n, r), 80, 600) * 0.2
+        for _ in range(7):  # each voice: speech-band noise shaped by a syllable rhythm, in and out of phrases
+            env = np.abs(band(r.standard_normal(n), 2.5, 7.0, soft=0.5))
+            env = env / (np.sqrt(np.mean(env ** 2)) + 1e-12)
+            env = env * (0.5 + 0.5 * np.sin(2 * np.pi * (0.08 + 0.1 * r.random()) * t + r.random() * 6)).clip(0, 1)
+            lo = 250 + r.random() * 250
+            x = x + band(r.standard_normal(n), lo, lo * (3.5 + r.random() * 2)) * env * 0.12
+        for _ in range(int(1 + r.random() * 3)):
+            m = n_of(0.4)
+            tt = t_of(m)
+            f = 2800 + r.random() * 2200
+            clink = np.sin(2 * np.pi * f * tt) + 0.5 * np.sin(2 * np.pi * f * 2.6 * tt)
+            place(x, clink * env_exp(m, 0.001, 0.07) * 0.1, int(r.random() * max(1, n - m)))
+    elif name == "amb_city_day":  # traffic: a steady rumble, cars passing near, a few birds above it all
+        x = band(brown(n, r), 30, 300) * 0.8 + band(pink(n, r), 250, 3000) * 0.15
+        for _ in range(int(1 + r.random() * 3)):
+            m = n_of(2.6 + r.random() * 1.6)
+            car = band(r.standard_normal(m), 120, 1600) * env_bell(m, 0.5, 0.28) * (0.35 + 0.25 * r.random())
+            place(x, car, int(r.random() * max(1, n - m)))
+        if r.random() < 0.6:
+            m = n_of(0.4)
+            tt = t_of(m)
+            chirp = sine(3000 + 700 * np.sin(2 * np.pi * 9 * tt), m) * ((tt % 0.11) < 0.06) * env_bell(m, 0.5, 0.45) * 0.08
+            place(x, chirp, int(r.random() * max(1, n - m)))
+    elif name == "amb_school":  # a classroom: room tone, children far down the corridor, a chair now and then
+        x = band(pink(n, r), 60, 900) * 0.35
+        for _ in range(4):
+            env = np.abs(band(r.standard_normal(n), 2.5, 6.0, soft=0.5))
+            env = env / (np.sqrt(np.mean(env ** 2)) + 1e-12)
+            lo = 400 + r.random() * 300
+            x = x + band(band(r.standard_normal(n), lo, lo * 4) * env, None, 2200) * 0.08
+        if r.random() < 0.5:
+            m = n_of(0.35)
+            creak = band(r.standard_normal(m), 300, 1400) * env_bell(m, 0.4, 0.3) * 0.25
+            place(x, creak, int(r.random() * max(1, n - m)))
+    elif name == "amb_office_day":  # air conditioning and a few keystrokes somewhere in the room
+        x = band(pink(n, r), 150, 2200) * 0.35 + band(brown(n, r), 30, 200) * 0.25
+        for _ in range(int(r.random() * 2.5)):
+            start = int(r.random() * max(1, n - n_of(1.6)))
+            for k in range(int(5 + r.random() * 12)):
+                m = n_of(0.03)
+                key = band(r.standard_normal(m), 1500, 7000) * env_exp(m, 0.0005, 0.008) * 0.8
+                place(x, key, start + n_of(k * (0.09 + 0.06 * r.random())))
+    elif name == "amb_lab":  # equipment fans, a mains hum and a quiet monitor beep
+        x = band(pink(n, r), 200, 3000) * 0.3 + sum(np.sin(2 * np.pi * 50 * k * t) / (k * k) for k in range(1, 4)) * 0.15
+        period = 2.0 + (idx % 3) * 0.5
+        for k in range(int(n / n_of(period))):
+            m = n_of(0.09)
+            place(x, sine(1000, m) * env_exp(m, 0.003, 0.03) * 0.12, n_of(k * period + 0.3))
     else:
         raise KeyError(f"unknown ambience '{name}'")
     return np.asarray(x, dtype=np.float64)
 
 
 AMBIENCES = ["amb_room_soft", "amb_room_night", "amb_city_night", "amb_wind", "amb_forest_night", "amb_hum",
-             "amb_basement", "amb_drone_low", "amb_rain", "amb_storm", "amb_day_out"]
+             "amb_basement", "amb_drone_low", "amb_rain", "amb_storm", "amb_day_out", "amb_home_day", "amb_kitchen",
+             "amb_walla", "amb_city_day", "amb_school", "amb_office_day", "amb_lab"]
 
 
 def ambience(name: str, dur: float) -> np.ndarray:
