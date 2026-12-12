@@ -43,6 +43,10 @@ COMPOSITION_LANDSCAPE = ("wide composition seen from about 1.6 m eye level with 
 STAGE = ("Framed like a set in an animated film: seen from inside, facing one side, the far wall or far side runs "
          "straight across the middle of the picture, parallel to the camera, with its furniture along it; "
          "side walls show only as narrow slivers at the left and right edges. Not a corridor, not a tunnel.")
+# Live 2026-12-12: with STAGE's "far wall" and "side walls", a lake, a dock and a campsite came out as roofless rooms.
+OUTDOOR_STAGE = ("Framed like an outdoor set in an animated film, seen from open ground with nothing overhead: the far "
+                 "side of the place (trees, water, hills, buildings or open land) runs across the middle of the picture "
+                 "under open sky. No walls around the viewer, no room, no ceiling, no interior.")
 PASSAGES = frozenset({"hallway", "alley", "road", "stairwell", "elevator", "dark_corridor", "corridor", "tunnel"})
 
 _PEOPLE = re.compile(r"\b(people|persons?|crowds?|crowded|busy|bustling|packed|characters?|figures?|man|men|woman|women|kids?|child(ren)?|boy|girl|"
@@ -157,7 +161,7 @@ class PaintKit:
             parts.append(VIEWS_TEXT[(view - 1) % len(VIEWS_TEXT)])
         if template not in PASSAGES and not re.search(r"\b(hall|hallway|corridor|alley|tunnel|stair)", location or "", re.I) \
                 and view in (0, 1):
-            parts.append(STAGE)
+            parts.append(STAGE if template in self.indoor else OUTDOOR_STAGE)
         if features:
             features = [f for f in (scrub(x) for x in features) if f]
         if features:
@@ -165,6 +169,8 @@ class PaintKit:
         if mood and mood != "neutral":
             parts.append(f"Mood: {mood}.")
         comp = self.composition_portrait if portrait else self.composition_landscape
+        if template not in self.indoor:
+            comp = comp.replace("doors, furniture and windows at true human scale", "every thing at true human scale")
         for f in negated_features(location):  # "with no windows": the stock composition must not ask for windows either
             comp = re.sub(rf",?\s*(?:and\s+)?\b{re.escape(f)}s?\b", "", comp, flags=re.I)
         neg = self.negative

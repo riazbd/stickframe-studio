@@ -438,3 +438,13 @@ def test_model_colour_words_never_stop_a_render():
     assert safe_color("") and safe_color(None) and safe_color("xyzzy")
     assert rgb("#ff0000") == (255, 0, 0)
     assert LightSpec(ref="l1", color="phosphorescent").color == "#a8ffb8"
+
+
+def test_outdoor_places_are_never_framed_as_rooms():
+    """2026-12-12: a lake, a dock and a campsite were painted as roofless rooms with a far wall."""
+    from backend.styles.cartoon.paint_kit import kit
+    k = kit()
+    out = k.prompt("beach", "lake", "night", "tense", True)
+    assert "far wall" not in out and "side walls" not in out and "open sky" in out and "furniture and windows" not in out
+    inside = k.prompt("bedroom", "", "night", "calm", True)
+    assert "far wall" in inside
