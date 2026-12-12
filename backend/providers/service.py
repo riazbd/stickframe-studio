@@ -1,6 +1,8 @@
 """Provider registry (DB), model management, health checks and the text router."""
 from __future__ import annotations
 
+import re
+
 import time
 from datetime import datetime, timezone
 
@@ -232,6 +234,13 @@ WRITING_PURPOSES = ("script", "idea", "topic", "revise", "story", "agency", "pac
 NVIDIA_TIMEOUT_S = 75.0  # NVIDIA's free endpoint can hold a request for many minutes; give up and move on
 
 
+def _small(model_id: str) -> bool:
+    """A light model. Silo Short 2026-12-12: once Gemini's big models ran out for the day, Gemini's lite model wrote
+    the storyboard (no events, a rocket in a farmyard) while Groq's large free model sat unused. Light models go
+    after every provider's large ones."""
+    return bool(re.search(r"(?:^|[-/_.])(?:lite|mini|nano|tiny|small|instant|[1-9]b|[12]\db)(?:$|[-/_.])", str(model_id).lower()))
+
+
 def is_writing(purpose: str | None) -> bool:
     # storyboards too (2026-12-12): the free OpenRouter models dropped most narration lines from a storyboard, the
     # video fell back to the rule-based one and showed a flat indoors for a story at a mountain lake
@@ -261,7 +270,8 @@ def complete(req: ChatRequest, prefer: str | None = None, timeout: float | None 
     if avoid:
         cands = [pm for pm in cands if (pm[0]["id"], pm[1]["model_id"]) not in avoid] or cands
     if is_writing(req.purpose):  # the words people hear: the strongest free writers first (2026-12-12)
-        cands.sort(key=lambda pm: WRITER_ORDER.index(pm[0]["id"]) if pm[0]["id"] in WRITER_ORDER else len(WRITER_ORDER))
+        cands.sort(key=lambda pm: (_small(pm[1]["model_id"]),
+                                   WRITER_ORDER.index(pm[0]["id"]) if pm[0]["id"] in WRITER_ORDER else len(WRITER_ORDER)))
     if prefer:
         cands.sort(key=lambda pm: 0 if pm[0]["id"] == prefer else 1)
     attempts: list[dict] = []
