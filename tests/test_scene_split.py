@@ -172,3 +172,29 @@ def test_long_scenes_get_a_wide_frame_and_alternate_medium_cuts():
     assert [s["label"] for s in mid["shots"]] == ["wide", "medium"] and mid["shots"][1]["zoom"] == LONG_MID_ZOOM
     assert [t["text"] for t in mid["texts"]] == ["early"] and mid["camera"]["move"] == "static"
     assert long_layout({"shots": [{"start": 0, "zoom": 1.2}], "characters": []}, 0.84)["shots"] == [{"start": 0, "zoom": 1.2}]
+
+
+def test_a_story_short_is_storyboarded_in_parts(monkeypatch):
+    # 2026-12-12: a 24-line story Short in one answer dropped its first 17 lines
+    import re as _re
+    import types
+    from backend.storyboard import builder
+    segs = [{"id": f"seg_{i:03d}", "text": f"Line {i} of the rain story moves the walk home one step on.", "beat": "build"}
+            for i in range(1, 25)]
+    script = {"title": "Rain", "hook": "Rain", "segments": segs}
+    seen = []
+
+    def fake(prompt, kind, max_tokens, validate=None, use_cache=False):
+        ids = _re.findall(r'"id": "(seg_\d+)"', prompt)
+        seen.append((len(ids), max_tokens, "main setting" in prompt))
+        data = build_rule_based({"title": "x", "hook": "x", "segments": [s for s in segs if s["id"] in ids]}, "B1", "short")
+        return validate(data["storyboard"]), types.SimpleNamespace(source="ai:test", attempts=[1])
+
+    monkeypatch.setattr(builder, "_ask_json", fake)
+    out = builder.generate_ai(script, "B1", "short")
+    assert len(seen) == 2 and all(n <= 12 for n, _, _ in seen) and all(m for _, _, m in seen)
+    covered = sorted(sid for sc in out["storyboard"]["scenes"] for sid in sc["narration_segment_ids"])
+    assert covered == [s["id"] for s in segs]
+    seen.clear()
+    builder.generate_ai({**script, "segments": segs[:14]}, "B1", "short")
+    assert len(seen) == 1 and seen[0][1] >= 9000

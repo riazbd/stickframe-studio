@@ -171,6 +171,7 @@ def validate(data: dict) -> Storyboard:
 
 
 # ------------------------------------------------------------------ AI path
+SHORT_CHUNK_AFTER = 18  # a Short with more lines than this is storyboarded in parts like a long video
 LONG_CHUNK_SEGMENTS = 10  # a long video's storyboard is asked for in parts: 50 lines in one answer ran past the
 # model's output budget, the JSON came back cut, and the whole video fell back to the rule draft
 
@@ -247,15 +248,20 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
     """AI storyboard. A long script is storyboarded part by part, each part with the story so far as context; a part
     the model cannot do becomes a rule draft for just those lines instead of costing the whole video."""
     segs_all = script.get("segments") or []
-    if fmt != "long" or len(segs_all) <= LONG_CHUNK_SEGMENTS * 1.5:
+    # Shorts run to 28 lines now (story band): 24 lines in one answer dropped the first 17 (2026-12-12), so they are
+    # asked for in parts too once they pass SHORT_CHUNK_AFTER.
+    limit = LONG_CHUNK_SEGMENTS * 1.5 if fmt == "long" else SHORT_CHUNK_AFTER
+    if len(segs_all) <= limit:
         return _generate_ai_part(script, style_id, fmt, notes)
     parts = _chunks(segs_all, LONG_CHUNK_SEGMENTS)
+    same = ("the same cast, look and recurring host as the other parts; start fresh places and shots of your own"
+            if fmt == "long" else "the same cast, look and main setting as the other parts; vary the shots")
     scenes, sanitized, sources, attempts = [], [], [], []
     for k, part in enumerate(parts, start=1):
         sub = {**script, "segments": part}
         before = " ".join(strip_tags(x["text"]) for p in parts[:k - 1] for x in p)[-1200:]
-        cue = (f"This is part {k} of {len(parts)} of one long video. Keep the same cast, look and recurring host as the other "
-               f"parts; start fresh places and shots of your own." + (f" Story so far: {before}" if before else ""))
+        cue = (f"This is part {k} of {len(parts)} of one {'long video' if fmt == 'long' else 'Short'}. Keep {same}."
+               + (f" Story so far: {before}" if before else ""))
         try:
             got = _generate_ai_part(sub, style_id, fmt, (notes + "\n\n" + cue).strip())
             attempts += list(got.get("attempts") or [])
@@ -332,7 +338,8 @@ def _generate_ai_part(script: dict, style_id: str, fmt: str, notes: str = "") ->
             raise ValueError(f"every narration segment must be in a scene's narration_segment_ids; missing: {missing}")
         return validate(clean)
     # ~450 tokens per scene; a 3000 cap cut 8-scene Shorts mid-array and the JSON repair returned no scenes
-    sb, res = _ask_json(prompt, "storyboard", 12000 if fmt == "long" else 9000, validate=_validate, use_cache=False)
+    cap = 12000 if fmt == "long" else min(14000, max(9000, 520 * len(segs) + 1500))
+    sb, res = _ask_json(prompt, "storyboard", cap, validate=_validate, use_cache=False)
     return {"storyboard": sb.model_dump(), "source": res.source, "sanitized": notes_holder, "attempts": res.attempts}
 
 
