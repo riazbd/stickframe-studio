@@ -381,7 +381,7 @@ PROP_KEYWORDS = {
     "door": ["door", "knock", "enter"], "lamp": ["lamp", "light"], "flashlight": ["flashlight", "torch"], "key": ["key", "lock"],
     "book": ["book", "read", "study"], "cup": ["coffee", "tea", "cup", "drink"], "laptop": ["laptop", "computer", "email", "screen"],
     "note": ["note", "list", "paper", "write"], "coin": ["coin", "penny", "pennies", "cents", "spare change"],
-    "cash": ["cash", "money", "dollar", "salary", "paycheck", "income", "earn"],
+    "cash": ["cash", "money", "dollar", "salary", "paycheck", "income", "earn", "wage", "dollar bill"],
     "wallet": ["wallet", "spend", "spending", "pocket"], "credit_card": ["credit card", "card", "credit", "debt", "swipe"],
     "piggy_bank": ["save", "saving", "savings", "piggy", "emergency fund"], "receipt": ["receipt", "bill", "expense", "fee"],
     "shopping_cart": ["buy", "bought", "shop", "shopping", "cart", "grocery", "groceries", "store"],
@@ -394,7 +394,9 @@ PROP_KEYWORDS = {
     "footprints": ["footprints", "tracks"], "eye": ["watching", "eyes", "stare"],
     # judge 2026-12-12: "imagery fails to depict the pillow, the eyes, the window reflection"
     "bed": ["bed", "pillow", "mattress", "blanket", "sheets"], "window": ["window", "glass", "curtain", "pane"],
-    "mirror": ["mirror", "reflection"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
+    "mirror": ["mirror", "reflection"],
+    "ruler": ["ruler", "inch", "inches", "yardstick", "measure"], "scissors": ["scissors", "snip", "trim"],
+    "printer": ["printer", "printing", "print money"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
     "question_mark": ["why", "what", "?"], "exclamation": ["!"],
 }
 VERB_ACTIONS = [
@@ -432,6 +434,13 @@ def _pick(text: str, table: dict, default: str | None = None) -> str | None:
     return best
 
 
+def _ranked(text: str, table: dict) -> list[str]:
+    """Keys of `table` whose keywords the text names, best first (same weighting as _pick)."""
+    low = text.lower()
+    hits = {key: sum(len(_word_re(w).findall(low)) * (1.0 + len(w) / 100.0) for w in words) for key, words in table.items()}
+    return [k for k, h in sorted(hits.items(), key=lambda kv: -kv[1]) if h > 0]
+
+
 def _emphasis(text: str) -> list[str]:
     words = [w.strip(".,!?\"'") for w in text.split()]
     content = [w for w in words if len(w) > 4 and w.lower() not in {"about", "their", "there", "which", "would", "could", "every"}]
@@ -454,6 +463,7 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
     # "thriller": one lone hero, a threat in every shot, no headline text, night; "explainer": B1-like teaching shots
     thriller = st.traits.rule_profile == "thriller"
     prev_bg = "room"
+    prev_prop = None
     for i, seg in enumerate(script["segments"], start=1):
         text = strip_tags(seg["text"]) + " " + (seg.get("visual") or "")
         dur = round(max(2.0, estimate_duration(seg["text"]) + 0.6), 2)
@@ -471,7 +481,10 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
         two = any(w in low for w in ("friend", "they", "someone", "other", "both", "we ")) and not thriller
         if two:
             chars.append({"ref": "pal", "character_id": friend, "x": 0.74, "facing": "left", "pose": "stand", "expression": "neutral"})
-        prop_id = _pick(text, PROP_KEYWORDS, None)
+        # "same coin drawing every place": when the line names something else too, draw that instead of repeating
+        ranked = [k for k in _ranked(text, PROP_KEYWORDS) if k in PROPS]
+        prop_id = next((k for k in ranked if k != prev_prop), ranked[0] if ranked else None)
+        prev_prop = prop_id or prev_prop
         props = []
         if thriller and not prop_id:
             prop_id = THREATS[i % len(THREATS)]

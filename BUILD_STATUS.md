@@ -510,3 +510,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   - Narration verbs match whole words: "white-headed" no longer makes the figure walk, "showers" no longer makes it point, "hid" no longer makes it wave.
 
 - Captions break where a reader pauses (RV 1.0.22). Judge: "text captions split awkwardly mid-sentence". The old greedy split filled each cue to 30 characters and left "...across the" / "pillow seam." and lone words like "rule.". Each sentence is now split into the fewest, most even cues; a cue never ends on a word that leans on the next one (the, your, to, with, two...), prefers breaking at a comma or before a phrase word (across, like, then), and never leaves one word alone.
+
+- Money boards draw the story's own objects (RV 1.0.23). Live "Inflation: The Shrinking Ruler" was built on a ruler, scissors and a money printer, none of which had a drawing, so the board showed price tags and blank notes under labels like "scissors".
+  - New drawings: ruler (its "length" state shortens it, ticks and all), scissors, money printer.
+  - A line about the same thing shrinking draws it smaller ("smaller ruler"), not "more rulers"; a shrinking ruler is drawn shorter.
+  - When a line names something new as well as the last scene's thing, the new thing is drawn (all styles).
+  - Long flat drawings are sized by width too, so a ruler no longer runs off the board and across the figure.
+  - The note card's lines are thick enough to show (it read as an empty red box).

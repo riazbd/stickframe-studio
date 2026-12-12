@@ -39,3 +39,34 @@ def test_money_props_have_drawings():
 def test_board_labels_name_what_is_drawn():
     labels = [t["text"] for sc in _board("B9")["scenes"] for t in sc.get("texts", []) if t.get("role") == "label"]
     assert "cheap" in labels and "looked" not in labels, labels
+
+
+def test_inflation_metaphor_props_are_drawn():
+    # live 2026-12-12 "Inflation: The Shrinking Ruler": the ruler, the scissors and the printer had no drawing, so
+    # the board showed price tags and notes under labels like "scissors"
+    from backend.assets.prop_geometry import PROPS
+    from backend.storyboard.builder import PROP_KEYWORDS, _pick
+    for pid, line in (("ruler", "The ruler shortens to eleven inches."), ("scissors", "A hand with scissors pauses mid-snip."),
+                      ("printer", "The money printer pauses.")):
+        assert pid in PROPS and PROPS[pid].draw({})
+        assert _pick(line, PROP_KEYWORDS) == pid, line
+    long_, short_ = PROPS["ruler"].draw({"length": 1}), PROPS["ruler"].draw({"length": 0.5})
+    assert len(short_) < len(long_)  # fewer ticks: a shorter ruler, not a smaller one
+
+
+def test_a_line_naming_two_things_draws_the_new_one():
+    from backend.storyboard.builder import build_rule_based
+    doc = {"title": "t", "hook": "h", "language": "en", "segments": [
+        {"id": "s1", "text": "A ruler sits on the table.", "beat": "hook"},
+        {"id": "s2", "text": "The ruler shrinks while prices climb on every tag.", "beat": "setup"}]}
+    sb = build_rule_based(doc, "B1", "short")["storyboard"]
+    assert [sc["props"][0]["prop_id"] for sc in sb["scenes"]] == ["ruler", "price_tag"]
+
+
+def test_b9_long_flat_props_stay_on_the_board():
+    from backend.styles.b9.rule_layout import _slot
+    from backend.styles.registry import get_style
+    st = get_style("B9")
+    for which in ("A", "B"):
+        sl = _slot("short", st, which, "ruler")
+        assert sl["scale"] * 60 <= 90.5

@@ -83,6 +83,8 @@ def _slot(fmt: str, style, which: str, prop_id: str) -> dict:
     g = style.ground_y(fmt)
     pd = PROPS[prop_id]
     scale = max(0.8, min(3.4, (54.0 if fmt == "short" else 46.0) / max(1.0, pd.size[1])))
+    # a long flat thing (a ruler) sized by its height alone ran off the board and across the figure
+    scale = max(0.6, min(scale, (90.0 if fmt == "short" else 80.0) / max(1.0, pd.size[0])))
     if fmt == "short":
         x, bottom = 0.7, (0.44 if which == "A" else g)
     else:
@@ -94,6 +96,15 @@ def _slot(fmt: str, style, which: str, prop_id: str) -> dict:
     cap = typography.role_size("label", fmt == "short") / FORMATS[fmt].height
     label_y = y0 - cap * 0.5 - 0.03 if (fmt != "short" or which == "A") else y1 + cap * 0.5 + 0.035
     return {"x": x, "y": round(y, 3), "scale": round(scale, 2), "top": y0, "bottom": y1, "label_y": round(label_y, 3)}
+
+
+_SHRINK = re.compile(r"(?<![a-z])(?:shrink\w*|shorten\w*|dwindl\w*|smaller|less|fewer|lose[sd]?|losing|drop(?:s|ped)?|fall(?:s|ing)?|fell|"
+                     r"cut[s]?|halve[sd]?|melt\w*)(?![a-z])")
+
+
+def shrinks(text: str) -> bool:
+    """The line says the thing gets smaller: the result is drawn smaller (a ruler shorter), not "more of it"."""
+    return bool(_SHRINK.search((text or "").lower()))
 
 
 def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
@@ -124,7 +135,9 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
         if prop_id:
             which = "A" if first else "B"
             sl = _slot(fmt, style, which, prop_id)
-            scale = sl["scale"] * (1.3 if (not first and prop_id == prev_prop) else 1.0)
+            same = not first and prop_id == prev_prop
+            smaller = same and shrinks(seg.get("text", ""))
+            scale = sl["scale"] * ((0.75 if smaller else 1.3) if same else 1.0)
             on = round(min(d * 0.3, 1.8), 2) if first else 1.0
             if not first and prev_prop:
                 a_sl = _slot(fmt, style, "A", prev_prop)
@@ -145,11 +158,14 @@ def draft(scenes: list[dict], script: dict, style, fmt: str) -> None:
             ref = "p1" if first else "p2"  # the result is a new object, even when it is more of the same thing
             sc["props"].append({"ref": ref, "prop_id": prop_id, "x": sl["x"], "y": sl["y"], "scale": round(scale, 2),
                                 "visible": False})
+            if prop_id == "ruler" and shrinks(seg.get("text", "")):  # "the ruler shortens": draw it shorter, same size
+                sc["props"][-1]["scale"] = round(sl["scale"], 2)
+                sc["props"][-1]["state"] = {"length": 0.55 if same else 0.75}
             evs.append({"id": f"{ref}_on", "action": "draw_on", "target": ref, "start": on, "duration": 0.8,
                         "intent": "rule: draw the object when the narration names it"})
             name = PROPS[prop_id].name.lower().split()[-1][:18]
             label = drawn_word(seg.get("text", ""), prop_id, avoid="" if first else prev_label) or \
-                keyword_label(seg.get("text", ""), name if first or prop_id != prev_prop else f"more {name}s",
+                keyword_label(seg.get("text", ""), name if first or prop_id != prev_prop else (f"smaller {name}" if smaller else f"more {name}s"),
                               avoid="" if first else prev_label)
             prev_label = label
             sc["texts"].append({"ref": "lab" if first else "lab2", "text": label, "role": "label", "x": sl["x"], "y": sl["label_y"],

@@ -165,7 +165,7 @@ def note(p):
     out = [P([(-6, -16), (6, -15), (6.5, 0), (-6.5, -0.6)], "paper")]
     for i in range(lines):
         y = -12.5 + i * 3.2
-        out.append(L([(-4, y), (3.5 - (i % 2) * 2, y + 0.3)], "ink", width=0.4))
+        out.append(L([(-4, y), (3.5 - (i % 2) * 2, y + 0.3)], "ink", width=0.8))  # 0.4 vanished: an empty card
     return out
 
 
@@ -518,6 +518,32 @@ def bank(p):
     return out
 
 
+def ruler(p):
+    """A ruler; state "length" 0..1 shrinks it from the right (inflation scripts: "the ruler shortens")."""
+    n = max(0.15, min(1.0, _f(p, "length", 1.0)))
+    w = 60 * n
+    out = [P(rect_pts(-30, -10, w, 10), "wood")]
+    k = 0
+    while k * 5 <= w - 1:
+        x = -30 + k * 5
+        out.append(L([(x, -10), (x, -10 + (4.5 if k % 2 == 0 else 2.5))], "ink", width=0.5))
+        k += 1
+    return out
+
+
+def scissors(p):
+    return [P([(-2, -8), (13, -12), (14, -10.5), (0, -6)], "metal"), P([(-2, -6), (13, -2), (14, -3.5), (0, -8)], "metal"),
+            E(-7, -10.5, 3.6, 2.6, "accent"), E(-7, -3.5, 3.6, 2.6, "accent"), E(0, -7, 0.9, 0.9, "dark", shade=False)]
+
+
+def printer(p):
+    """A money printer: a bill coming out of the front slot."""
+    return [P(rect_pts(-12, -34, 24, 7), "paper"), P(round_rect_pts(-19, -28, 38, 19, 2.5), "dark"),
+            P(rect_pts(-17, -9, 34, 3), "dark"), L([(-14, -13), (14, -13)], "ink", width=0.8),
+            P(rect_pts(-11, -12, 22, 9), "paper"), E(0, -7.5, 2.6, 2.6, "accent"),
+            E(14, -23, 1.3, 1.3, "accent", stroke=False, shade=False)]
+
+
 PROPS: dict[str, PropDef] = {}
 
 
@@ -585,6 +611,9 @@ _reg("shopping_cart", "Shopping cart", "bottom", (36, 30), shopping_cart, {}, {}
 _reg("price_tag", "Price tag", "center", (29, 14), price_tag, {}, {}, tags=("money",))
 _reg("calculator", "Calculator", "grip", (16, 24), calculator, {}, {}, (0, -12), True, ("money",))
 _reg("bank", "Bank", "bottom", (50, 38), bank, {}, {}, tags=("money",))
+_reg("ruler", "Ruler", "bottom", (60, 10), ruler, {"length": 1}, {"length": "0.15..1 (shrinks from the right)"}, tags=("money", "tools"))
+_reg("scissors", "Scissors", "grip", (24, 14), scissors, {}, {}, (-7, -7), True, ("money", "tools"))
+_reg("printer", "Money printer", "bottom", (40, 34), printer, {}, {}, tags=("money", "tech"))
 
 
 def prop_catalog() -> list[dict]:
