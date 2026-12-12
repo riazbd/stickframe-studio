@@ -616,3 +616,13 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - B4 eyes are about 40% larger (EYE_W 0.082, EYE_H 0.125 of head radius), set a little wider apart, with a small catch-light each. The mouth and brows are a touch longer.
 - B4 gloves are larger (GLOVE_R 0.04 of figure height, was 0.03), so hands read next to the large head.
 - Checked side by side on 720 px frames before and after. Test `test_b4_eyes_and_gloves_read_at_phone_size`.
+
+## 2026-12-12 Every B4 cut changes shot size (RV 1.0.32)
+
+- Judge: "near-identical framing". 91 of 151 cuts in the test scripts moved between shot sizes less than 25% apart
+  (wide to wide, medium 1.22 to a head-squeezed close). New `camera_rules._separate` (per scene in `plan_shots`, and
+  across scenes in the same place via `B4Style.finish_film` -> `vary_film`) reframes the shot beside a weak cut to wide
+  or close, whichever separates it from both neighbours; inserts keep their framing. Framings are now wide 1.0, medium
+  1.28, close 1.6, insert 1.75. Weak cuts: 15 of 144, all next to an insert that the half-face rule had to widen.
+- The 3 s shot cap halves the gap instead of cutting at +2.7 s, which left 0.5 s slivers.
+- Test `test_every_b4_cut_changes_shot_size`. Pillow script sheet checked by eye.

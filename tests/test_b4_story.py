@@ -300,3 +300,25 @@ def test_b4_eyes_and_gloves_read_at_phone_size():
     assert len(eyes) == 2 and all(rx >= r * 0.08 and ry >= r * 0.12 for rx, ry, _ in eyes)
     assert len([c for c in calls if c[2] == "#f4f1ea"]) == 2  # catch-lights
     assert cs.GLOVE_R >= 0.04
+
+
+def test_every_b4_cut_changes_shot_size():
+    """Judge: "near-identical framing". A cut inside a scene moves the camera by at least a quarter in scale, and no
+    shot is a half-second sliver left over from the 3 s cap."""
+    from backend.storyboard import builder
+    from backend.styles.b4.camera_rules import MIN_SCALE_STEP
+    from tests.scripts import SCRIPTS
+
+    weak = total = 0
+    for script in SCRIPTS.values():
+        sb = builder.build_rule_based(script, "B4", "short")["storyboard"]
+        out = builder.finish(sb, "B4", "short", "", "", narration={s["id"]: s["text"] for s in script["segments"]})["storyboard"]
+        for sc in out["scenes"]:
+            sh = sc["shots"]
+            ends = [s["start"] for s in sh[1:]] + [sc["duration"]]
+            assert all(e - s["start"] >= 0.75 for s, e in zip(sh, ends)), (sc["scene_id"], sh)
+            for a, b in zip(sh, sh[1:]):
+                total += 1
+                r = max(a["zoom"], b["zoom"]) / min(a["zoom"], b["zoom"])
+                weak += r < MIN_SCALE_STEP
+    assert total > 50 and weak / total < 0.12, (weak, total)

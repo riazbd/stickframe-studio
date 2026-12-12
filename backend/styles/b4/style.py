@@ -268,6 +268,9 @@ class B4Style(StyleDefinition):
         motion_rules.ensure_motion_density(scene)
         return camera_rules.plan_shots(scene, fmt)
 
+    def finish_film(self, scenes: list[dict], fmt: str) -> None:
+        camera_rules.vary_film(scenes, fmt)
+
     def sound_plan(self, scene: dict, scene_start: float) -> list[dict]:
         return sound_design.plan(scene)
 
