@@ -299,6 +299,47 @@ def stays_put(script: dict) -> bool:
     return bool(LYING_CUE.search(text)) or not MOVE_CUE.search(text)
 
 
+SHAKE_CUE = re.compile(r"\b(shudder\w*|rumbl\w*|quak\w*|thud\w*|bang\w*|slam\w*|pound\w*|knock\w*|shak(?:e|es|ing)\b(?!\s+(?:\w+\s+)?(?:head|hands?))|"
+                       r"rattl\w*|explod\w*|crash\w*|boom\w*)", re.I)
+IMPACT_CUE = re.compile(r"\b(smash\w*|shatter\w*|crack\w*|break(?:s|ing)?\b(?! (?:the )?(?:rule|silence|news))|crash\w*|slam\w*|bang\w*|"
+                        r"explod\w*|burst\w*)", re.I)
+FLICKER_CUE = re.compile(r"\b(flicker\w*|lights? (?:go|went|goes|die|died|cut) out|blackout|power (?:cut|out)|"
+                         r"bulb\w*|lights? dim\w*|darkness falls)", re.I)
+
+
+def atmosphere_beats(scenes: list[dict], narration: dict[str, str]) -> list[str]:
+    """Survival stories said "the room shudders", "glass shatters", "the lights flicker" over a still picture (the
+    judge: "minimal visual representation of room shuddering"). Give each such line its beat: a camera shake, an
+    impact burst at the lead's side, a flicker of the scene's light. Never doubles a beat the storyboard has."""
+    notes = []
+    for sc in scenes:
+        text = " ".join(narration.get(i, "") for i in sc.get("narration_segment_ids") or [])
+        if not text:
+            continue
+        dur = float(sc.get("duration") or 4.0)
+        evs = sc.setdefault("animation_events", [])
+        have = {e.get("action") for e in evs}
+        t = round(min(dur - 0.8, max(0.3, dur * 0.4)), 2)
+        if SHAKE_CUE.search(text) and "camera_shake" not in have:
+            evs.append({"id": f"{sc.get('scene_id', 's')}_shake", "action": "camera_shake", "target": "camera", "start": t,
+                        "duration": 0.6, "params": {"amount": 0.7}, "intent": "rule: the narration shakes the room"})
+            notes.append(f"{sc.get('scene_id')}: shake")
+        if IMPACT_CUE.search(text) and not any(e.get("action") == "fx" and (e.get("params") or {}).get("kind") == "impact" for e in evs):
+            lead = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
+            x = float(lead.get("x", 0.5)) if lead else 0.5
+            x = x + 0.2 if x < 0.5 else x - 0.2
+            evs.append({"id": f"{sc.get('scene_id', 's')}_impact", "action": "fx", "target": "scene", "start": t,
+                        "duration": 0.5, "params": {"kind": "impact", "x": round(x, 3), "y": 0.5, "size": 0.12},
+                        "intent": "rule: something breaks"})
+            notes.append(f"{sc.get('scene_id')}: impact")
+        lights = [l for l in sc.get("lights", []) if l.get("ref")]
+        if FLICKER_CUE.search(text) and lights and "light_flicker" not in have:
+            evs.append({"id": f"{sc.get('scene_id', 's')}_flicker", "action": "light_flicker", "target": lights[0]["ref"],
+                        "start": round(max(0.2, t - 0.3), 2), "duration": 1.2, "intent": "rule: the light fails"})
+            notes.append(f"{sc.get('scene_id')}: flicker")
+    return notes
+
+
 def lay_down_leads(scenes: list[dict], narration: dict[str, str], poses: set | None) -> list[str]:
     """Thriller styles: a scene whose narration has the lead lying in bed shows them lying (the judge rejected a
     "you lie frozen" line drawn over a figure standing next to the bed). Leaves a lead who walks or runs alone."""
@@ -849,6 +890,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     poses = set(poses) if isinstance(poses, (dict, list, set)) else None
     if narration and getattr(st.traits, "rule_profile", "") == "thriller":
         lay_down_leads(scenes, narration, poses)
+        atmosphere_beats(scenes, narration)
     prev_pose = None
     for i, sc in enumerate(scenes):
         if fmt == "short":

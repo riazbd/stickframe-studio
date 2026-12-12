@@ -558,3 +558,13 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   rule): it widens the shot (down to 1.0x) and centres it so each figure's centre sits 0.13 inside the frame, keeps
   the ground at the same screen height, and holds the camera still when a move would crop the group. Close-ups are
   untouched. Checked on the live scenes re-rendered locally. Test: test_a_wide_shot_keeps_every_figure_in_frame.
+
+## 2026-12-12 Survival stories react to the voice (RV 1.0.26)
+
+- `builder.atmosphere_beats` (thriller rule profile only) reads each scene's narration:
+  shudder/rumble/thud/bang/shaking → `camera_shake`; smash/shatter/crack/break → an fx impact burst
+  beside the lead; flicker/lights go out/blackout → `light_flicker` on the first light.
+- Beats land at 40% of the scene (clamped), never double one the storyboard already has.
+  "breaks the rule", "shakes his head" do not trigger.
+- Why: the judge rejected three B4 videos partly for "the room shudders / glass smashes" with nothing on screen.
+- Test: `test_the_room_shakes_when_the_voice_says_so`. Frames checked by eye.

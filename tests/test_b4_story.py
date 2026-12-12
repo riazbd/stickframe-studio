@@ -187,3 +187,23 @@ def test_narration_verbs_match_whole_words():
         {"id": "s2", "text": "Nothing moves.", "beat": "setup"}]}
     sb = build_rule_based(doc, "B4", "short")["storyboard"]
     assert sb["scenes"][0]["main_action"] not in ("walk_to", "point")
+
+
+def test_the_room_shakes_when_the_voice_says_so():
+    """'The room shudders', 'glass shatters', 'the bulb flickers' got a still picture (judge: no visual for the
+    room shuddering). Each now gets its beat; a head shake is not an earthquake."""
+    script = {"title": "t", "hook": "Never answer the third knock.", "segments": [
+        {"id": "s1", "text": "At midnight the whole room shudders and the bulb flickers."},
+        {"id": "s2", "text": "Then the mirror shatters behind you."},
+        {"id": "s3", "text": "Your friend just shakes her head and walks to the door."}]}
+    sb = builder.build_rule_based(script, "B4", "short")["storyboard"]
+    narr = {s["id"]: s["text"] for s in script["segments"]}
+    out = builder.finish(sb, "B4", "short", "", "", narration=narr)["storyboard"]
+    by = {i: sc for sc in out["scenes"] for i in sc["narration_segment_ids"]}
+    acts = lambda sid: [e["action"] for e in by[sid]["animation_events"]]
+    assert "camera_shake" in acts("s1")
+    if by["s1"].get("lights"):
+        assert "light_flicker" in acts("s1")
+    assert any(e["action"] == "fx" and e["params"].get("kind") == "impact" for e in by["s2"]["animation_events"])
+    if by["s3"] is not by["s1"]:
+        assert "camera_shake" not in acts("s3")
