@@ -156,3 +156,19 @@ def test_long_storyboard_is_asked_in_parts_and_keeps_one_lead(monkeypatch):
     assert "4/5 parts" in out["source"] and any("part 3" in n for n in out["sanitized"])
     assert all(e.get("target") in {c["ref"] for c in sc["characters"]} | {p["ref"] for p in sc.get("props", [])}
                | {t["ref"] for t in sc.get("texts", [])} | {"camera", "scene", ""} for sc in scenes for e in sc["animation_events"])
+
+
+def test_long_scenes_get_a_wide_frame_and_alternate_medium_cuts():
+    from backend.storyboard.builder import long_layout, LONG_MID_ZOOM
+    sc = {"duration": 8.0, "camera": {"move": "drift", "intensity": 0.04},
+          "characters": [{"ref": "hero", "x": 0.34, "visible": True}],
+          "props": [{"prop_id": "brain", "x": 0.68}],
+          "texts": [{"text": "early", "start": 0.5}, {"text": "late", "start": 5.0}]}
+    wide = long_layout(dict(sc, camera=dict(sc["camera"]), texts=list(sc["texts"])), 0.84, index=0)
+    assert [s["label"] for s in wide["shots"]] == ["wide"]
+    z, fx = wide["shots"][0]["zoom"], wide["shots"][0]["focus_x"]
+    assert z > 1.0 and fx - 0.5 / z <= 0.34 - 0.05 and fx + 0.5 / z >= 0.68 + 0.05  # figure and prop both in frame
+    mid = long_layout({**sc, "camera": dict(sc["camera"]), "texts": [dict(t) for t in sc["texts"]]}, 0.84, index=1)
+    assert [s["label"] for s in mid["shots"]] == ["wide", "medium"] and mid["shots"][1]["zoom"] == LONG_MID_ZOOM
+    assert [t["text"] for t in mid["texts"]] == ["early"] and mid["camera"]["move"] == "static"
+    assert long_layout({"shots": [{"start": 0, "zoom": 1.2}], "characters": []}, 0.84)["shots"] == [{"start": 0, "zoom": 1.2}]

@@ -1119,6 +1119,58 @@ def hook_on_first_frame(scene: dict, style) -> None:
 
 
 LONG_MAX_TEXT_WORDS = 6  # a 16:9 keyword or label; a whole sentence on screen is the caption twice
+
+LONG_WIDE_ZOOM = 1.4         # a 16:9 frame at 1.0 left the figure half the height of the picture under a wall of
+                             # empty paper; a wide shot at 1.25 still shows the whole place
+LONG_GROUND_ON_SCREEN = 0.9   # where the ground line sits on screen in a long wide shot
+LONG_MID_ZOOM = 1.8          # every other long scene cuts to a medium shot of its lead half way through
+LONG_FIGURE_H = 0.44         # standing long-format figure height in stage units at scale 1 (measured on B1 frames)
+LONG_MID_HEAD_ON_SCREEN = 0.14
+LONG_MID_MIN_DUR = 5.0
+LONG_GROUP_MARGIN = 0.1
+
+
+def long_layout(scene: dict, ground_y: float, index: int = 0) -> dict:
+    """Frame a long (16:9) scene that has no shots of its own: a wide shot that fits everyone and every prop in it,
+    and, on alternate scenes long enough to hold it, a cut to a medium shot of the lead."""
+    if scene.get("shots"):
+        return scene
+    vis = [c for c in scene.get("characters", []) or [] if c.get("visible", True)]
+    xs = [float(c.get("x", 0.5)) for c in vis]
+    xs += [float(q.get("x", 0.5)) for q in scene.get("props", []) or []
+           if q.get("visible", True) and q.get("layer") != "background" and not q.get("held_by") and q.get("x") is not None]
+    if not xs:
+        return scene
+    cam = scene.setdefault("camera", {})
+    cam.pop("zoom", None)
+    moving = str(cam.get("move", "static")) not in ("static", "shake", "")
+    k = 1.0 + float(cam.get("intensity") or 0.04) if moving else 1.0
+    lo, hi = min(xs) - LONG_GROUP_MARGIN, max(xs) + LONG_GROUP_MARGIN
+    z = max(1.0, min(LONG_WIDE_ZOOM, int(1000 / (max(1e-6, hi - lo) * k)) / 1000))
+    half = 0.5 / z
+    mid = (lo + hi) / 2
+    fx = round(min(1 - half, max(half, mid)), 3) if half < 0.5 else 0.5
+    fy = round(min(0.6, max(0.36, ground_y - (LONG_GROUND_ON_SCREEN - 0.5) / z)), 3)
+    shots = [{"start": 0.0, "zoom": z, "focus_x": fx, "focus_y": fy, "label": "wide"}]
+    dur = float(scene.get("duration") or 0)
+    if vis and index % 2 == 1 and dur >= LONG_MID_MIN_DUR:
+        cam["move"] = "static"  # the cut is the movement; a drift across it reads as a wobble
+        c = vis[0]
+        gy = float(c["y"]) if c.get("y") is not None else ground_y
+        cut = round(dur * 0.5, 2)
+        shots.append({"start": cut, "zoom": LONG_MID_ZOOM, "label": "medium",
+                      "focus_x": round(min(1 - 0.5 / LONG_MID_ZOOM, max(0.5 / LONG_MID_ZOOM, float(c.get("x", 0.5)) + 0.08)), 3),
+                      "focus_y": round(gy - LONG_FIGURE_H * float(c.get("scale", 1.0)) + (0.5 - LONG_MID_HEAD_ON_SCREEN) / LONG_MID_ZOOM, 3)})
+        # words placed for the wide frame would sit on the face or off the edge in the medium shot
+        late = []
+        for t in scene.get("texts", []) or []:
+            if float(t.get("start", 0)) >= cut - 0.4:
+                late.append(t)
+            elif t.get("end") is None or float(t["end"]) > cut:
+                t["end"] = cut
+        scene["texts"] = [t for t in scene.get("texts", []) or [] if t not in late]
+    scene["shots"] = shots
+    return scene
 SPLIT_MIN_SEGMENTS = 3   # a Shorts scene carrying this many narration lines is one picture held too long
 SPLIT_MIN_WORDS = 22
 
@@ -1216,6 +1268,10 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
             second_beat(sc, poses, index=i)
         st.ensure_motion_density(sc, fmt)
     st.finish_film(scenes, fmt)
+    if fmt == "long" and not getattr(st.traits, "fixed_camera", False) \
+            and not getattr(st.traits, "canvas_continuation", False):
+        for i, sc in enumerate(scenes):
+            long_layout(sc, st.ground_y(fmt), index=i)
     for sc in scenes:
         prune_dangling_events(sc)  # layout or spoken-text rules may have removed what an event pointed at
     model = validate(sb)
