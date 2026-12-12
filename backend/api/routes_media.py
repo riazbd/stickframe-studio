@@ -153,9 +153,9 @@ def _scene_renderer(pid: str, scene_id: str, width: int, captions: bool):
     if sc is None:
         raise KeyError(scene_id)
     from ..painting.service import attach
-    sc = attach(pid, [sc], proj["style_id"])[0]
+    sc = attach(pid, [sc], proj["style_id"], proj["format"])[0]
     key = (pid, sb["id"], sb["updated_at"], scene_id, width, captions, sc["duration"], sc["_start"],
-           (sc["background"].get("painting") or {}).get("id"))
+           (sc["background"].get("painting") or {}).get("id"), str((sc["background"].get("painting") or {}).get("floor")))
     with _rlock:
         if key in _renderers:
             _renderers.move_to_end(key)
@@ -277,7 +277,7 @@ def studio_draft_frame(pid: str, body: DraftFrameIn):
     draft["visual_style"] = proj["style_id"]
     clean = SceneSpec.model_validate(draft).model_dump()
     from ..painting.service import attach
-    clean = attach(pid, [clean], proj["style_id"])[0]
+    clean = attach(pid, [clean], proj["style_id"], proj["format"])[0]
     w = max(160, min(1920, int(body.w))) // 2 * 2
     key = hashlib.sha256(json.dumps([pid, clean, w, body.captions, sc["_start"], sb["updated_at"]], sort_keys=True, default=str).encode()).hexdigest()
     with _rlock:

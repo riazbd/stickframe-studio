@@ -331,6 +331,7 @@ class SceneRenderer:
             from . import weather
             gfn = getattr(self.style, "ground_y", None)
             ground = float(gfn(self.fmt)) if callable(gfn) else (0.68 if self.design_h > self.design_w else 0.84)
+            ground = float(getattr(self.rt, "ground", ground))  # the painted floor, when the picture was read
             self._wx = weather.for_scene(self.scene, self.style, self.fmt, img.width, img.height, ground)
         return self._wx
 

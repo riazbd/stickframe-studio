@@ -41,8 +41,12 @@ def build_request(pid: str, mode: str, job_id: str, scenes_override: list[dict] 
     if mode == "final" and not sb["approved"]:
         raise ValueError("Approve the storyboard before rendering the final video")
     scenes = scenes_override or sb["storyboard"]["scenes"]
-    from ..painting.service import attach
-    scenes = attach(pid, scenes, proj["style_id"])
+    from ..painting.service import attach, measure_floors
+    try:
+        measure_floors(pid, proj["format"])
+    except Exception:  # noqa: BLE001 - a missing reading only means the style's own feet line is used
+        pass
+    scenes = attach(pid, scenes, proj["style_id"], proj["format"])
     st = proj["settings"]
     rset = get_setting("render", {}) or {}
     music = None

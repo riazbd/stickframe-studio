@@ -64,7 +64,8 @@ def _asset_dict(a: Asset) -> dict:
     return {"id": a.id, "path": a.path, "key": m.get("key"), "active": m.get("active", True), "painter": m.get("painter"),
             "template": m.get("template"), "location": m.get("location"), "time_of_day": m.get("time_of_day"),
             "width": m.get("width"), "height": m.get("height"), "seed": m.get("seed"), "cost_usd": m.get("cost_usd"),
-            "neurons": m.get("neurons"), "prompt": m.get("prompt"), "created_at": a.created_at.isoformat() if a.created_at else None}
+            "neurons": m.get("neurons"), "prompt": m.get("prompt"), "floor": m.get("floor") or {},
+            "created_at": a.created_at.isoformat() if a.created_at else None}
 
 
 def list_paintings(pid: str, active_only: bool = False) -> list[dict]:
@@ -424,7 +425,42 @@ def _from_library(pid: str, style_id: str, g: dict, w: int, h: int, painted: lis
 
 
 # ----------------------------------------------------------------------------------------------- rendering
-def attach(pid: str, scenes: list[dict], style_id: str) -> list[dict]:
+FLOOR_TRIES = 2
+FLOOR_FRAME = {"short": (540, 960), "long": (960, 540)}
+
+
+def measure_floors(pid: str, fmt: str, limit: int = 40) -> int:
+    """Read where people can stand in each active painting, as the frame shows it (the painting is cover-cropped to
+    the video's shape, so a square picture loses its top and bottom in a wide video). Cached in the asset's meta, so
+    each picture is read once per shape. 2026-12-12: figures stood in the air because every room got the same feet
+    line whatever the picture showed. Returns how many pictures were read."""
+    w, h = FLOOR_FRAME.get(fmt, FLOOR_FRAME["long"])
+    done = 0
+    for p in list_paintings(pid, active_only=True):
+        if done >= limit or (p.get("floor") or {}).get(fmt) is not None:
+            continue
+        with session_scope() as s:
+            a = s.get(Asset, p["id"])
+            tries = int(((a.meta or {}).get("floor_tries") or {}).get(fmt, 0)) if a else FLOOR_TRIES
+        if tries >= FLOOR_TRIES:
+            continue
+        img = load_for_render(p, w, h)
+        reading = picture_check.floor(img) if img is not None else None
+        done += 1
+        with session_scope() as s:
+            a = s.get(Asset, p["id"])
+            if a is None:
+                continue
+            m = dict(a.meta or {})
+            if reading:
+                m["floor"] = {**(m.get("floor") or {}), fmt: reading}
+            else:
+                m["floor_tries"] = {**(m.get("floor_tries") or {}), fmt: tries + 1}
+            a.meta = m
+    return done
+
+
+def attach(pid: str, scenes: list[dict], style_id: str, fmt: str | None = None) -> list[dict]:
     """Return scenes with background.painting set to the active painting's id and path (used by the compositor).
     The id is part of the scene, so a new painting invalidates that scene's render checkpoint."""
     if kit_for(style_id) is None:  # never trust a painting reference that arrived inside a scene
@@ -441,6 +477,9 @@ def attach(pid: str, scenes: list[dict], style_id: str) -> list[dict]:
             p = have.get(view_key(base, view)) or have.get(base)
         if p:
             bg["painting"] = {"id": p["id"], "path": p["path"]}
+            fl = (p.get("floor") or {}).get(fmt) if fmt else None
+            if fl:  # where people stand in this picture, as the frame shows it (scene_runtime fits the cast to it)
+                bg["painting"]["floor"] = {k: fl[k] for k in ("feet_y", "person_h", "horizon", "clear_left", "clear_right")}
         else:
             bg.pop("painting", None)
         sc["background"] = bg

@@ -500,7 +500,6 @@ class LightActor:
 class SceneRuntime:
     def __init__(self, scene: dict, style, fmt: str, design_w: int, design_h: int, fps: int = 30, scene_start: float = 0.0,
                  speech_env: Callable[[float], float] | None = None, mouth: Callable[[float], str] | None = None):
-        self.scene = scene
         self.style = style
         self.fmt = fmt
         self.W, self.H = float(design_w), float(design_h)
@@ -512,6 +511,11 @@ class SceneRuntime:
         self.ground = style.ground_y(fmt)
         self.horizon = HORIZON
         self.char_unit = style.char_base_height(fmt) / 100.0
+        from .floor_fit import fit_scene  # stand people on the painted floor (2026-12-12)
+        scene, self.floor = fit_scene(scene, self.ground, self.horizon, style.char_base_height(fmt) / self.H)
+        if self.floor:
+            self.ground, self.horizon = self.floor["ground"], self.floor["horizon"]
+        self.scene = scene
         self.settle = style.text_settle() if hasattr(style, "text_settle") else (1.035, 0.2)
         self.chars: dict[str, CharActor] = {c["ref"]: CharActor(c, self) for c in scene.get("characters", [])}
         self.props: dict[str, PropActor] = {p["ref"]: PropActor(p, self) for p in scene.get("props", [])}
