@@ -44,3 +44,22 @@ def test_short_scenes_are_left_alone():
     narr = {s["id"]: s["text"] for s in HORO["segments"]}
     out = finish(copy.deepcopy(sb), "B1", "short", "", "", narration=narr)["storyboard"]
     assert len(out["scenes"]) == len(sb["scenes"])
+
+
+def test_a_wide_shot_keeps_every_figure_in_frame():
+    """Three figures at x 0.2 / 0.5 / 0.8 in the 1.4x Shorts frame lost the outer two at the edges."""
+    from backend.storyboard.builder import SHORTS_GROUP_MARGIN, fit_group
+    sc = {"characters": [{"ref": r, "x": x} for r, x in (("a", 0.2), ("b", 0.5), ("c", 0.8))],
+          "camera": {"move": "pan_right", "intensity": 0.08}}
+    wide = {"start": 0.0, "zoom": 1.4, "focus_x": 0.5, "focus_y": 0.466, "label": "wide"}
+    fit_group(wide, sc, 0.78)
+    half = 0.5 / wide["zoom"]
+    assert wide["focus_x"] - half <= 0.2 - SHORTS_GROUP_MARGIN + 1e-6 and wide["focus_x"] + half >= 0.8 + SHORTS_GROUP_MARGIN - 1e-6
+    assert sc["camera"]["move"] == "static"  # a pan across a crowded frame only cuts people off
+    close = {"start": 2.0, "zoom": 2.0, "focus_x": 0.2, "focus_y": 0.48, "label": "close"}
+    fit_group(close, sc, 0.78)
+    assert close["zoom"] == 2.0  # a close-up is about one face
+    solo = {"characters": [{"ref": "a", "x": 0.5}], "camera": {}}
+    one = {"start": 0.0, "zoom": 1.4, "focus_x": 0.5, "focus_y": 0.466, "label": "wide"}
+    fit_group(one, solo, 0.78)
+    assert one["zoom"] == 1.4

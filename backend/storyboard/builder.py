@@ -560,6 +560,8 @@ SHORTS_OPENING_MIN_Y = 0.1   # opening titles sit at the top, clear of the app's
 SHORTS_TEXT_GAP = 0.07       # two texts on screen at the same time keep this much height between their centres
 SHORTS_PROP_CLEAR = 0.12   # a prop this close to a figure's x overlaps the body
 SHORTS_PROP_OFFSET = 0.24
+SHORTS_GROUP_MARGIN = 0.13  # a wide shot keeps each outer figure's centre this far inside the frame (arms, props)
+SHORTS_MIN_WIDE_ZOOM = 1.0
 SHORTS_CLOSE_ZOOM = 2.0     # punch-in on the figure halfway through every other scene
 SHORTS_CLOSE_MIN_DUR = 2.2
 SHORTS_FIGURE_H = 0.26      # standing figure height in stage units at scale 1 (measured on B1 frames)
@@ -637,6 +639,36 @@ def unstack_texts(texts: list[dict]) -> None:
         placed.append(t)
 
 
+def fit_group(shot: dict, scene: dict, ground_y: float) -> None:
+    """A wide shot shows everyone: three figures at x 0.2 / 0.5 / 0.8 in a 1.4x Shorts frame (0.71 wide) lost the
+    outer two at the edges. Widen the shot (never below SHORTS_MIN_WIDE_ZOOM) and centre it on the group, keeping
+    the ground where it was on screen. Close-ups (zoom 1.7 and up) are about one face and are left alone."""
+    z = float(shot.get("zoom", 1.0))
+    if z >= 1.7 or str(shot.get("label", "")) == "close":
+        return
+    xs = [float(c.get("x", 0.5)) for c in scene.get("characters", []) if c.get("visible", True) and c.get("x") is not None]
+    if len(xs) < 2:
+        return
+    cam = scene.get("camera") or {}
+    lo, hi = min(xs) - SHORTS_GROUP_MARGIN, max(xs) + SHORTS_GROUP_MARGIN
+    fx = float(shot.get("focus_x", 0.5))
+    moving = str(cam.get("move", "static")) not in ("static", "shake", "")
+    k = 1.0 + float(cam.get("intensity") or 0.06) if moving else 1.0  # camera moves zoom in on top of the shot
+    if fx - 0.5 / (z * k) <= lo and fx + 0.5 / (z * k) >= hi:
+        return
+    if moving:  # a pan or push across a crowded wide shot only cuts people off: hold the frame still
+        cam["move"] = "static"
+    need = min(1.0 / max(1e-6, hi - lo), z)
+    new_z = max(SHORTS_MIN_WIDE_ZOOM, int(need * 1000) / 1000)  # rounded down: never a hair too tight
+    half = 0.5 / new_z
+    mid = (lo + hi) / 2
+    shot["focus_x"] = round(min(1 - half, max(half, mid)) if half < 0.5 else 0.5, 3)
+    if new_z != z and "focus_y" in shot:  # keep the ground line at the same height on screen
+        fy = float(shot["focus_y"])
+        shot["focus_y"] = round(min(0.6, max(0.36, ground_y - (ground_y - fy) * z / new_z)), 3)
+    shot["zoom"] = new_z
+
+
 def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev_pose: str | None = None,
                   text_top: float = SHORTS_TEXT_MIN_Y, fixed_camera: bool = False) -> dict:
     keep = []
@@ -685,6 +717,7 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
                 if z <= 1.05:
                     sh["focus_y"] = focus_y
                 sh["zoom"] = SHORTS_ZOOM
+            fit_group(sh, scene, ground_y)
         return scene
     # Framing lives in shots, not camera.zoom: the runtime keys camera.zoom at t=0, which turned push-ins into pull-outs.
     cam = scene.setdefault("camera", {})
@@ -694,6 +727,7 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
     xs += [float(q.get("x", 0.5)) for q in scene.get("props", []) if q.get("visible", True) and q.get("layer") != "background"]
     mid = (min(xs) + max(xs)) / 2 if xs else 0.5
     shots = [{"start": 0.0, "zoom": SHORTS_ZOOM, "focus_x": round(min(0.62, max(0.38, mid)), 3), "focus_y": focus_y, "label": "wide"}]
+    fit_group(shots[0], scene, ground_y)
     dur = float(scene.get("duration") or 0)
     if vis and index % 2 == 1 and dur >= SHORTS_CLOSE_MIN_DUR:
         c = vis[0]

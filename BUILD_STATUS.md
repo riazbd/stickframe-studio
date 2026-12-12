@@ -551,3 +551,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   scene under 8 s that can't fit takes the least overrun, a long one keeps the old per-beat behaviour.
 - A wiped board shorter than 7 s keeps its presenter where they stood (canvas.carry presenter_only) instead of
   spending ~2 s redrawing the same figure every other sentence. Frames checked: labels readable before each cut.
+
+## 2026-12-12 Group shots keep everyone in frame
+- The live horoscope Short placed three figures at x 0.2 / 0.5 / 0.8 and a 1.4x wide shot (0.71 of the stage) with
+  a pan: the outer figures were cut in half at the edges. shorts_layout now runs fit_group on every wide shot (AI or
+  rule): it widens the shot (down to 1.0x) and centres it so each figure's centre sits 0.13 inside the frame, keeps
+  the ground at the same screen height, and holds the camera still when a move would crop the group. Close-ups are
+  untouched. Checked on the live scenes re-rendered locally. Test: test_a_wide_shot_keeps_every_figure_in_frame.
