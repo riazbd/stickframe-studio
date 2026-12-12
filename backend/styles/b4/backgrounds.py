@@ -369,6 +369,17 @@ NEIGHBOURS: dict[str, list[tuple[str, str]]] = {
     "rooftop": [("stairwell", "the roof stairwell"), ("street", "the street below")],
 }
 
+# Views inside one room, for a story that never leaves it (someone in bed, nobody moves): each view is its own
+# painting, so the frames change without the voice and the picture disagreeing about where we are.
+VIEWS: dict[str, list[str]] = {
+    "bedroom": ["the bedroom window at night, a streetlight outside", "the dark bedroom doorway", "the bedroom corner by the closet"],
+    "room": ["the living room window at night", "the dark living room doorway", "the corner of the living room by the bookshelf"],
+    "kitchen": ["the kitchen window over the sink at night", "the kitchen counter under one light", "the open kitchen doorway"],
+    "office": ["the dark office window over the desks", "the rows of empty office desks", "the office door to the corridor"],
+    "basement": ["the basement stairs seen from below", "the furnace corner of the basement", "the small high basement window"],
+    "hallway": ["the far end of the hallway", "a closed door halfway down the hallway"],
+}
+
 # ----------------------------------------------------------------------------------------------- painted places
 PAINT_CONTRAST = 0.95      # contrast kept around mid-grey (the prompt already asks for a calm picture)
 PAINT_LIFT = {"day": 0.0, "dusk": 4.0, "night": 6.0}   # shadow lift in 0..255

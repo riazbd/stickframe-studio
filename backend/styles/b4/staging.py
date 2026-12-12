@@ -1,0 +1,62 @@
+"""B4 staging: a figure lying down lies on a bed, not on the bare floor.
+
+Judge 2026-12-12 on "The Pillow Tag Rule": the voice said "you lie frozen" over a figure standing next to the bed. The
+lying pose draws the figure flat with the head about 40 rig units behind its x, so the bed is placed under the body
+with the pillow under the head, and the figure is lifted onto the mattress. Only head-and-face actions are kept for a
+lying figure: a step, a turn or a full-body pose would stand it up off the bed (or flip it head to foot)."""
+from __future__ import annotations
+
+from ...config.settings import FORMATS
+from .character_system import BASE_HEIGHT
+
+LYING = "lying"
+HEAD_BEHIND_U = 40.0    # the lying pose's head sits this many rig units behind x (rig unit = BASE_HEIGHT / 100)
+BED_SHIFT_U = 4.0       # bed centre this far ahead of x, so the pillow (bed's -52..-28 units) is under the head
+MATTRESS_U = 29.0       # body line above the ground line: on top of the mattress, not sunk into it
+LYING_SAFE = {"expression", "tremble", "nod", "shake_head", "talk"}
+
+
+def _unit(fmt: str) -> tuple[float, float]:
+    spec = FORMATS.get(fmt) or FORMATS["short"]
+    u = BASE_HEIGHT.get(fmt, 560.0) / 100.0
+    return u / spec.width, u / spec.height
+
+
+def head_x(c: dict, fmt: str) -> float:
+    """Where a lying figure's head is (fraction of frame width)."""
+    ux, _ = _unit(fmt)
+    behind = -1.0 if c.get("facing", "right") != "left" else 1.0
+    return float(c.get("x", 0.5)) + behind * HEAD_BEHIND_U * ux * float(c.get("scale", 1.0) or 1.0)
+
+
+def stage_lying(scene: dict, ground_y: float, fmt: str) -> bool:
+    """Put a bed under each visible lying figure. Returns True if the scene was changed."""
+    ux, uy = _unit(fmt)
+    changed = False
+    props = scene.setdefault("props", [])
+    for c in scene.get("characters", []):
+        if not c.get("visible", True) or c.get("pose") != LYING:
+            continue
+        s = float(c.get("scale", 1.0) or 1.0)
+        left = c.get("facing", "right") == "left"
+        x = min(max(float(c.get("x", 0.5)), 0.5 - 0.06), 0.5 + 0.06)  # keep the head and the feet in frame
+        c["x"] = round(x, 3)
+        c["y"] = round(ground_y - MATTRESS_U * uy * s, 4)
+        ref = f"bed_{c['ref']}"
+        bed = next((p for p in props if p.get("prop_id") == "bed"), None)
+        if bed is None:
+            bed = {"ref": ref, "prop_id": "bed", "visible": True, "layer": "main"}
+            props.insert(0, bed)
+        bed.update(x=round(x + (-BED_SHIFT_U if left else BED_SHIFT_U) * ux * s, 3), y=None, scale=s, flip=left, visible=True)
+        bed.pop("held_by", None)
+        # "eyes open in the fabric": a watching eye in a bed scene opens on the blanket, not on the floor
+        for p in props:
+            if p.get("prop_id") == "eye" and not p.get("held_by"):
+                p.update(x=round(bed["x"] + (-1 if left else 1) * 18 * ux * s, 3), y=round(ground_y - 19 * uy * s, 4))  # on the blanket, below the arms
+        evs = scene.get("animation_events", []) or []
+        keep = [e for e in evs if e.get("target") != c["ref"] or e.get("action") in LYING_SAFE]
+        # nothing may hide or move the bed out from under the figure
+        keep = [e for e in keep if e.get("target") != bed["ref"] or e.get("action") in ("prop_shake",)]
+        scene["animation_events"] = keep
+        changed = True
+    return changed

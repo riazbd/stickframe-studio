@@ -501,3 +501,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - Frames checked (bedroom close and kitchen wide). RENDERER_VERSION 1.0.20. Fast 135, slow 2 passed.
 
 - Agency: every niche is now a named, numbered series (Brain Glitches, Rules of the Night, Money on the Whiteboard). The script brief knows the episode number and the one closing line to use, and each upload's description opens with "<series> #N" plus a series hashtag. Rejected and failed videos don't use up a number.
+
+- B4 (survival rules) pictures follow the voice (RV 1.0.21). Judge on "The Pillow Tag Rule": "fails to depict the pillow tag, the eyes or the window reflection" and a figure standing beside the bed while the voice says "you lie frozen".
+  - A line that has the lead lying in bed (lie frozen, in bed, asleep, under the covers) lays them down until a line gets them up; B4 staging puts a bed under the body, pillow under the head, and keeps only face actions (no step, turn or full-body pose that would stand them up).
+  - A watching eye in a bed scene opens in the blanket, not on the floor. Bed, window and mirror lines get those drawings.
+  - Close and medium shots keep a lying lead's face in frame (the head is far from the figure's x).
+  - A story that never leaves its room (someone in bed, nobody moves) changes view inside the room (window, doorway, corner: each its own painting) instead of moving to the hallway.
+  - Narration verbs match whole words: "white-headed" no longer makes the figure walk, "showers" no longer makes it point, "hid" no longer makes it wave.

@@ -12,7 +12,7 @@ from ...rendering import sketch
 from ...rendering.canvas import Canvas, rgb
 from ...rendering.text import get_font, keep_inside, paste_scaled, render_text_block, wrap_text
 from ..base_style import CaptionStyle, RenderContext, StyleDefinition
-from . import backgrounds, camera_rules, character_system, lighting, motion_rules, opening_templates, props, quality_validator, sound_design, typography
+from . import backgrounds, camera_rules, character_system, lighting, motion_rules, opening_templates, props, quality_validator, sound_design, staging, typography
 from .color_palette import CONTOUR, CORAL, CREAM, POSTER_CORAL, POSTER_CREAM, POSTER_SHADOW, TYPE_OUTLINE, TYPE_SHADOW
 from .expression_library import EXPRESSIONS
 from .visual_identity import INFO, TRAITS, VERSION, VISUAL_RULES
@@ -250,6 +250,9 @@ class B4Style(StyleDefinition):
     def place_neighbours(self) -> dict[str, list[tuple[str, str]]]:
         return backgrounds.NEIGHBOURS
 
+    def place_views(self) -> dict[str, list[str]]:
+        return backgrounds.VIEWS
+
     def storyboard_notes(self) -> str:
         # Judge 2026-12-11: B4 videos lost points for one place in every shot and for places that contradicted the voice.
         return (self.info.animation_summary + " Places: take each scene's place from what its narration says (a "
@@ -261,6 +264,7 @@ class B4Style(StyleDefinition):
         return opening_templates.apply(scene, fmt, setup, payoff)
 
     def ensure_motion_density(self, scene: dict, fmt: str) -> dict:
+        staging.stage_lying(scene, self.ground_y(fmt), fmt)
         motion_rules.ensure_motion_density(scene)
         return camera_rules.plan_shots(scene, fmt)
 

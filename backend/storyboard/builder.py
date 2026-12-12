@@ -184,7 +184,7 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
 # ------------------------------------------------------------------ rule-based path
 BG_KEYWORDS = {
     "office": ["work", "boss", "office", "meeting", "email", "job", "desk"], "kitchen": ["cook", "food", "kitchen", "eat", "coffee"],
-    "bedroom": ["sleep", "bed", "night", "dream", "wake", "alarm"], "classroom": ["school", "class", "learn", "teacher", "exam", "study"],
+    "bedroom": ["sleep", "bed", "night", "dream", "wake", "alarm", "pillow", "blanket", "mattress"], "classroom": ["school", "class", "learn", "teacher", "exam", "study"],
     "street": ["street", "walk", "outside", "city", "car", "road"], "forest": ["forest", "tree", "woods", "hike"],
     "store": ["buy", "shop", "store", "money", "price"], "lab": ["science", "experiment", "brain", "test", "research"],
     "space": ["space", "planet", "rocket", "star"], "beach": ["beach", "sea", "ocean", "sun"],
@@ -271,6 +271,53 @@ def ground_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[s
     return data, notes
 
 
+# A figure who lies down stays down until a line gets them up. "lie" alone is too loose ("don't lie to them").
+LYING_CUE = re.compile(r"(?<![a-z])(?:(?:lie|lies|lying|lay|laid)\s+(?:still|frozen|awake|there|down|back|in\s+bed|in\s+the\s+dark|on\s+"
+                       r"(?:your|the|my|his|her|their)\s+(?:back|bed|side))|in\s+bed|asleep|under\s+the\s+(?:covers|blankets?|sheets))(?![a-z])")
+UP_CUE = re.compile(r"(?<![a-z])(?:get(?:s)?\s+up|got\s+up|stand(?:s)?\s+up|stood|sit(?:s)?\s+up|sat\s+up|climb(?:s|ed)?\s+out|"
+                    r"walk|run|ran|leave|left\s+the|step(?:s|ped)?\s+(?:out|into|onto|toward)|jump(?:s|ed)?\s+(?:up|out))")
+MOVE_CUE = re.compile(r"(?<![a-z])(?:walk|run|ran|leave|left\s+the|go(?:es)?\s+(?:to|down|up|out|into)|went|step(?:s|ped)?\s+"
+                      r"(?:out|into|onto)|follow|climb|stairs|outside|enter|head(?:s|ed)?\s+(?:to|for|down|out))")
+
+
+def lying_flags(texts: list[str]) -> list[bool]:
+    """For each scene's narration: is the lead lying down? Starts on a lying cue, ends on a getting-up cue."""
+    out, down = [], False
+    for t in texts:
+        low = strip_tags(t or "").lower()
+        if UP_CUE.search(low):
+            down = False
+        if LYING_CUE.search(low):
+            down = True
+        out.append(down)
+    return out
+
+
+def stays_put(script: dict) -> bool:
+    """The story never leaves where it starts: someone lies in bed, or no line moves anyone anywhere."""
+    text = " ".join(strip_tags(s.get("text", "")) for s in (script or {}).get("segments") or []).lower()
+    return bool(LYING_CUE.search(text)) or not MOVE_CUE.search(text)
+
+
+def lay_down_leads(scenes: list[dict], narration: dict[str, str], poses: set | None) -> list[str]:
+    """Thriller styles: a scene whose narration has the lead lying in bed shows them lying (the judge rejected a
+    "you lie frozen" line drawn over a figure standing next to the bed). Leaves a lead who walks or runs alone."""
+    if not poses or "lying" not in poses:
+        return []
+    flags = lying_flags([" ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or []) for sc in scenes])
+    notes = []
+    for sc, down in zip(scenes, flags):
+        lead = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
+        if not down or lead is None or lead.get("pose") == "lying":
+            continue
+        if any(e.get("target") == lead.get("ref") and e.get("action") in ("walk_to", "run_to", "enter", "exit", "jump")
+               for e in sc.get("animation_events", [])):
+            continue
+        lead["pose"] = "lying"
+        notes.append(f"{sc.get('scene_id')}: the narration has the lead lying down")
+    return notes
+
+
 def vary_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str]]:
     """A style with place neighbours never keeps a whole video in one place: the judge rejected every B4 short with
     "nearly identical backgrounds", and the AI kept 10 of 10 scenes in one bedroom though told to use two to four places.
@@ -288,6 +335,11 @@ def vary_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str
     bg0 = scenes[0].get("background") or {}
     templates = set(st.background_templates())
     options = [n for n in neighbours.get(str(bg0.get("template")), []) if n[0] in templates]
+    if stays_put(script):
+        # someone in bed, or nobody goes anywhere: moving them to the hallway would contradict the voice; change
+        # the view inside the same room instead (each view is its own painting)
+        views = (getattr(st, "place_views", lambda: {})() or {}).get(str(bg0.get("template")), [])
+        options = [(str(bg0.get("template")), v) for v in views]
     if not options:
         return data, []
     acts = min(1 + len(options), 1 + len(scenes) // 3)  # two places from 4 scenes, three from 6
@@ -339,19 +391,28 @@ PROP_KEYWORDS = {
     "heart": ["love", "heart", "care"], "chart": ["growth", "progress", "chart", "grow"], "hourglass": ["wait", "patience"],
     "map": ["map", "lost", "direction"], "backpack": ["backpack", "pack", "supplies"], "radio": ["radio", "signal"],
     "candle": ["candle", "power outage", "blackout"], "tv": ["tv", "television", "news"], "shadow_figure": ["someone", "stranger", "figure", "shadow"],
-    "footprints": ["footprints", "tracks"], "eye": ["watching", "eyes", "stare"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
+    "footprints": ["footprints", "tracks"], "eye": ["watching", "eyes", "stare"],
+    # judge 2026-12-12: "imagery fails to depict the pillow, the eyes, the window reflection"
+    "bed": ["bed", "pillow", "mattress", "blanket", "sheets"], "window": ["window", "glass", "curtain", "pane"],
+    "mirror": ["mirror", "reflection"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
     "question_mark": ["why", "what", "?"], "exclamation": ["!"],
 }
 VERB_ACTIONS = [
-    (["walk", "went", "goes", "arrive", "leave", "head"], "walk_to"), (["run", "ran", "rush", "escape", "chase"], "run_to"),
+    (["walk", "went", "goes", "arrive", "leave", "heads to", "headed to", "heading"], "walk_to"), (["run", "ran", "rush", "escape", "chase"], "run_to"),
     (["look", "see", "saw", "watch", "notice", "stare"], "look"), (["think", "wonder", "remember", "realize", "idea"], "think"),
     (["pick", "grab", "take", "took"], "pick_up"), (["point", "show"], "point"), (["shock", "scream", "gasp", "jump"], "react"),
-    (["celebrat", "win", "success", "happy"], "celebrate"), (["tired", "exhaust", "give up", "sad"], "slump"),
-    (["wave", "hello", "hi "], "wave"), (["shrug", "maybe", "not sure"], "shrug"), (["afraid", "scared", "fear"], "cower"),
+    (["celebrate", "celebration", "win", "success", "happy"], "celebrate"), (["tired", "exhaust", "give up", "sad"], "slump"),
+    (["wave", "hello", "hey"], "wave"), (["shrug", "maybe", "not sure"], "shrug"), (["afraid", "scared", "fear"], "cower"),
     (["freeze", "froze", "stop"], "freeze"), (["back away", "step back", "retreat"], "step_back"), (["turn"], "turn"),
     (["fall", "trip", "drop"], "fall"), (["sit"], "sit"),
 ]
 THREATS = ["shadow_figure", "footprints", "eye"]  # thriller profile
+
+
+@lru_cache(maxsize=512)
+def _verb_re(word: str) -> re.Pattern:
+    # a verb and its endings, never a word that merely starts with it ("show" is not "showers")
+    return re.compile(r"(?<![a-z])" + re.escape(word.strip()) + r"(?:s|es|d|ed|ing|ning|ped|ping)?(?![a-z])")
 
 
 @lru_cache(maxsize=512)
@@ -423,7 +484,8 @@ def build_rule_based(script: dict, style_id: str, fmt: str) -> dict:
             else:
                 props.append({"ref": "p1", "prop_id": prop_id, "x": 0.66 if not two else 0.55, "visible": True})
         evs = []
-        action = next((a for words, a in VERB_ACTIONS if any(w in low for w in words)), None)
+        # word starts only: "white-headed" is not "head", "showers" is not "show"
+        action = next((a for words, a in VERB_ACTIONS if any(_verb_re(w).search(low) for w in words)), None)
         t = 0.35
         if action in ("walk_to", "run_to"):
             evs.append({"id": "e1", "action": action, "target": "hero", "start": t, "duration": min(1.6, dur * 0.4),
@@ -525,6 +587,8 @@ def second_beat(scene: dict, poses: set | None, index: int = 0) -> dict:
            for e in evs):
         return scene
     cur = lead.get("pose", "stand")
+    if cur == "lying":  # a second pose would stand the figure up off the bed
+        return scene
     # a pose name is only usable here if it is also a storyboard action ("determined" is a pose, not an action: it
     # failed validation and threw away every AI storyboard with an angry or proud lead)
     options = [p for p in BEAT_POSES.get(str(lead.get("expression", "neutral")), BEAT_POSES["neutral"])
@@ -681,6 +745,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     poses = getattr(st, "poses", None)
     poses = poses() if callable(poses) else poses
     poses = set(poses) if isinstance(poses, (dict, list, set)) else None
+    if narration and getattr(st.traits, "rule_profile", "") == "thriller":
+        lay_down_leads(scenes, narration, poses)
     prev_pose = None
     for i, sc in enumerate(scenes):
         if fmt == "short":

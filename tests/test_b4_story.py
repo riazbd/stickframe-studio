@@ -132,3 +132,58 @@ def test_one_room_videos_move_to_neighbouring_places():
     assert out["scenes"][3]["background"]["template"] == "bedroom"  # the line names its own place
     assert vary_places(out, script, "B4")[1] == []  # already varied: left alone
     assert vary_places(data, script, "B1")[1] == []  # only styles with place neighbours
+
+
+# live 2026-12-12, rejected 3.45: "imagery fails to depict the pillow tag, the eyes or the window reflection"
+PILLOW = {"title": "The Pillow Tag Rule", "hook": "Midnight. The pillow tag sticks out. Do not tuck it.", "language": "en",
+          "segments": [{"id": "seg_001", "text": "Midnight. The pillow tag sticks out. Do not tuck it.", "beat": "hook"}, {"id": "seg_002", "text": "You lie frozen, streetlight slicing across the pillow seam.", "beat": "setup"}, {"id": "seg_003", "text": "A loose coral tag trembles, begging your fingertips to move.", "beat": "build"}, {"id": "seg_004", "text": "You hover, glove brushing fabric, breath held tight.", "beat": "build"}, {"id": "seg_005", "text": "The tag snaps inward with a wet, silent suction.", "beat": "turn"}, {"id": "seg_006", "text": "The pillow surface ripples like living, breathing skin.", "beat": "build"}, {"id": "seg_007", "text": "A second pair of eyes opens in the fabric.", "beat": "turn"}, {"id": "seg_008", "text": "Your dark window reflection shows two heads sharing one pillow.", "beat": "payoff"}, {"id": "seg_009", "text": "The pillow exhales your rhythm, then inhales when you don't.", "beat": "payoff"}, {"id": "seg_010", "text": "Follow for the next survival rule.", "beat": "cta"}]}
+
+
+def _pillow_board():
+    from backend.storyboard.builder import build_rule_based, finish
+    narr = {s["id"]: s["text"] for s in PILLOW["segments"]}
+    return finish(build_rule_based(PILLOW, "B4", "short")["storyboard"], "B4", "short", PILLOW["hook"], "", narration=narr)["storyboard"]
+
+
+def test_a_lead_lying_in_bed_is_drawn_on_a_bed():
+    sb = _pillow_board()
+    lying = [sc for sc in sb["scenes"] if sc["characters"][0]["pose"] == "lying"]
+    assert len(lying) >= 7  # "You lie frozen" in line 2; nobody gets up after that
+    for sc in lying:
+        lead = sc["characters"][0]
+        beds = [p for p in sc["props"] if p["prop_id"] == "bed"]
+        assert beds and abs(beds[0]["x"] - lead["x"]) < 0.05 and lead["y"] < 0.70
+        # a step, a turn or a full-body pose would stand the figure up off the bed
+        assert all(e["action"] in ("expression", "tremble", "nod", "shake_head", "talk")
+                   for e in sc["animation_events"] if e["target"] == lead["ref"])
+    eyes = [p for sc in lying for p in sc["props"] if p["prop_id"] == "eye"]
+    assert eyes and all(p["y"] is not None and p["y"] < 0.70 for p in eyes)  # in the blanket, not on the floor
+
+
+def test_a_story_in_bed_changes_view_not_room():
+    sb = _pillow_board()
+    assert {sc["background"]["template"] for sc in sb["scenes"]} == {"bedroom"}
+    assert len({sc["background"].get("location") or "" for sc in sb["scenes"]}) >= 3
+
+
+def test_close_shots_keep_a_lying_face_in_frame():
+    from backend.styles.b4.staging import head_x
+    for sc in _pillow_board()["scenes"]:
+        lead = sc["characters"][0]
+        if lead["pose"] != "lying":
+            continue
+        hx = head_x(lead, "short")
+        for sh in sc["shots"]:
+            if sh["label"] == "insert":
+                continue
+            z = sh["zoom"]; cx = min(max(sh["focus_x"], 0.5 / z), 1 - 0.5 / z)
+            assert 0.1 <= 0.5 + (hx - cx) * z <= 0.9, (sc["scene_id"], sh)
+
+
+def test_narration_verbs_match_whole_words():
+    from backend.storyboard.builder import build_rule_based
+    doc = {"title": "t", "hook": "h", "language": "en", "segments": [
+        {"id": "s1", "text": "A white-headed figure waits in the showers.", "beat": "hook"},
+        {"id": "s2", "text": "Nothing moves.", "beat": "setup"}]}
+    sb = build_rule_based(doc, "B4", "short")["storyboard"]
+    assert sb["scenes"][0]["main_action"] not in ("walk_to", "point")

@@ -16,13 +16,24 @@ GEOMETRY = {
 GROUND = GEOMETRY["short"]["ground"]
 
 
+def _fmt_of(g: dict) -> str:
+    return "long" if g is GEOMETRY["long"] else "short"
+
+
 def _head_of(c: dict, g: dict) -> tuple[float, float]:
+    if c.get("pose") == "lying":  # flat: the head is beside the body at mattress height, not above the feet
+        from .staging import head_x
+        return head_x(c, _fmt_of(g)), (c.get("y") or g["ground"]) + 0.01
     return c.get("x", 0.5), (c.get("y") or g["ground"]) - g["head"] * c.get("scale", 1.0)
 
 
 def _focus_of(scene: dict, ref: str, g: dict | None = None) -> tuple[float, float] | None:
     g = g or GEOMETRY["short"]
     for c in scene.get("characters", []):
+        if c["ref"] == ref and c.get("pose") == "lying":  # flat on a bed: frame the head on the pillow
+            from .staging import head_x
+            return (head_x(c, _fmt_of(g)) * 0.6 + c.get("x", 0.5) * 0.4,
+                    (c.get("y") or g["ground"]) - 0.1 * g["head"])
         if c["ref"] == ref:  # chest height: the face and the hands both stay in a close shot
             return c.get("x", 0.5), (c.get("y") or g["ground"]) - 0.7 * g["head"] * c.get("scale", 1.0)
     for p in scene.get("props", []):
@@ -41,7 +52,29 @@ def _screen_y(world_y: float, focus_y: float, zoom: float) -> float:
     return 0.5 + (world_y - cy) * zoom
 
 
-def keep_head_clear(shot: dict, head_y: float, g: dict) -> dict:
+HEAD_X_MARGIN = 0.14
+
+
+def keep_head_in_width(shot: dict, head_x: float) -> dict:
+    """A close shot on something else must not cut the lead's face off at the side (a lying lead's head is far from
+    their x). Shift the shot sideways, or widen it when shifting can't bring the face in."""
+    z, fx = float(shot["zoom"]), float(shot.get("focus_x", 0.5))
+    for _ in range(4):
+        half = 0.5 / z
+        cx = min(max(fx, half), 1.0 - half)
+        sx = 0.5 + (head_x - cx) * z
+        if HEAD_X_MARGIN <= sx <= 1 - HEAD_X_MARGIN:
+            break
+        edge = HEAD_X_MARGIN if sx < HEAD_X_MARGIN else 1 - HEAD_X_MARGIN
+        fx = head_x - (edge - 0.5) / z
+        half = 0.5 / z
+        if not half - 1e-6 <= fx <= 1 - half + 1e-6:
+            z = max(1.0, z - 0.22)
+    shot["focus_x"], shot["zoom"] = round(fx, 3), round(z, 3)
+    return shot
+
+
+def keep_head_clear(shot: dict, head_y: float, g: dict, head_x: float | None = None) -> dict:
     """Shift the shot (or widen it) so the lead's face sits above the caption band and inside the frame."""
     z, fy = float(shot["zoom"]), float(shot["focus_y"])
     for _ in range(3):
@@ -55,6 +88,9 @@ def keep_head_clear(shot: dict, head_y: float, g: dict) -> dict:
         if not g["head_min"] - 1e-3 <= _screen_y(head_y, fy, z) <= g["head_max"] + 1e-3:
             z = max(1.0, z - 0.22)  # cannot be fixed by moving: widen and try again
     shot["focus_y"], shot["zoom"] = round(fy, 3), round(z, 3)
+    if head_x is not None and shot.get("label") != "insert":  # an insert frames a thing on its own, on purpose
+        shot = keep_head_in_width(shot, head_x)
+        z = float(shot["zoom"])
     if z < 1.05:
         shot["label"] = "wide"
     return shot
@@ -78,7 +114,7 @@ def plan_shots(scene: dict, fmt: str = "short") -> dict:
         focus = _focus_of(scene, lead0["ref"], g) if label != "wide" else None
         shot = {"start": 0.0, "focus_x": round(focus[0], 3) if focus else 0.5,
                 "focus_y": round(focus[1], 3) if focus else 0.5, "zoom": FRAMINGS[label], "label": label}
-        scene["shots"] = [keep_head_clear(shot, _head_of(lead0, g)[1], g) if lead0 else shot]
+        scene["shots"] = [keep_head_clear(shot, _head_of(lead0, g)[1], g, _head_of(lead0, g)[0]) if lead0 else shot]
         return scene
     n = int(dur // 2.6) + 1
     seg = dur / n
@@ -128,7 +164,7 @@ def plan_shots(scene: dict, fmt: str = "short") -> dict:
         fixed.append(last)
     lead = scene.get("characters", [None])[0] if scene.get("characters") else None
     if lead:
-        hy = _head_of(lead, g)[1]
-        fixed = [keep_head_clear(sh, hy, g) for sh in fixed]
+        hx, hy = _head_of(lead, g)
+        fixed = [keep_head_clear(sh, hy, g, hx) for sh in fixed]
     scene["shots"] = fixed
     return scene

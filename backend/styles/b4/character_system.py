@@ -75,7 +75,7 @@ POSES: dict[str, Pose] = {
     "jump_air": make_pose(fs=130, fe=20, bs=120, be=24, fh=28, fk=60, bh=-10, bk=40, sx=0.97, sy=1.04),
     "land": make_pose(fs=34, fe=34, bs=26, be=34, lean=14, fh=40, fk=72, bh=36, bk=70, sx=1.05, sy=0.92),
     "fall": make_pose(fs=110, fe=24, bs=134, be=24, lean=-52, head=-16, fh=46, fk=12, bh=26, bk=22),
-    "lying": make_pose(fs=140, fe=14, bs=160, be=10, lean=-90, fh=90, fk=0, bh=86, bk=4),
+    "lying": make_pose(fs=176, fe=4, bs=184, be=6, lean=-90, fh=90, fk=0, bh=86, bk=4),  # arms along the body, on the bed
     "embrace": make_pose(fs=70, fe=74, bs=76, be=76, lean=6, head=6),
     "talk": make_pose(fs=24, fe=50, bs=-4, be=12),
     "determined": make_pose(fs=20, fe=96, bs=-16, be=20, lean=5),

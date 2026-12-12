@@ -76,6 +76,9 @@ def _pick(choice: int, rot: int, esc: int, chars: list, threats: list, lights: l
                 "duration": 1.0, "intent": "auto: the light source shifts and reveals"}, esc
     if choice in (2, 3) and chars:
         c = chars[(rot // 2) % len(chars)]
+        if choice == 2 and c.get("pose") == "lying":  # a step or a turn would stand the figure up off the bed
+            return {"action": "tremble", "target": c["ref"], "params": {"amp": 0.6}, "duration": 0.8,
+                    "intent": "auto: lies rigid, trembling"}, esc
         if choice == 2:
             act = ["look", "step_back", "freeze", "turn"][(rot // 3) % 4]
             return {"action": act, "target": c["ref"], "params": {"direction": "back"} if act == "look" else {}, "duration": 0.7,
