@@ -342,3 +342,20 @@ def test_each_niche_is_a_numbered_series(agency):
     out = packaging.build(lambda p, n: {"title": "The knock rule", "description": "Never open the door after 3 AM, here is why."},
                           {"name": "Rules", "pillar": "Survival rules"}, {"title": "T"}, {"segments": []}, [], {}, series=s)
     assert out["description"].startswith("Rules of the Night #3\n") and "#RulesoftheNight" in out["description"]
+
+
+def test_judge_looks_at_each_scene_finished():
+    """The judge's frames are each scene's finished picture (just before its cut), not evenly spaced moments that
+    catch a pen mid-drawing."""
+    from agency import judge
+    scenes = [{"start": i * 3.0, "duration": 3.0} for i in range(15)]
+    ts = judge.sample_times(45.0, scenes)
+    assert len(ts) == 12 and ts == sorted(ts)
+    assert ts[0] == pytest.approx(3.0 - judge.SETTLE) and ts[-1] == pytest.approx(45.0 - judge.SETTLE)
+    for t in ts:  # every frame sits in the last moment of its scene
+        assert (t % 3.0) == pytest.approx(3.0 - judge.SETTLE)
+    few = [{"start": 0.0, "duration": 10.0}, {"start": 10.0, "duration": 4.0}, {"start": 14.0, "duration": 6.0}]
+    ts = judge.sample_times(20.0, few)
+    assert len(ts) == 12 and all(0 < t < 20 for t in ts)
+    assert 10.0 - judge.SETTLE in ts and 20.0 - judge.SETTLE in ts
+    assert len(judge.sample_times(30.0, None)) == 12  # no timeline: evenly spaced as before

@@ -27,7 +27,7 @@ OPENROUTER_MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl
 PASS_SCORE = 5.0  # 10 = top 1% of Shorts; below 5 the video is weak enough to hurt the channel
 N_FRAMES = 12
 
-PROMPT = """You are a strict YouTube Shorts editor. Above is a 3x4 grid of frames sampled evenly from a {dur:.0f}-second
+PROMPT = """You are a strict YouTube Shorts editor. Above is a 3x4 grid of frames, in order, each the finished picture of a scene just before its cut, from a {dur:.0f}-second
 vertical Short (read left-to-right, top-to-bottom). Narration:
 \"\"\"{script}\"\"\"
 
@@ -41,11 +41,42 @@ Return JSON only: {{"hook":n,"match":n,"variety":n,"clarity":n,"overall":n,
 "problems":["short concrete problems, max 5"],"fixes":["concrete storyboard/script changes that would fix them, max 5"]}}"""
 
 
+SETTLE = 0.35  # seconds before a cut: the scene's picture is finished (pens done, figures in place)
+
+
+def sample_times(duration: float, scenes: list[dict] | None = None, n: int = N_FRAMES) -> list[float]:
+    """Where to look. Evenly spaced times catch pen styles mid-drawing and figures mid-move, so the judge scored
+    half-drawn pictures. With the render's timeline, every frame is a scene's finished picture just before its cut;
+    with fewer scenes than frames, the longest scenes add a middle frame too."""
+    sc = [s for s in (scenes or []) if float(s.get("duration") or 0) > 0]
+    if not sc:
+        return [max(0.05, duration * (i + 0.5) / n) for i in range(n)]
+    if len(sc) >= n:
+        picks = [sc[round(i * (len(sc) - 1) / (n - 1))] for i in range(n)] if n > 1 else [sc[-1]]
+        times = [float(s["start"]) + float(s["duration"]) - min(SETTLE, float(s["duration"]) / 3) for s in picks]
+    else:
+        times = [float(s["start"]) + float(s["duration"]) - min(SETTLE, float(s["duration"]) / 3) for s in sc]
+        longest = sorted(sc, key=lambda s: -float(s["duration"]))
+        k = 0
+        while len(times) < n and k < len(longest) * 3:
+            s = longest[k % len(longest)]
+            frac = (1, 2, 3)[k // len(longest) % 3] / 4  # middle, then quarter points
+            times.append(float(s["start"]) + float(s["duration"]) * frac)
+            k += 1
+    return sorted(max(0.05, min(duration - 0.05, t)) if duration else max(0.05, t) for t in times)[:n]
+
+
+def _scenes_of(video: Path) -> list[dict] | None:
+    try:
+        return json.loads((video.parent / "timeline.json").read_text(encoding="utf-8")).get("scenes")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def _frames(video: Path, duration: float) -> bytes:
     with tempfile.TemporaryDirectory() as td:
         tiles = []
-        for i in range(N_FRAMES):
-            t = max(0.05, duration * (i + 0.5) / N_FRAMES)
+        for i, t in enumerate(sample_times(duration, _scenes_of(video))):
             out = Path(td) / f"f{i:02d}.jpg"
             subprocess.run([ffmpeg(), "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
                             "-vf", "scale=270:-2", "-y", str(out)], capture_output=True, timeout=60)

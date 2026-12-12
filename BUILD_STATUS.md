@@ -517,3 +517,9 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   - When a line names something new as well as the last scene's thing, the new thing is drawn (all styles).
   - Long flat drawings are sized by width too, so a ruler no longer runs off the board and across the figure.
   - The note card's lines are thick enough to show (it read as an empty red box).
+
+## 2026-12-12 Judge looks at finished scenes
+- The visual judge sampled 12 evenly spaced moments, which caught the whiteboard pen mid-drawing (a head with no body,
+  half a prop) and scored pictures viewers only see for a moment. It now takes each scene's finished picture just
+  before its cut (from the render's timeline.json); with fewer scenes than frames the longest scenes add middle frames.
+  The prompt says so. Test: test_judge_looks_at_each_scene_finished.
