@@ -180,12 +180,13 @@ def generate_script(style_id: str, fmt: str, idea: dict, settings: dict, previou
                          use_cache=False)
     attempts = list(res.attempts)
     want = int(min_s * 2.4)
-    for _ in range(LONG_EXPAND_PASSES if fmt == "long" else 0):
+    for _ in range(LONG_EXPAND_PASSES if fmt == "long" else SHORT_EXPAND_PASSES):
         have = sum(len(strip_tags(x.text).split()) for x in doc.segments)
         if have >= want * 0.92:
             break
         try:
-            doc, more = expand_script(doc, want, int(max_s * 2.5), style.info.narration_direction)
+            doc, more = expand_script(doc, want, int(max_s * 2.5), style.info.narration_direction,
+                                      "long-form explainer video" if fmt == "long" else "YouTube Short")
             attempts += list(more.attempts)
         except GenerationFailed:
             break
@@ -195,16 +196,18 @@ def generate_script(style_id: str, fmt: str, idea: dict, settings: dict, previou
 
 # Free models write a long-form script at a third to a half of the asked length (2026-12-12: 200-470 words for a 650-
 # word ask, four tries in a row). Asking again gives the same; asking to grow the draft they already wrote works.
-LONG_EXPAND_PASSES = 2
+LONG_EXPAND_PASSES = 3
+# Shorts land short too (57-65 words, about 25 seconds, for a 110-word ask): one pass grows them to full length.
+SHORT_EXPAND_PASSES = 1
 
 
-def expand_script(doc, min_words: int, max_words: int, direction: str):
+def expand_script(doc, min_words: int, max_words: int, direction: str, kind: str = "long-form explainer video"):
     """Grow a long script toward `min_words` by adding new lines between the existing ones. Every existing line is
     kept word for word; lines are renumbered seg_001.. in order. Returns (ScriptDoc, ChatResult)."""
     have = sum(len(strip_tags(x.text).split()) for x in doc.segments)
     src = doc.model_dump()
     prompt = (
-        f"This narration script for a long-form explainer video is {have} words; it must be {min_words}-{max_words} words.\n"
+        f"This narration script for a {kind} is {have} words; it must be {min_words}-{max_words} words.\n"
         f"Narration style: {direction}.\n"
         "Grow it by ADDING new segments in between the existing ones: a worked example with numbers or a scene from "
         "everyday life, the common mistake people make, a surprising detail, a short recap before the ending. "

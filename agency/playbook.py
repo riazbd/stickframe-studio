@@ -17,10 +17,10 @@ VIRAL SHORT RULES (follow all):
    short sentences, uses "you". It NEVER describes the screen or camera: no "appears", "shows", "flashes", "fades",
    "glows", "zooms", "on screen", "in bold", no quoted UI labels. Bad: "A counter '1' appears on the heart icon."
    Good: "Your brain just logged it. One play." Numbers and specific details beat vague words.
-6. LENGTH: 100-120 spoken words in total (40-50 seconds). Fewer than 90 words is a failure. Cut filler, not substance.
+6. LENGTH: 120-145 spoken words in total (50-60 seconds). Fewer than 105 words is a failure. Cut filler, not substance.
 7. End so the last line flows naturally back into the first line (loop), OR end on a sharp twist. Never a long goodbye.
 8. CTA: at most 5 words, tied to the topic (e.g. "Follow for part two." / "Comment your answer."). Never "like and subscribe".
-9. Write 8-12 segments of 6-14 words each. Every segment is a new shot, so short segments = a faster, more visual video.
+9. Write 11-16 segments of 6-14 words each. Every segment is a new shot, so short segments = a faster, more visual video.
 10. Must be TRUE or clearly framed as a story/rule-game. No fake statistics, no medical/financial advice, no real private people.
 """
 
@@ -106,23 +106,22 @@ MIN_SAMPLE_PER_NICHE = 12   # published videos before a niche can be judged
 LONG = {
     "weekdays_utc": [2, 5],      # Wednesday and Saturday
     "slot_utc": "17:00",
-    "ask_min_s": 420, "ask_max_s": 560,   # models write ~20% under the asked length: lands at about 6-8 minutes
-    "min_words": 600,            # under ~4 minutes it is not a long video (650 cost three extra 5-minute script tries
-                                 # on 2026-12-12 for a first draft of 618 words that was used in the end)
+    "ask_min_s": 600, "ask_max_s": 760,   # with the grow passes this lands at about 8-10 minutes (8+ allows mid-roll ads)
+    "min_words": 1000,           # under ~7 minutes it is too short for a long video; the best draft is still used
     "attempts_per_day": 3,
     "gap_days": 2.5,             # a good long video in this window means the next one isn't due yet
 }
 
 LONG_RULES = """\
-LONG VIDEO RULES (a 6-8 minute horizontal YouTube video; follow all):
+LONG VIDEO RULES (an 8-10 minute horizontal YouTube video; follow all):
 1. Hook in the first 10 seconds: the most surprising claim or a "you" situation, then promise what the viewer will
    know by the end. Never introduce yourself or the channel.
-2. Structure: 4-6 chapters. Each chapter makes one sub-point with its own mini story or concrete example, and they
+2. Structure: 6-8 chapters. Each chapter makes one sub-point with its own mini story or concrete example, and they
    build to one payoff. End each chapter on a question the next chapter answers, so the viewer stays.
 3. "text" is exactly what the narrator SAYS out loud, like a friend explaining over coffee: concrete, uses "you".
    It NEVER describes the screen or camera ("appears", "shows", "on screen", "zooms"). Visuals go ONLY in "visual".
-4. LENGTH: 850-1100 spoken words in total. Fewer than 750 words is a failure.
-5. Write 50-80 segments of 10-20 words each. Every segment is a new shot.
+4. LENGTH: 1300-1600 spoken words in total. Fewer than 1150 words is a failure.
+5. Write 80-120 segments of 10-20 words each. Every segment is a new shot.
 6. Close with a one-line recap and a CTA of at most 5 words tied to the series. Never "like and subscribe".
 7. Must be TRUE or clearly framed as a story/rule-game. No fake statistics, no medical/financial advice, no real
    private people.

@@ -26,7 +26,7 @@ H = {"X-StickFrame": "1"}
 
 
 MIN_SECONDS = 20.0  # floor only; narration coverage is checked from the render's timeline
-MIN_WORDS = 60     # ~24 s of narration; free models keep landing at 57-65 words
+MIN_WORDS = 100    # ~40 s of narration; drafts land near 60 words and are grown to length (engine.expand_script)
 
 
 class FactoryError(RuntimeError):
@@ -167,8 +167,8 @@ class Factory:
     def produce(self, name: str, niche: dict, notes: str, fmt: str = "short", log=print, storyboard_notes: str = "") -> dict:
         lng = fmt == "long"
         settings = {"topic": niche["topic"], "pillar": niche["pillar"], "audience": niche["audience"], "language": "en",
-                    # models write ~20% under the asked length: asking for 46-56 s lands at the 40-50 s we want
-                    "min_s": playbook.LONG["ask_min_s"] if lng else 46, "max_s": playbook.LONG["ask_max_s"] if lng else 56,
+                    # models write under the asked length: asking for 52-62 s, then growing a short draft, lands at 45-60 s
+                    "min_s": playbook.LONG["ask_min_s"] if lng else 52, "max_s": playbook.LONG["ask_max_s"] if lng else 62,
                     "notes": notes[:4000], "storyboard_notes": storyboard_notes[:3000]}
         host = (getattr(playbook, "SERIES", {}).get(niche.get("id")) or {}).get("host")
         if host:
