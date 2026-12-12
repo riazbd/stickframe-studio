@@ -284,6 +284,7 @@ class CartoonStyle(StyleDefinition):
         return opening_templates.apply(scene, fmt, setup, payoff)
 
     def ensure_motion_density(self, scene: dict, fmt: str) -> dict:
+        staging.tidy_set(scene)
         staging.stage_lying(scene, self.ground_y(fmt), fmt)
         staging.float_symbols(scene, self.ground_y(fmt), fmt)
         motion_rules.ensure_motion_density(scene)

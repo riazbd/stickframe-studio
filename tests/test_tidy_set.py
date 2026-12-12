@@ -1,0 +1,36 @@
+from backend.styles.cartoon.staging import tidy_set
+
+
+def _p(ref, pid, x=0.5, **kw):
+    return {"ref": ref, "prop_id": pid, "x": x, "y": None, "visible": True, "layer": "main", **kw}
+
+
+def test_painted_place_keeps_no_drawn_door_or_table():
+    sc = {"characters": [{"ref": "rowan", "x": 0.4, "pose": "stand", "visible": True}],
+          "props": [_p("p1", "door"), _p("p2", "table", 0.7), _p("p3", "box", 0.7)],
+          "animation_events": [{"action": "prop_shake", "target": "p1"}]}
+    tidy_set(sc)
+    assert [q["prop_id"] for q in sc["props"]] == ["box"]
+    assert sc["animation_events"] == []
+
+
+def test_a_sitter_keeps_the_chair():
+    sc = {"characters": [{"ref": "rowan", "x": 0.4, "pose": "sit", "visible": True}], "props": [_p("p1", "chair", 0.4)]}
+    tidy_set(sc)
+    assert sc["props"][0]["prop_id"] == "chair"
+
+
+def test_a_scene_with_nobody_is_not_a_lone_box():
+    sc = {"characters": [], "props": [_p("p1", "box"), _p("p2", "sign", 0.7)]}
+    tidy_set(sc)
+    assert [q["prop_id"] for q in sc["props"]] == ["sign"]
+
+
+def test_paper_plane_goes_in_a_hand_and_stacks_spread():
+    sc = {"characters": [{"ref": "rowan", "x": 0.3, "pose": "stand", "visible": True}],
+          "props": [_p("p1", "box", 0.6), _p("p2", "paper_plane", 0.6), _p("p3", "bottle", 0.6), _p("p4", "lock", 0.62)]}
+    tidy_set(sc)
+    plane = next(q for q in sc["props"] if q["prop_id"] == "paper_plane")
+    assert plane["held_by"] == "rowan.f"
+    xs = sorted(q["x"] for q in sc["props"] if not q.get("held_by"))
+    assert all(b - a >= 0.14 - 1e-9 for a, b in zip(xs, xs[1:]))

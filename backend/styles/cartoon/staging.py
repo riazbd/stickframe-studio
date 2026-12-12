@@ -91,3 +91,68 @@ def float_symbols(scene: dict, ground_y: float, fmt: str) -> int:
         q["layer"] = "foreground"
         n += 1
     return n
+
+
+# Judge and frames 2026-12-12, "Rule of the Napkin Dispenser": a cartoon door stood in the middle of a painted diner,
+# a table prop sat on top of the painted tables, a box and a paper plane were stacked on one spot in five scenes, and
+# three scenes showed only a box on an empty street. Every place is a painting that already holds its doors,
+# furniture, trees and cars, so those drawn props are clutter on top of it.
+SCENERY = {"door", "window", "tree", "house", "car", "streetlight", "phone_booth", "bank", "table", "chair", "bed",
+           "lamp", "mirror", "crates", "bus", "sofa", "couch", "desk", "bench", "stool"}
+SEATS = {"chair", "bench", "stool", "sofa", "couch", "bed"}
+SIT_POSES = {"sit", "sitting", "lying"}
+FLYING = {"paper_plane"}         # never lies on the floor: in a hand or gone
+EMPTY_KEEP = {"sign", "shadow_figure", "footprints", "tv"}  # a scene with nobody in it keeps only what tells the story
+PROP_GAP = 0.14                  # two floor props closer than this share one spot
+
+
+def tidy_set(scene: dict) -> list[str]:
+    """Clear drawn props that fight the painted place. Returns notes of what changed."""
+    props = scene.get("props", []) or []
+    if not props:
+        return []
+    cast = [c for c in scene.get("characters", []) or [] if c.get("visible", True)]
+    sitting = any(str(c.get("pose") or "") in SIT_POSES for c in cast)
+    drop: set[str] = set()
+    notes = []
+    for q in props:
+        pid = q.get("prop_id")
+        if q.get("held_by"):
+            continue
+        if pid in SCENERY and not (sitting and pid in SEATS):
+            drop.add(q.get("ref"))
+        elif not cast and pid not in EMPTY_KEEP and pid not in SYMBOLS:
+            drop.add(q.get("ref"))
+        elif pid in FLYING:
+            busy = {str(p.get("held_by") or "").split(".")[0] for p in props if p.get("held_by")}
+            lead = next((c for c in cast if c.get("ref") not in busy and str(c.get("pose") or "stand") in
+                         ("stand", "idle", "hold", "think", "look", "point", "cautious")), None)
+            if lead is None:
+                drop.add(q.get("ref"))
+            else:
+                q.update(held_by=f"{lead['ref']}.f", x=float(lead.get("x", 0.5)), y=None, scale=min(float(q.get("scale", 1.0) or 1.0), 1.1))
+                notes.append(f"{pid} into {lead['ref']}'s hand")
+    if drop:
+        notes.append("dropped " + ", ".join(sorted(str(q.get("prop_id")) for q in props if q.get("ref") in drop)))
+        scene["props"] = [q for q in props if q.get("ref") not in drop]
+        scene["animation_events"] = [e for e in scene.get("animation_events", []) or [] if e.get("target") not in drop]
+    # props stacked on one spot: spread them apart, away from the people
+    floor = sorted((q for q in scene.get("props", []) if not q.get("held_by") and q.get("y") is None
+                    and q.get("prop_id") not in SYMBOLS and q.get("layer", "main") == "main"),
+                   key=lambda q: float(q.get("x", 0.5) or 0.5))
+    people = [float(c.get("x", 0.5) or 0.5) for c in cast]
+    placed: list[float] = []
+    for q in floor:
+        x = float(q.get("x", 0.5) or 0.5)
+        if all(abs(x - p) >= PROP_GAP for p in placed):
+            placed.append(x)
+            continue
+        spots = [v for d in (PROP_GAP, 2 * PROP_GAP, 3 * PROP_GAP) for v in (x + d, x - d) if 0.15 <= v <= 0.85]
+        free = [v for v in spots if all(abs(v - p) >= PROP_GAP for p in placed)]
+        if not free:
+            continue
+        nx = max(free[:3] or free, key=lambda v: min([abs(v - t) for t in people] or [1.0]))
+        q["x"] = round(nx, 3)
+        placed.append(nx)
+        notes.append(f"{q.get('prop_id')} moved off a stack")
+    return notes
