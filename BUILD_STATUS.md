@@ -668,3 +668,7 @@ Today's two long tries (Saturday) both failed. Four causes, all fixed:
 - **Storyboard:** 50 lines in one answer ran past the model's output budget and the whole video fell back to the rule draft. Long storyboards are now asked for in parts of about 10 lines, each with the story so far; a part that fails becomes a rule draft for its lines only; every part's lead is matched to the first part's ref and look; ids like "7" are matched to "seg_007". Test: `test_long_storyboard_is_asked_in_parts_and_keeps_one_lead`.
 - **Script length:** free models wrote 200-470 words for a 650+ word ask, four times running. A short long-form draft is now grown twice by adding lines between the existing ones (kept word for word, renumbered). Test: `test_long_script_is_grown_when_the_model_writes_short`.
 - **Daily cap:** the two long tries counted in the Shorts' 24-hour attempts and stopped the day's Shorts. Shorts and long videos now have separate counts; long tries per day 2 → 3. Test: `test_long_tries_dont_use_up_the_shorts_cap`.
+
+## 2026-12-12 Whiteboard words readable on a phone (RV 1.0.36)
+
+The judge turned down today's first long whiteboard video for "small text and labels unreadable on mobile". Long (16:9) sizes were set for a desktop; on a phone held upright a 16:9 picture is about 220 pt tall, so a 38 px label at 1080p came out near 8 pt. B9 long sizes: label 38 → 54, note 34 → 46, headline 56 → 74, number 80 → 100, question 50 → 66, setup 48 → 62, payoff 60 → 78, warning 46 → 60; long captions 40 → 50. Looked at: the long-format sheet.

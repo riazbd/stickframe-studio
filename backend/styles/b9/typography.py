@@ -10,15 +10,17 @@ from __future__ import annotations
 from ..base_style import CaptionStyle
 from .color_palette import GRAY, INK, PAPER, RED
 
+# (portrait Short, 16:9 long). Long sizes were set for a desktop screen; most long views are a phone held upright,
+# where 16:9 is ~220 pt tall and a 38 px label at 1080 p came out near 8 pt (judge, 2026-12-12: "labels unreadable").
 ROLE_SIZE = {
-    "headline": (62, 56),
-    "setup": (52, 48),
-    "payoff": (66, 60),
-    "label": (54, 38),
-    "note": (46, 34),
-    "warning": (50, 46),
-    "number": (88, 80),
-    "question": (56, 50),
+    "headline": (62, 74),
+    "setup": (52, 62),
+    "payoff": (66, 78),
+    "label": (54, 54),
+    "note": (46, 46),
+    "warning": (50, 60),
+    "number": (88, 100),
+    "question": (56, 66),
 }
 
 ROLE_COLOR = {"headline": INK, "setup": INK, "payoff": INK, "label": INK, "note": GRAY, "warning": RED,
@@ -37,7 +39,7 @@ def role_size(role: str, portrait: bool) -> float:
 
 
 # captions (written with the pen alphabet; the TTF settings below are only the fallback for text it cannot write)
-CAPTION_CAP = {"short": 44.0, "long": 40.0}
+CAPTION_CAP = {"short": 44.0, "long": 50.0}
 CAPTION_WIDTH = {"short": 2.6, "long": 2.4}
 
 
