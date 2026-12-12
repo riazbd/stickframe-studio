@@ -154,6 +154,11 @@ AUDIENCE_RULES = ("AUDIENCE: English only. Viewers are mainly in the United Stat
 # Owner (2026-12-12): no limit of our own. YouTube's free API allowance is about 6 uploads a day per channel
 # (1,600 of 10,000 units each), so 5 Short slots + the long-video slot fill it.
 PUBLISH_SLOTS_UTC = ["13:00", "16:00", "20:00", "22:30", "00:30"]
+# Plan phase 7: upload times chosen from the numbers. The weekly review drops a slot that scores clearly worse than
+# the best once each has a fair sample, and tries an untested time from this list in its place.
+SLOT_CANDIDATES_UTC = ["11:30", "12:00", "14:00", "15:00", "17:30", "18:30", "19:00", "21:00", "23:30", "01:30", "02:30"]
+SLOT_SAMPLE = 4             # published Shorts at a time before it can be judged
+SLOT_DROP_GAP = 1.5         # a slot this many score points behind the best is replaced
 RESEARCH_REGION = "US"
 BACKLOG_TARGET = 6          # finished videos waiting to go out
 MAX_PRODUCE_PER_TICK = 1    # one render per hourly tick keeps the server light

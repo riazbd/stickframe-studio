@@ -204,7 +204,7 @@ def _slots(after: float, n: int = 40, fmt: str = "short") -> list[float]:
     taken = {round(r["publish_at"]) for r in db.rows("SELECT publish_at FROM videos WHERE publish_at IS NOT NULL")}
     out, day = [], time.gmtime(after)
     base = calendar.timegm((day.tm_year, day.tm_mon, day.tm_mday, 0, 0, 0))
-    times = [playbook.LONG["slot_utc"]] if fmt == "long" else playbook.PUBLISH_SLOTS_UTC
+    times = [playbook.LONG["slot_utc"]] if fmt == "long" else strategist.publish_slots()
     for d in range(14):
         for hhmm in times:
             h, m = map(int, hhmm.split(":"))

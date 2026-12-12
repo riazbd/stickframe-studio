@@ -254,6 +254,7 @@ def review(factory: Factory) -> str:
             db.execute("UPDATE niches SET weight=?, status=? WHERE id=?", (w, status, n["id"]))
             lines.append(f"{n['name']}: {len(s)} videos, score {avg:.1f} -> weight {w}, {status}")
     lines += _weigh_lengths(perf)
+    lines += _tune_slots(perf)
     lessons = _learn(factory, perf)
     if lessons:
         lines.append("New lessons:\n- " + "\n- ".join(lessons))
@@ -264,6 +265,39 @@ def review(factory: Factory) -> str:
     rep = "\n".join(lines) or "Not enough data yet (videos need ~48 h before they are judged)."
     db.log("review", rep)
     return rep
+
+
+def publish_slots() -> list[str]:
+    """The Shorts' upload times (UTC): the playbook's, as the weekly review has tuned them."""
+    got = db.kv_get("publish_slots", None)
+    return list(got) if got else list(playbook.PUBLISH_SLOTS_UTC)
+
+
+def _tune_slots(perf: list[dict]) -> list[str]:
+    """Score each upload time by its Shorts. Once three times have a fair sample, the worst is replaced by an untried
+    time when it is clearly behind the best. One change a week, so each change can be measured."""
+    slots = publish_slots()
+    by: dict[str, list[float]] = {}
+    for p in perf:
+        if p.get("publish_at"):
+            hhmm = time.strftime("%H:%M", time.gmtime(p["publish_at"]))
+            if hhmm in slots:
+                by.setdefault(hhmm, []).append(p["score"])
+    ready = {k: sum(v) / len(v) for k, v in by.items() if len(v) >= playbook.SLOT_SAMPLE}
+    lines = [f"Upload time {k} UTC: {len(by[k])} Shorts, score {ready[k]:.1f}" for k in sorted(ready)]
+    if len(ready) < 3:
+        return lines
+    best, worst = max(ready.values()), min(ready, key=ready.get)
+    if ready[worst] > best - playbook.SLOT_DROP_GAP:
+        return lines
+    tried = set(db.kv_get("slots_tried", []) or []) | set(slots)
+    fresh = [c for c in playbook.SLOT_CANDIDATES_UTC if c not in tried]
+    if not fresh:
+        return lines
+    new = sorted([s for s in slots if s != worst] + [fresh[0]])
+    db.kv_set("publish_slots", new)
+    db.kv_set("slots_tried", sorted(tried | {fresh[0]}))
+    return lines + [f"Upload time {worst} UTC dropped (score {ready[worst]:.1f} vs best {best:.1f}); trying {fresh[0]} UTC"]
 
 
 LENGTH_SAMPLE = 4   # published Shorts of a length before its weight moves

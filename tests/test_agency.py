@@ -468,3 +468,22 @@ def test_shorts_vary_in_length_story_form_and_place(agency):
     strategist._weigh_lengths(perf)
     w = db.kv_get("length_weights")
     assert w["story"] > w["quick"] >= 0.08
+
+
+def test_upload_times_follow_the_numbers(agency):
+    """Phase 7: once three upload times each have a fair sample, a time clearly behind the best is swapped for an
+    untried one; the next uploads use the new times."""
+    import calendar
+    db, playbook, strategist, runner = agency
+    day = calendar.timegm((2027, 1, 4, 0, 0, 0))
+    perf = []
+    for slot, sc in (("13:00", 7.0), ("16:00", 6.5), ("20:00", 3.0)):
+        h, m = map(int, slot.split(":"))
+        perf += [{"publish_at": day + k * 86400 + h * 3600 + m * 60, "score": sc} for k in range(playbook.SLOT_SAMPLE)]
+    lines = strategist._tune_slots(perf)
+    new = strategist.publish_slots()
+    assert "20:00" not in new and playbook.SLOT_CANDIDATES_UTC[0] in new and len(new) == len(playbook.PUBLISH_SLOTS_UTC)
+    assert any("dropped" in x for x in lines)
+    times = {time.strftime("%H:%M", time.gmtime(t)) for t in runner._slots(day)}
+    assert times == set(new)
+    assert strategist._tune_slots(perf[:4]) and strategist.publish_slots() == new   # too little data: no change
