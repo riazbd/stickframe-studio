@@ -607,34 +607,46 @@ def tense_leads(scenes: list[dict], narration: dict[str, str], poses: set | None
 
 
 def vary_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str]]:
-    """A style with place neighbours never keeps a whole video in one place: the judge rejected every B4 short with
-    "nearly identical backgrounds", and the AI kept 10 of 10 scenes in one bedroom though told to use two to four places.
-    Later stretches move to a neighbouring place (bedroom -> the hallway outside it), never on a line that names its
-    own place. Returns (data, notes)."""
+    """A style with place neighbours never keeps a video in one place: the judge rejected every B4 short with
+    "nearly identical backgrounds", the AI kept 10 of 10 scenes in one bedroom though told to use two to four places,
+    and a B1 short spent 7 of 9 scenes at one office entrance. When one place holds most of the scenes (title cards
+    aside), its later stretches move to a neighbouring place (bedroom -> the hallway outside it), never on a line that
+    names its own place. Returns (data, notes)."""
     st = get_style(style_id)
     neighbours = getattr(st, "place_neighbours", lambda: {})() or {}
     scenes = data.get("scenes") or []
     if not neighbours or len(scenes) < 4:
         return data, []
-    keys = {(str((sc.get("background") or {}).get("template")), str((sc.get("background") or {}).get("location") or "").lower())
-            for sc in scenes}
-    if len(keys) > 1:
+
+    def key(sc):
+        bg = sc.get("background") or {}
+        return (str(bg.get("template")), str(bg.get("location") or "").lower())
+    placed = [sc for sc in scenes if key(sc)[0] != "blank"]
+    if len(placed) < 4:
         return data, []
-    bg0 = scenes[0].get("background") or {}
+    counts: dict = {}
+    for sc in placed:
+        counts[key(sc)] = counts.get(key(sc), 0) + 1
+    top, n = max(counts.items(), key=lambda kv: kv[1])
+    if len(counts) > 1 and n < max(5, 0.7 * len(placed)):
+        return data, []
+    stay = [sc for sc in placed if key(sc) == top]
     templates = set(st.background_templates())
-    options = [n for n in neighbours.get(str(bg0.get("template")), []) if n[0] in templates]
+    options = [o for o in neighbours.get(top[0], []) if o[0] in templates]
     if stays_put(script):
         # someone in bed, or nobody goes anywhere: moving them to the hallway would contradict the voice; change
         # the view inside the same room instead (each view is its own painting)
-        views = (getattr(st, "place_views", lambda: {})() or {}).get(str(bg0.get("template")), [])
-        options = [(str(bg0.get("template")), v) for v in views]
+        views = (getattr(st, "place_views", lambda: {})() or {}).get(top[0], [])
+        options = [(top[0], v) for v in views]
+    used = set(counts)
+    options = [o for o in options if (o[0], o[1].lower()) not in used]
     if not options:
         return data, []
-    acts = min(1 + len(options), 1 + len(scenes) // 3)  # two places from 4 scenes, three from 6
+    acts = min(1 + len(options), 1 + len(stay) // 3)  # two places from 4 scenes, three from 6
     seg_text = {s.get("id"): strip_tags(s.get("text", "")) for s in (script or {}).get("segments") or []}
     notes = []
-    for i, sc in enumerate(scenes):
-        act = i * acts // len(scenes)
+    for i, sc in enumerate(stay):
+        act = i * acts // len(stay)
         if act == 0:
             continue
         text = " ".join(seg_text.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
@@ -643,7 +655,7 @@ def vary_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str
         tmpl, loc = options[act - 1]
         bg = sc.setdefault("background", {})
         bg["template"], bg["location"] = tmpl, loc
-        notes.append(f"{sc.get('scene_id')}: one place for the whole video -> {loc}")
+        notes.append(f"{sc.get('scene_id')}: most of the video at one place -> {loc}")
     return data, notes
 
 

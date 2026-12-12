@@ -114,6 +114,12 @@ class B1Style(StyleDefinition):
     def background_templates(self) -> list[str]:
         return backgrounds.TEMPLATES
 
+    def place_neighbours(self) -> dict[str, list[tuple[str, str]]]:
+        return backgrounds.NEIGHBOURS
+
+    def place_views(self) -> dict[str, list[str]]:
+        return backgrounds.VIEWS
+
     def paint_kit(self):
         from .paint_kit import kit
         return kit()

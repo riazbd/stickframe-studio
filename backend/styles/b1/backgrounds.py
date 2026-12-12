@@ -243,3 +243,32 @@ def _store(cv, W, H, gy, seed, spec):
 _DRAW = {"blank": _blank, "room": _room, "bedroom": _bedroom, "office": _office, "kitchen": _kitchen,
          "classroom": _classroom, "hallway": _hallway, "street": _street, "city": _city, "forest": _forest,
          "field": _field, "beach": _beach, "space": _space, "lab": _lab, "rooftop": _rooftop, "store": _store}
+
+
+# Places next to each place, in the order a story walks into them (builder.vary_places): a short that would spend
+# most of its scenes at one place moves its later stretches next door.
+NEIGHBOURS: dict[str, list[tuple[str, str]]] = {
+    "room": [("kitchen", "the kitchen next to the living room"), ("street", "the street outside the house")],
+    "bedroom": [("hallway", "the hallway outside the bedroom"), ("room", "the living room")],
+    "office": [("hallway", "the office corridor"), ("street", "the street outside the office")],
+    "kitchen": [("room", "the living room"), ("store", "the corner shop")],
+    "classroom": [("hallway", "the school corridor"), ("field", "the school field")],
+    "hallway": [("room", "the room at the end of the hallway"), ("street", "the street outside")],
+    "street": [("store", "a shop on the street"), ("city", "the city square")],
+    "city": [("street", "a side street"), ("rooftop", "a rooftop over the city")],
+    "store": [("street", "the street outside the shop"), ("room", "the living room at home")],
+    "lab": [("hallway", "the lab corridor"), ("office", "the office next to the lab")],
+    "forest": [("field", "the meadow past the trees"), ("street", "the road back to town")],
+    "field": [("forest", "the edge of the forest"), ("street", "the road beside the field")],
+    "beach": [("street", "the seaside street"), ("field", "the grassy dunes")],
+    "rooftop": [("city", "the city square below"), ("hallway", "the stairs down from the roof")],
+}
+
+# Views inside one place, for a story that never leaves it.
+VIEWS: dict[str, list[str]] = {
+    "room": ["the sunny window side of the living room", "the bookshelf corner of the living room"],
+    "bedroom": ["the desk by the bedroom window", "the bedroom door and the wardrobe"],
+    "office": ["the office desks by the big windows", "the office meeting corner"],
+    "kitchen": ["the kitchen table by the window", "the kitchen counter and fridge"],
+    "classroom": ["the front of the classroom by the board", "the back of the classroom with shelves"],
+}

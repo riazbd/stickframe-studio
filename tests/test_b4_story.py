@@ -131,7 +131,23 @@ def test_one_room_videos_move_to_neighbouring_places():
     assert places[0] == places[1] == "bedroom"
     assert out["scenes"][3]["background"]["template"] == "bedroom"  # the line names its own place
     assert vary_places(out, script, "B4")[1] == []  # already varied: left alone
-    assert vary_places(data, script, "B1")[1] == []  # only styles with place neighbours
+    assert vary_places(data, script, "B9")[1] == []  # only styles with place neighbours
+
+
+def test_a_place_holding_most_scenes_shares_them_with_next_door():
+    # live 2026-12-11: a B1 short spent 7 of 9 scenes at one office entrance, the other two on title cards
+    from backend.storyboard.builder import vary_places
+    lines = ["You walk into work.", "Everyone is staring.", "You check your shirt.", "Nothing is wrong.",
+             "It's the spotlight effect.", "You think people notice more than they do.", "They mostly don't.",
+             "Title", "Follow for more."]
+    script = {"segments": [{"id": f"s{i}", "text": t} for i, t in enumerate(lines)]}
+    bg = lambda i: ({"template": "blank", "location": "title"} if i in (7, 8) else {"template": "office", "location": "office entrance"})
+    data = {"scenes": [{"scene_id": f"scene_{i}", "narration_segment_ids": [f"s{i}"], "background": bg(i)} for i in range(9)]}
+    out, notes = vary_places(data, script, "B1")
+    places = [sc["background"]["location"] for sc in out["scenes"]]
+    assert len(set(places[:7])) >= 2 and places[0] == "office entrance", places
+    assert places[7:] == ["title", "title"]
+    assert vary_places(out, script, "B1")[1] == []
 
 
 # live 2026-12-12, rejected 3.45: "imagery fails to depict the pillow tag, the eyes or the window reflection"
