@@ -82,3 +82,10 @@ def test_b9_figures_stand_on_two_legs_and_show_both_arms():
         assert abs(p["fh"] - p["bh"]) >= 8, f"{name}: legs fused ({p['fh']}, {p['bh']})"
     for name in ("point", "talk", "give", "stand", "idle"):
         assert POSES[name]["bs"] <= -14, f"{name}: back arm hides behind the body"
+
+
+def test_a_note_that_reads_is_not_a_book():
+    """'A sticky note reads $20/hr' drew a red book: 'reads' matched the book keyword."""
+    from backend.storyboard.builder import PROP_KEYWORDS, _ranked
+    ranked = _ranked("Your wage sticky stays twenty. A yellow sticky note reads $20/hr", PROP_KEYWORDS)
+    assert "book" not in ranked and ranked.index("note") < 2

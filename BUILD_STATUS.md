@@ -529,3 +529,8 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   back arm hanging nearly straight down hid behind the body, so the figure read as a stick with a head. Poses now
   default to a small stance (hips ±5°) and the talk/point/give/lean_in back arm swings far enough back to show.
   Test: test_b9_figures_stand_on_two_legs_and_show_both_arms. Frames checked at full size.
+
+## 2026-12-12 A sticky note is a note, not a red book
+- "A yellow sticky note reads $20/hr" drew a red-covered book because "reads" matched the book keyword "read".
+  Book keywords are now book/novel/textbook/study; note gains "sticky note" and "post-it". Checked the scene: a
+  lined paper note under the ruler. Test: test_a_note_that_reads_is_not_a_book.

@@ -379,8 +379,8 @@ def repeats_narration(text: str, narration: str, share: float = 0.6) -> bool:
 PROP_KEYWORDS = {
     "phone": ["phone", "call", "text", "message", "app", "scroll", "notification"], "clock": ["clock", "late", "minute", "hour", "deadline", "o'clock"],
     "door": ["door", "knock", "enter"], "lamp": ["lamp", "light"], "flashlight": ["flashlight", "torch"], "key": ["key", "lock"],
-    "book": ["book", "read", "study"], "cup": ["coffee", "tea", "cup", "drink"], "laptop": ["laptop", "computer", "email", "screen"],
-    "note": ["note", "list", "paper", "write"], "coin": ["coin", "penny", "pennies", "cents", "spare change"],
+    "book": ["book", "novel", "textbook", "studying", "study"], "cup": ["coffee", "tea", "cup", "drink"], "laptop": ["laptop", "computer", "email", "screen"],
+    "note": ["note", "sticky note", "post-it", "list", "paper", "write"], "coin": ["coin", "penny", "pennies", "cents", "spare change"],
     "cash": ["cash", "money", "dollar", "salary", "paycheck", "income", "earn", "wage", "dollar bill"],
     "wallet": ["wallet", "spend", "spending", "pocket"], "credit_card": ["credit card", "card", "credit", "debt", "swipe"],
     "piggy_bank": ["save", "saving", "savings", "piggy", "emergency fund"], "receipt": ["receipt", "bill", "expense", "fee"],
