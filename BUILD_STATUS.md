@@ -676,3 +676,12 @@ The judge turned down today's first long whiteboard video for "small text and la
 ## 2026-12-12 Night (B4) rule drafts: the clue object reads (RV 1.0.37)
 
 The thriller rule draft left its clue prop at scale 1.0, so a brain was a pink dot by the skirting board. Non-threat props now use the same size rule as explainers (toward 46 units, cap 1.9); a hand-sized thing standing on the floor is capped at 1.4 so it doesn't look giant. Looked at: B4 psych sheet.
+
+### 2026-12-12 — deploy wait, long framing, one-request narration (RV 1.0.38)
+- Deploys wait up to 75 min for a running tick (CI timeout 110 min), so a long video isn't cut off by a swap.
+- Long videos in B1/B4-type styles without shots: a 1.4x wide shot fitted to every figure and prop, ground at 0.9
+  on screen, and a medium cut (1.8x, whole figure) half way through alternate scenes of 5 s and longer.
+- Long scripts accept 600 words (650 cost three extra 5-minute tries for a 618-word draft that was used anyway).
+- Gemini TTS free tier is 10 requests a day: a Short's lines now go in one request with `<long pause>` between
+  them, cut at the pauses (`plan_cuts`); if the cut fails, line by line as before. Long videos stay line by line.
+- Third long try (B9, velocity of money) was rejected 3.82 on the pre-1.0.36 renderer: small text, sparse frames.
