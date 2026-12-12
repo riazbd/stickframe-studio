@@ -75,6 +75,17 @@ def negated_features(text: str) -> list[str]:
     return [_singular(m.group(1)) for m in _NEGATED.finditer(text or "")]
 
 
+def names_other_place(template: str, location: str) -> bool:
+    """True when the location names a real place that is not what the template draws ('a gym' on the store layout)."""
+    from ..storyboard.places import all_place_nouns, template_nouns
+    low = location.lower()
+    own = template_nouns(template)
+    for w in all_place_nouns():
+        if re.search(rf"(?<![a-z]){re.escape(w)}(?:s|es)?(?![a-z])", low):
+            return not any(re.search(rf"(?<![a-z]){re.escape(o)}", w) for o in own)
+    return False
+
+
 def positive_location(text: str) -> str:
     """Rewrite negated features as positive words ('with no windows' -> 'windowless, solid bare walls all round')."""
     def sub(m: re.Match) -> str:
@@ -122,6 +133,10 @@ class PaintKit:
         raw = scrub((location or "").strip())
         neg = negated_features(raw)
         loc = positive_location(raw)
+        if loc and names_other_place(template, loc):
+            # "a movie theater" on the classroom layout: paint the theater, not a classroom with a theater's name
+            kind = "an indoor place with walls, a floor and a ceiling" if template in self.indoor else "an outdoor place"
+            return f"{loc} ({kind})"
         base = without_features(self.places.get(template) or self.places.get("blank") or "an empty stage", neg)
         return f"{loc} ({base})" if loc else base
 

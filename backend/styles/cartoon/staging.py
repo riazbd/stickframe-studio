@@ -60,3 +60,34 @@ def stage_lying(scene: dict, ground_y: float, fmt: str) -> bool:
         scene["animation_events"] = keep
         changed = True
     return changed
+
+
+# Judge 2026-12-12: "a giant brain lying on the hallway floor", "floating heart icons without clear meaning". An idea
+# symbol is a thought, not an object: it pops up just above the head of the person it belongs to, at icon size.
+SYMBOLS = {"brain", "heart", "exclamation", "question_mark", "star", "bulb"}
+SYMBOL_GAP_U = 4.0      # rig units above the top of the head
+
+
+def float_symbols(scene: dict, ground_y: float, fmt: str) -> int:
+    chars = [c for c in scene.get("characters", []) or [] if c.get("visible", True) and c.get("pose") != LYING]
+    if not chars:
+        return 0
+    ux, uy = _unit(fmt)
+    n = 0
+    taken: dict[str, int] = {}
+    for q in scene.get("props", []) or []:
+        if q.get("prop_id") not in SYMBOLS or q.get("held_by"):
+            continue
+        qx = float(q.get("x", 0.5) or 0.5)
+        c = min(chars, key=lambda c: abs(float(c.get("x", 0.5) or 0.5) - qx))
+        k = float(c.get("scale", 1.0) or 1.0) * (1.0 - 0.45 * float(c.get("depth", 0.0) or 0.0))
+        cy = float(c["y"]) if isinstance(c.get("y"), (int, float)) else ground_y - 0.12 * float(c.get("depth", 0.0) or 0.0)
+        i = taken.get(c.get("ref", ""), 0)
+        taken[c.get("ref", "")] = i + 1
+        side = 1.0 if c.get("facing", "right") != "left" else -1.0
+        q["x"] = round(float(c.get("x", 0.5) or 0.5) + side * (8 + 26 * i) * ux * k, 4)
+        q["y"] = round(cy - (100.0 + SYMBOL_GAP_U) * uy * k, 4)
+        q["scale"] = round(min(float(q.get("scale", 1.0) or 1.0), 1.1) * k, 3)
+        q["layer"] = "foreground"
+        n += 1
+    return n

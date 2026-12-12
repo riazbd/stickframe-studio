@@ -19,7 +19,13 @@ camera. Mix front and back positions and walks into or out of the room so scenes
 reaches/picks up a prop before holding it, a push moves the prop only after contact.
 Places: give every scene a short `location` name and reuse the exact same name while the story stays in
 one place (scenes with the same location and time of day share one background). Only change the
-location when the narration moves somewhere else. Pick the template that fits that place.
+location when the narration moves somewhere else. The location can be ANY real place the narration names or
+implies (a movie theater, a gym, a stage with an audience, a hospital ward, a bakery, a park): it is painted from
+your words, so name it plainly and concretely. The template is only its layout: pick the closest one (indoor or
+outdoor, rows of seats -> classroom, counters -> store, open ground -> field). Every scene happens somewhere real:
+never an empty, plain, abstract or "void" place, even for an explanation or a fact (put it where the people are:
+their room, an office, a classroom, the street). Show what the line describes literally: if it names a seesaw, a
+balloon or a coffee stain, that thing is a prop on screen (choose the closest prop id) and someone acts on it.
 
 Segments:
 {{segments}}

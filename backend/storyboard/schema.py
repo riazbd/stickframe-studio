@@ -169,6 +169,12 @@ class AnimationEvent(_M):
     intent: str | None = None  # narrative purpose (B4 picture plan)
     motion_kind: str | None = None
 
+    @field_validator("params", mode="before")
+    @classmethod
+    def _clean_params(cls, v: Any) -> dict[str, Any]:
+        from ..animation.params import clean_params
+        return clean_params(v)
+
     @field_validator("action")
     @classmethod
     def _known_action(cls, v: str) -> str:
@@ -207,6 +213,20 @@ class TextElement(_M):
     group: int = 0
     color: str | None = None
     predrawn: bool = False
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _no_emoji(cls, v: Any) -> Any:
+        """The caption fonts have no emoji: "Fast! \U0001F602" drew an empty box (frames 2026-12-12)."""
+        if not isinstance(v, str):
+            return v
+        out = _EMOJI.sub("", v)
+        out = re.sub(r"\s{2,}", " ", out).strip()
+        return out or v
+
+
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0000FE00-\U0000FE0F\U0000200D\U00002B00-\U00002BFF"
+                    "\U0001F1E6-\U0001F1FF]+")
 
 
 class AudioCue(_M):

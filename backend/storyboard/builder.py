@@ -265,7 +265,7 @@ def _generate_ai_part(script: dict, style_id: str, fmt: str, notes: str = "") ->
              "approx_seconds": estimate_duration(s["text"])} for s in script["segments"]]
     prompt = load_prompt("storyboard", style_name=st.info.name, style_id=style_id,
                          format="YouTube Short" if fmt == "short" else "long-form", aspect=FORMATS[fmt].aspect,
-                         characters=json.dumps(voc["characters"], ensure_ascii=False), backgrounds=", ".join(voc["backgrounds"]),
+                         characters=json.dumps(voc["characters"], ensure_ascii=False), backgrounds=", ".join(b for b in voc["backgrounds"] if b != "blank"),
                          props=", ".join(voc["props"]), actions=", ".join(voc["actions"]), expressions=", ".join(voc["expressions"]),
                          text_roles=", ".join(voc["text_roles"]), camera_moves=", ".join(voc["camera_moves"]),
                          motion_rule=f"no more than {st.max_static_seconds:.1f}s without meaningful local motion",
@@ -277,6 +277,9 @@ def _generate_ai_part(script: dict, style_id: str, fmt: str, notes: str = "") ->
 
     def _validate(d):
         clean, notes = sanitize(d if isinstance(d, dict) else {"scenes": d}, style_id, fmt)
+        if not getattr(st.traits, "canvas_continuation", False):
+            notes += fill_void_places(clean.get("scenes") or [], {s["id"]: s["text"] for s in segs},
+                                      [t for t in st.background_templates() if t != "blank"])
         clean, placed = ground_places(clean, script, style_id)
         clean, varied = vary_places(clean, script, style_id)
         notes_holder[:] = notes + placed + varied
@@ -370,13 +373,7 @@ def explainer_mood(text: str, avail, prev: str | None = None) -> str:
     return next((m for m in hits if m != prev), hits[0])
 # Words that name a place outright. Only these move a story to a new place after its first scene; the cues above
 # ("footsteps", "door", "night") are too weak and would scatter one house story across an alley and a street.
-PLACE_NOUNS = {
-    "office": ["office"], "kitchen": ["kitchen"], "bedroom": ["bedroom"], "classroom": ["classroom", "school"],
-    "street": ["street"], "forest": ["forest", "woods"], "store": ["store", "shop", "supermarket"], "lab": ["lab", "laboratory"],
-    "space": ["space station", "spaceship"], "beach": ["beach"], "alley": ["alley", "alleyway"], "hallway": ["hallway", "corridor"],
-    "basement": ["basement", "cellar"], "elevator": ["elevator"], "parking": ["parking", "garage"], "road": ["highway", "road"],
-    "rooftop": ["rooftop"], "room": ["living room"], "stairwell": ["stairwell", "staircase"],
-}
+from .places import AMBIGUOUS, EXTRA_PLACES, NOT_PLACES, PLACE_NOUNS, VOID_WORDS, all_place_nouns, template_nouns  # noqa: E402
 
 
 # ------------------------------------------------------------------ places from the narration
@@ -409,14 +406,19 @@ def place_phrase(text: str, noun: str) -> str:
 def narration_place(text: str, templates: list[str]) -> tuple[str, str] | None:
     """(template, location) when the narration names a place this style can show, else None."""
     low = strip_tags(text or "").lower()
+    for phrase in NOT_PLACES:
+        low = re.sub(rf"(?<![a-z]){re.escape(phrase)}(?![a-z])", " " * len(phrase), low)
     best = None
-    for key, words in PLACE_NOUNS.items():
+    for w, key in all_place_nouns().items():  # longest words first: "movie theater" before "theater"
         if key not in templates:
             continue
-        for w in words:
-            m = _word_re(w).search(low)
-            if m and (best is None or m.start() < best[0]):
-                best = (m.start(), key, w)
+        m = _word_re(w).search(low)
+        if m and w in AMBIGUOUS and not re.search(r"\b(?:the|a|an|at|in|into|to|on|this|that|your|my|our)\s+(?:[a-z'-]+\s+)?$", low[:m.start()]):
+            m = None
+        if m and (best is None or m.start() < best[0] or (m.start() == best[0] and len(w) > len(best[2]))):
+            if NEGATION.search(low[:m.start()]) and not re.search(r"\b(?:in|at|inside|into|to)\s+(?:\w+\s+){0,2}$", low[:m.start()]):
+                continue  # "never go to the gym" still puts us at the gym; "not a movie theater" does not
+            best = (m.start(), key, w)
     if best is None:
         return None
     _, key, word = best
@@ -437,7 +439,8 @@ def ground_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[s
         tmpl, loc = hit
         bg = sc.setdefault("background", {})
         cur_loc = str(bg.get("location") or "").lower()
-        if bg.get("template") != tmpl or tmpl not in cur_loc and not any(_word_re(w).search(cur_loc) for w in PLACE_NOUNS[tmpl]):
+        nouns = [w for w in all_place_nouns() if _word_re(w).search(loc)] or template_nouns(tmpl)
+        if bg.get("template") != tmpl or not any(_word_re(w).search(cur_loc) for w in nouns):
             notes.append(f"{sc.get('scene_id')}: place from narration -> {tmpl} ('{loc}')")
             bg["template"] = tmpl
             bg["location"] = loc
@@ -615,7 +618,8 @@ def expression_beats(scenes: list[dict], narration: dict[str, str], known: set[s
     return notes
 
 
-WALL_PROPS = {"window", "clock", "calendar"}  # centre-anchored; the mirror stands on the floor
+WALL_PROPS = {"window", "clock", "calendar"}
+WALL_BOARDS = {"chart", "map"}  # bottom-anchored: hung so their bottom edge sits at waist height  # centre-anchored; the mirror stands on the floor
 WALL_LIFT = 0.26  # a wall prop's centre sits this far above the ground line: at head height
 
 
@@ -651,6 +655,63 @@ def cast_host(storyboard: dict, host_id: str, style_id: str) -> str | None:
     return lead
 
 
+def is_void(bg: dict) -> bool:
+    loc = str(bg.get("location") or "").lower()
+    return bg.get("template", "blank") in ("blank", "", None) or any(w in loc for w in VOID_WORDS)
+
+
+def fill_void_places(scenes: list[dict], narration: dict[str, str] | None, templates: list[str]) -> list[str]:
+    """Judge 2026-12-12: "repetitive blank grey background" - the model put 9 of 15 scenes in an empty 'void' or
+    'abstract' place. Every scene happens somewhere real: the place its line names, else the place the story was just
+    in (an explanation happens where the people are), else the next one, else a living room."""
+    narration = narration or {}
+    notes = []
+    real = [None if is_void(sc.get("background") or {}) else sc for sc in scenes]
+    for i, sc in enumerate(scenes):
+        if real[i] is not None:
+            continue
+        bg = sc.setdefault("background", {})
+        text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        hit = narration_place(text, templates)
+        src = None
+        if hit:
+            tmpl, loc = hit
+        else:
+            src = next((real[j] for j in range(i - 1, -1, -1) if real[j] is not None), None) \
+                or next((real[j] for j in range(i + 1, len(scenes)) if real[j] is not None), None)
+            if src is not None:
+                tmpl, loc = src["background"]["template"], src["background"].get("location") or ""
+            else:
+                tmpl, loc = ("room" if "room" in templates else templates[-1]), "living room"
+        notes.append(f"{sc.get('scene_id')}: empty place -> {tmpl} ('{loc}')")
+        bg["template"], bg["location"] = tmpl, loc
+        if src is not None and src.get("background", {}).get("time_of_day") and not hit:
+            bg["time_of_day"] = src["background"]["time_of_day"]  # same place, same hour: one painting, no jump in light
+        real[i] = sc
+    return notes
+
+
+PROP_SCALE_MAX = 1.3        # props are drawn at their real size next to the cast; a model's 2.0-2.5 drew a clock as
+PROP_SCALE_CAPS = {"clock": 1.15, "window": 1.25, "calendar": 1.1, "eye": 1.0, "tv": 1.2, "chart": 1.3}  # tall as a person
+
+
+def cap_prop_sizes(scenes: list[dict]) -> int:
+    """Judge 2026-12-12: "a giant clock", eyes the size of a head, a bar chart filling the sky. Props keep their real
+    size; the camera's close-up makes one large when it matters."""
+    n = 0
+    for sc in scenes:
+        for q in sc.get("props", []) or []:
+            cap = PROP_SCALE_CAPS.get(q.get("prop_id"), PROP_SCALE_MAX)
+            try:
+                k = float(q.get("scale", 1.0) or 1.0)
+            except (TypeError, ValueError):
+                k = 1.0
+            if k > cap:
+                q["scale"] = cap
+                n += 1
+    return n
+
+
 def hang_wall_props(scenes: list[dict], ground_y: float) -> int:
     """A window or a clock with no height was drawn standing on the floor like a cabinet (frames 2026-12-12).
     Hang it on the wall. Returns how many were moved."""
@@ -659,6 +720,12 @@ def hang_wall_props(scenes: list[dict], ground_y: float) -> int:
         for q in sc.get("props", []) or []:
             if q.get("prop_id") in WALL_PROPS and q.get("y") is None and not q.get("held_by"):
                 q["y"] = round(ground_y - WALL_LIFT * float(q.get("scale", 1.0) or 1.0), 3)
+                n += 1
+            elif q.get("prop_id") in WALL_BOARDS and not q.get("held_by") and \
+                    (q.get("y") is None or float(q["y"]) > ground_y - 0.05):
+                # a chart lying on the floor read as clutter: it hangs on the wall like a poster, behind the people
+                q["y"] = round(ground_y - WALL_LIFT * 0.55 * float(q.get("scale", 1.0) or 1.0), 3)
+                q["layer"] = "background"
                 n += 1
     return n
 
@@ -1380,6 +1447,9 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
             sc["texts"] = [t for t in sc.get("texts", []) or [] if str(t.get("ref", "")).startswith("open_")
                            or (len(str(t.get("text", "")).split()) <= LONG_MAX_TEXT_WORDS
                                and not str(t.get("text", "")).rstrip().endswith(("...", "\u2026")))]
+    if not getattr(st.traits, "canvas_continuation", False):
+        fill_void_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
+    cap_prop_sizes(scenes)
     hang_wall_props(scenes, st.ground_y(fmt))
     st.link_scenes(scenes, fmt)
     if scenes and fmt == "short":

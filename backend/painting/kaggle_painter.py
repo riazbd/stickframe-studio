@@ -158,8 +158,8 @@ def _headers() -> dict:
     return {"Authorization": f"Bearer {c[1]}"}
 
 
-SDXL_STYLE = ("flat 2D animated series background painting, clean shapes, broad flat colours with soft gradients, "
-              "thin coloured outlines, light cel shading, eye-level wide shot, empty unoccupied scene")
+SDXL_STYLE = ("flat 2D animated series background, flat colours, soft gradients, thin coloured outlines, "
+              "eye-level wide shot, empty scene")
 
 
 def condense(prompt: str) -> str:
@@ -171,12 +171,23 @@ def condense(prompt: str) -> str:
     mood = re.search(r"Mood:\s*([^.]+)\.", p)
     bits = [scene]
     low = scene.lower()
+    # Frames 2026-12-12: the cast stood on a painted sofa in the middle of the room. The people are drawn on the
+    # floor in the lower middle, so the painter is told, early enough to be read, to keep that floor clear.
+    place = re.split(r",\s*(?:in clear daylight|at dusk|at night)", low)[0]
+    place = re.sub(r"\(.*?\)", "", place) if "(an indoor place" not in place else place
+    if re.search(r"\b(indoor|room|kitchen|office|classroom|hallway|corridor|lab|shop|store|basement|elevator|theater|"
+                 r"cinema|gym|hospital|cafe|restaurant|library|museum|lobby|bedroom|stairwell|bathroom)\b", place):
+        bits.append("furniture against the walls, bare open floor in front")
+    else:
+        bits.append("open clear ground in front")
     # SDXL warms every room to sunset unless the light is named plainly.
-    if "night" in low:
+    if re.search(r"\b(?:at night|night ?time|midnight)\b", low):
+        bits[0] = scene.replace("legible cool night colours with a few warm practical lights, never crushed black",
+                                "a few warm lamps")
         bits.append("deep blue night palette, dark night sky in any window")
-    elif "dusk" in low or "sunset" in low:
+    elif re.search(r"\b(?:dusk|sunset)\b", low):
         bits.append("golden low sun, long shadows")
-    elif "dawn" in low:
+    elif re.search(r"\bdawn\b", low):
         bits.append("pale dawn light")
     if mood:
         bits.append(mood.group(1).strip() + " mood")

@@ -15,6 +15,7 @@ import numpy as np
 from . import easing
 from .easing import get_ease, lerp, smoothstep
 from .keyframes import Track, TrackSet
+from .params import clean_params
 from .rig import POSE_DEFAULTS, Pose, add_pose, blend_poses, solve_skeleton
 from .state import CharacterState, FaceState, FrameState, FxState, LightState, PropState, TextState
 from ..assets.prop_geometry import PROPS
@@ -691,7 +692,7 @@ class SceneRuntime:
         t0 = float(ev.get("start", 0))
         d = max(0.05, float(ev.get("duration", 0.6)))
         t1 = min(self.dur + 0.001, t0 + d)
-        p = ev.get("params") or {}
+        p = clean_params(ev.get("params"))
         ease = ev.get("ease") or "ease_in_out"
         style = self.style
         poses = style.poses()
