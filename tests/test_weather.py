@@ -107,3 +107,42 @@ def test_duck_holds_through_pauses_between_words():
     inside = 20 * np.log10(g[int(0.5 * sr):int(2.9 * sr)])
     assert inside.max() - inside.min() < 0.3  # no pumping inside the sentence
     assert g[-int(0.3 * sr):].max() > 0.9      # the music comes back in the real pause
+
+
+def _walk_scene(tmpl="street", weather_kind=None):
+    bg = {"template": tmpl, "time_of_day": "day"}
+    if weather_kind:
+        bg["weather"] = weather_kind
+    return {"scene_id": "s1", "duration": 6.0, "background": bg,
+            "characters": [{"ref": "A", "x": 0.2, "y": 0.85, "character_id": "c1"}], "props": [],
+            "animation_events": [{"id": "e1", "action": "walk_to", "target": "A", "start": 0.5, "duration": 3.0,
+                                  "params": {"x": 0.8}}]}
+
+
+def test_footsteps_land_when_the_drawn_feet_do():
+    from backend.animation.scene_runtime import SceneRuntime, footstep_times
+    from backend.styles.registry import get_style
+    style = get_style("CARTOON")
+    sc = _walk_scene()
+    steps = footstep_times(sc, style, "short")
+    assert len(steps) >= 3 and all(0.5 < s["t"] <= 3.5 for s in steps)
+    rt = SceneRuntime(sc, style, "short", 1080, 1920, 30, 0.0)
+    ch = rt.chars["A"]
+    x0 = ch.tr.track("x").value_at(0.5)
+    for s in steps[:-1]:  # every landing but the final settle is one whole stride of travel
+        smp = ch.tr.sample(s["t"])
+        k = abs(smp["x"] - x0) / (style.gait()["walk"]["stride"] * ch.props.height * smp["scale"])
+        assert abs(k - round(k)) < 0.05
+
+
+def test_footsteps_match_the_ground():
+    from backend.styles.cartoon import sound_design as sd
+    names = lambda sc: {c["sfx"].rsplit("_", 1)[0] for c in sd.plan(sc, "short") if c.get("footstep")}
+    assert names(_walk_scene("street")) == {"step_hard"}
+    assert names(_walk_scene("street", "rain")) == {"step_wet"}
+    assert names(_walk_scene("forest", "snow")) == {"step_snow"}
+    assert names(_walk_scene("kitchen", "rain")) == {"step_tile"}  # rain outside does not wet the kitchen floor
+    assert names(_walk_scene("beach")) == {"step_sand"}
+    assert not any(c["sfx"] == "footsteps_soft" for c in sd.plan(_walk_scene(), "short"))
+    for s in synth.STEP_SURFACES:
+        assert synth.sfx(f"step_{s}_3").size > 0

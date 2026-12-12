@@ -242,7 +242,7 @@ def studio_scene(pid: str, scene_id: str):
     cues = [c.to_dict() for c in build_captions(tl.placements, segs, proj["format"]) if c.end > s0 and c.start < s0 + dur]
     for c in cues:
         c["start"], c["end"] = round(c["start"] - s0, 3), round(c["end"] - s0, 3)
-    auto_sfx = [c for c in style.sound_plan(clean, 0.0)] if proj["settings"].get("auto_sfx", True) else []
+    auto_sfx = [c for c in style.sound_plan(clean, 0.0, proj["format"])] if proj["settings"].get("auto_sfx", True) else []
     with session_scope() as s:
         from ..database.models import AudioTrack
         tracks = [{"kind": t.kind, "name": t.name, "start": t.start, "duration": t.duration, "volume_db": t.volume_db, "muted": t.muted}

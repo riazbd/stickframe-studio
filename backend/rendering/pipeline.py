@@ -125,7 +125,7 @@ def plan_audio(req: RenderRequest, tl, end_time: float) -> dict:
                                          (sc.get("background") or {}).get("template") in EXTERIORS)
         if req.auto_sfx:
             have = {c.get("event_id") for c in cues if c.get("event_id")}
-            cues += [c for c in style.sound_plan(sc, s0) if c.get("event_id") not in have]
+            cues += [c for c in style.sound_plan(sc, s0, req.fmt) if c.get("event_id") not in have]
         for c in cues:
             at = s0 + float(c.get("at", 0))
             if at < end_time:

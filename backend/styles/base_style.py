@@ -216,7 +216,7 @@ class StyleDefinition(ABC):
         """Add story-relevant secondary actions so no window exceeds max_static_seconds."""
 
     @abstractmethod
-    def sound_plan(self, scene: dict, scene_start: float) -> list[dict]:
+    def sound_plan(self, scene: dict, scene_start: float, fmt: str = "long") -> list[dict]:
         """Ambience/SFX cues implied by the scene (bed, action-synced effects)."""
 
     @abstractmethod

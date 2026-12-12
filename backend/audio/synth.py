@@ -358,7 +358,79 @@ def sfx_thunder():
     return out
 
 
+# ----------------------------------------------------------------------------- single footsteps by surface
+STEP_SURFACES = ("hard", "wood", "tile", "soft", "grass", "sand", "snow", "wet")
+
+
+def _grains(r, n, count, lo, hi, dur_s=0.004, amp=0.5):
+    """Many tiny crackles spread over n samples: grass, gravel and snow crunch."""
+    out = np.zeros(n)
+    m = max(8, n_of(dur_s))
+    for _ in range(count):
+        g = band(r.standard_normal(m), lo, hi) * env_exp(m, 0.0003, dur_s / 3) * amp * (0.3 + r.random())
+        place(out, g, int(r.random() ** 1.6 * max(1, n - m)))
+    return out
+
+
+def step_sound(surface: str, variant: int) -> np.ndarray:
+    """One foot landing: the heel strike then a softer roll onto the toe, coloured by what is underfoot."""
+    r = rng("step", surface, variant)
+    n = n_of(0.32)
+    t = t_of(n)
+    pitch = 0.9 + 0.2 * r.random()
+    toe = n_of(0.05 + 0.03 * r.random())
+
+    def thump(f0, decay, amp=1.0):
+        m = n_of(0.16)
+        return sine(np.linspace(f0 * 1.5 * pitch, f0 * pitch, m), m) * env_exp(m, 0.002, decay) * amp
+
+    out = np.zeros(n)
+    if surface == "hard":  # concrete, pavement: dull heel, gritty scuff
+        for at, a in ((0, 1.0), (toe, 0.45)):
+            m = n_of(0.08)
+            place(out, thump(85, 0.025, a), at)
+            place(out, band(r.standard_normal(m), 1200, 7000) * env_exp(m, 0.001, 0.012) * 0.5 * a, at)
+    elif surface == "wood":  # floorboards: a hollow knock that rings a little
+        for at, a in ((0, 1.0), (toe, 0.5)):
+            m = n_of(0.14)
+            body = band(r.standard_normal(m), 180, 700) * env_exp(m, 0.001, 0.045)
+            place(out, thump(120, 0.03, a), at)
+            place(out, body * 0.8 * a, at)
+            place(out, band(r.standard_normal(n_of(0.02)), 2000, 6000) * env_exp(n_of(0.02), 0.0005, 0.004) * 0.3 * a, at)
+    elif surface == "tile":  # tiles, lino: a crisp heel click
+        for at, a in ((0, 1.0), (toe, 0.4)):
+            m = n_of(0.04)
+            place(out, band(r.standard_normal(m), 2200, 9000) * env_exp(m, 0.0003, 0.006) * 0.9 * a, at)
+            place(out, thump(110, 0.018, 0.6 * a), at)
+    elif surface == "soft":  # carpet, rug: almost only the weight
+        place(out, thump(95, 0.03, 0.8), 0)
+        place(out, band(r.standard_normal(n_of(0.1)), 300, 2500) * env_bell(n_of(0.1), 0.3, 0.3) * 0.15, toe // 2)
+    elif surface == "grass":  # grass and leaves: a soft crunch that spreads over the roll of the foot
+        place(out, thump(80, 0.03, 0.45), 0)
+        place(out, _grains(r, n_of(0.18), 70, 1500, 8000, amp=0.35), 0)
+        place(out, band(r.standard_normal(n_of(0.18)), 600, 4000) * env_bell(n_of(0.18), 0.3, 0.3) * 0.2, 0)
+    elif surface == "sand":  # sand: a muffled shuffle with no click
+        m = n_of(0.2)
+        place(out, band(r.standard_normal(m), 250, 2500) * env_bell(m, 0.3, 0.32) * 0.5, 0)
+        place(out, thump(70, 0.04, 0.3), 0)
+    elif surface == "snow":  # snow: a tight squeaky crunch as it packs down
+        place(out, _grains(r, n_of(0.2), 140, 1000, 6000, dur_s=0.003, amp=0.45), 0)
+        place(out, thump(75, 0.03, 0.35), 0)
+    elif surface == "wet":  # wet ground: the heel slaps a puddle and drops fly
+        m = n_of(0.12)
+        place(out, thump(90, 0.02, 0.7), 0)
+        place(out, band(r.standard_normal(m), 900, 7000) * env_exp(m, 0.001, 0.03) * 0.7, 0)
+        place(out, _grains(r, n_of(0.22), 18, 2500, 9000, dur_s=0.006, amp=0.4), n_of(0.02))
+    else:
+        raise KeyError(f"unknown surface '{surface}'")
+    del t
+    return fade(out, 0.0005, 0.03)
+
+
 SFX = {name[4:]: fn for name, fn in list(globals().items()) if name.startswith("sfx_") and callable(fn)}
+for _surf in STEP_SURFACES:
+    for _v in range(4):
+        SFX[f"step_{_surf}_{_v}"] = (lambda s=_surf, v=_v: step_sound(s, v))
 
 SFX_INFO = {
     "pencil_scribble": "pencil scribble (draw-on)", "pen_write": "light pen writing", "ding_soft": "soft bell ding",
@@ -369,6 +441,7 @@ SFX_INFO = {
     "sting_soft": "low dissonant swell", "cloth_rustle": "cloth rustle", "low_whoosh": "low whoosh", "ui_blip": "UI blip",
     "clock_tick": "clock ticks", "tv_static": "TV static", "lock_click": "lock click", "thunder": "thunder crack and rumble",
 }
+SFX_INFO.update({f"step_{s}_{v}": f"one footstep on {s}" for s in STEP_SURFACES for v in range(4)})
 
 
 @lru_cache(maxsize=64)

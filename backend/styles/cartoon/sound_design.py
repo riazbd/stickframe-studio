@@ -99,7 +99,53 @@ ACTION_SFX_BRIGHT = {
 }
 
 
-def plan(scene: dict) -> list[dict]:
+# What is underfoot, by place; weather on the ground outdoors wins.
+SURFACE = {"room": "wood", "bedroom": "soft", "classroom": "wood", "kitchen": "tile", "lab": "tile", "store": "tile",
+           "hallway": "tile", "office": "soft", "elevator": "tile", "space": "tile", "blank": "soft",
+           "street": "hard", "city": "hard", "alley": "hard", "road": "hard", "rooftop": "hard", "parking": "hard",
+           "basement": "hard", "stairwell": "hard", "forest": "grass", "field": "grass", "beach": "sand"}
+OUTDOORS = {"street", "city", "alley", "road", "rooftop", "parking", "forest", "field", "beach"}
+STEP_DB = {("walk", True): -27.0, ("walk", False): -25.0, ("run", True): -22.0, ("run", False): -21.0}
+
+
+def surface_for(bg: dict | None) -> str:
+    bg = bg or {}
+    tmpl = bg.get("template", "blank")
+    wx = bg.get("weather")
+    if tmpl in OUTDOORS and wx in ("rain", "drizzle", "storm"):
+        return "wet"
+    if tmpl in OUTDOORS and wx == "snow":
+        return "snow"
+    words = f" {str(bg.get('location') or '').lower()} "
+    if any(k in words for k in ("carpet", "bedroom", "hotel room", "living room")):
+        return "soft"
+    if any(k in words for k in ("gravel", "path", "park", "garden", "lawn", "trail")) and tmpl in OUTDOORS:
+        return "grass"
+    return SURFACE.get(tmpl, "hard")
+
+
+def footsteps(scene: dict, fmt: str = "long") -> list[dict]:
+    """One cue per foot landing for every walk and run in the scene, on the surface underfoot. Feet that land within
+    a few frames of each other (two people in step) share one sound."""
+    from ...animation.scene_runtime import footstep_times
+    from ..registry import get_style
+    bright = scene_look(scene.get("background")) == "bright"
+    surf = surface_for(scene.get("background"))
+    evs = {(e.get("target"), round(float(e.get("start", 0)), 2)): e.get("id") for e in scene.get("animation_events", [])
+           if e.get("action") in ("walk_to", "run_to")}
+    out, last = [], -1.0
+    for i, st in enumerate(footstep_times(scene, get_style("CARTOON"), fmt)):
+        if st["t"] - last < 0.07:
+            continue
+        last = st["t"]
+        vol = STEP_DB[(st["kind"], bright)] - (1.5 if i % 2 else 0.0)  # the two feet never land quite alike
+        out.append({"sfx": f"step_{surf}_{(i * 3 + len(st['ref'])) % 4}", "at": round(st["t"], 3), "volume_db": vol,
+                    "event_id": evs.get((st["ref"], round(st["t0"], 2))), "reason": f"{st['ref']} {st['kind']}s on {surf}",
+                    "auto": True, "footstep": True})
+    return out
+
+
+def plan(scene: dict, fmt: str = "long") -> list[dict]:
     bright = scene_look(scene.get("background")) == "bright"
     table = ACTION_SFX_BRIGHT if bright else ACTION_SFX
     cues = []
@@ -124,6 +170,8 @@ def plan(scene: dict) -> list[dict]:
                 continue
         if (ev.get("intent") or "").startswith("auto:") and a in ("expression", "look", "turn", "freeze"):
             continue  # silent acting beats keep the soundscape sparse
+        if a in ("walk_to", "run_to"):
+            continue  # footsteps are placed one by one below, on the landings
         if a in table:
             sfx, vol = table[a]
             cues.append({"sfx": sfx, "at": float(ev.get("start", 0)), "volume_db": vol, "event_id": ev.get("id"),
@@ -142,4 +190,8 @@ def plan(scene: dict) -> list[dict]:
         if c["at"] - last >= 0.9:
             out.append(c)
             last = c["at"]
-    return out
+    try:
+        out += footsteps(scene, fmt)
+    except Exception:  # noqa: BLE001 - a scene the runtime cannot read keeps its other sounds
+        pass
+    return sorted(out, key=lambda c: c["at"])

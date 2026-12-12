@@ -10,6 +10,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable
 
+import numpy as np
+
 from . import easing
 from .easing import get_ease, lerp, smoothstep
 from .keyframes import Track, TrackSet
@@ -1190,6 +1192,43 @@ def impact_times(scene: dict, style) -> dict[str, float]:
     except Exception:
         return {}
     return dict(rt.impacts)
+
+
+def footstep_times(scene: dict, style, fmt: str = "long") -> list[dict]:
+    """When each foot of each walking or running character lands (scene time), read from the same planted-feet gait
+    the drawing uses: a foot comes down every stride of body travel, and the trailing foot settles when the walk ends.
+    Returns [{"t", "ref", "kind": "walk"|"run", "t0"}] sorted by time."""
+    w, h = (1920, 1080) if fmt == "long" else (1080, 1920)
+    try:
+        rt = SceneRuntime(scene, style, fmt, w, h, 30, 0.0)
+    except Exception:
+        return []
+    gait = style.gait()
+    out = []
+    for ref, ch in rt.chars.items():
+        for ov in ch.overlays:
+            if ov.kind not in ("walk", "run") or ov.t1 - ov.t0 < 0.2:
+                continue
+            g = gait[ov.kind]
+            x0 = ch.tr.track("x").value_at(ov.t0)
+            travel = abs(ch.tr.track("x").value_at(ov.t1) - x0)
+            times = []
+            if travel < 1.0:  # walking on the spot: a foot comes down each half cycle
+                per = math.pi / (5.0 if ov.kind == "walk" else 8.5)
+                times = [float(t) for t in np.arange(ov.t0 + per, ov.t1 - 0.05, per)]
+            else:
+                k_last = 0
+                for t in np.arange(ov.t0, ov.t1 + 1e-6, 1 / 240):
+                    smp = ch.tr.sample(float(t))
+                    stride = g["stride"] * ch.props.height * smp["scale"]
+                    k = int(abs(smp["x"] - x0) / max(1.0, stride))
+                    if k > k_last:
+                        times.append(float(t))
+                        k_last = k
+                if not times or times[-1] < ov.t1 - 0.2:
+                    times.append(ov.t1 - 0.05)  # the trailing foot comes down beside the other as the walk ends
+            out += [{"t": round(t, 3), "ref": ref, "kind": ov.kind, "t0": ov.t0} for t in times]
+    return sorted(out, key=lambda e: e["t"])
 
 
 def flutters(prop_id: str) -> bool:
