@@ -23,7 +23,9 @@ PROMPT = ("This picture must be an empty background set for an animation. Look c
           '{"person": true or false (any human, humanoid figure, face, hand, mannequin or animal), '
           '"text": true or false (any readable letters, words or numbers), '
           '"floor_blocked": true or false (a bed, sofa, table, counter or other big furniture fills the front of the '
-          'floor along the bottom of the picture, so a person standing at the front would stand on it)}')
+          'floor along the bottom of the picture, so a person standing at the front would stand on it), '
+          '"no_place": true or false (no readable place: a close-up of boards, a wall, ground or a texture fills the '
+          'picture, with no far side, no horizon and nothing to show where it is)}')
 
 _client_factory = None  # tests replace this
 
@@ -66,7 +68,8 @@ def _parse(text: str) -> dict | None:
         return None
     if not isinstance(d, dict) or not isinstance(d.get("person"), bool) or not isinstance(d.get("text"), bool):
         return None
-    return {"person": d["person"], "text": d["text"], "floor_blocked": d.get("floor_blocked") is True}
+    return {"person": d["person"], "text": d["text"], "floor_blocked": d.get("floor_blocked") is True,
+            "no_place": d.get("no_place") is True}
 
 
 def check(img: Image.Image) -> dict | None:
@@ -100,6 +103,8 @@ def acceptable(img: Image.Image) -> tuple[bool, str]:
         return True, "unchecked"
     # 2026-12-12: rooms painted with the bed across the front left people standing on the blanket
     bad = [k for k in ("person", "text") if r[k]] + (["furniture across the front floor"] if r.get("floor_blocked") else [])
+    if r.get("no_place"):  # 2026-12-12: two campfire scenes were bare wooden boards, the person floating on them
+        bad.append("no readable place, only a surface")
     return (not bad), ("clean" if not bad else "has " + " and ".join(bad))
 
 

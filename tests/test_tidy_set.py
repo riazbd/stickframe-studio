@@ -55,3 +55,15 @@ def test_a_place_name_beats_the_stock_room_and_the_story_world_carries():
     assert "the words that matter most: cabin, hearth" in p
     q = kit.prompt("kitchen", "the kitchen", "night", "tense", True, world=["cabin", "snowy"])
     assert "same story world: cabin snowy" in q
+
+
+def test_a_campfire_is_never_drawn_through_the_person():
+    sc = {"characters": [{"ref": "rowan", "x": 0.45, "pose": "stand", "facing": "right", "visible": True}],
+          "props": [_p("p1", "campfire", 0.47)]}
+    tidy_set(sc)
+    assert abs(sc["props"][0]["x"] - 0.45) >= 0.13
+
+
+def test_a_board_close_up_is_repainted():
+    from backend.painting import picture_check as pc
+    assert pc._parse('{"person": false, "text": false, "no_place": true}')["no_place"] is True

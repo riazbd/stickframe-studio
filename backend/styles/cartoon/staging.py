@@ -104,6 +104,7 @@ SIT_POSES = {"sit", "sitting", "lying"}
 FLYING = {"paper_plane"}         # never lies on the floor: in a hand or gone
 EMPTY_KEEP = {"sign", "shadow_figure", "footprints", "tv"}  # a scene with nobody in it keeps only what tells the story
 PROP_GAP = 0.14                  # two floor props closer than this share one spot
+PERSON_CLEAR = 0.13              # a floor prop closer than this to a person's x is drawn through the body
 
 
 def tidy_set(scene: dict) -> list[str]:
@@ -143,6 +144,22 @@ def tidy_set(scene: dict) -> list[str]:
         notes.append("dropped " + ", ".join(sorted(str(q.get("prop_id")) for q in props if q.get("ref") in drop)))
         scene["props"] = [q for q in props if q.get("ref") not in drop]
         scene["animation_events"] = [e for e in scene.get("animation_events", []) or [] if e.get("target") not in drop]
+    # frames 2026-12-12: a campfire drawn on the spot where the person stood, flames through the legs. A floor prop
+    # (not a seat or a bed, which belong under the body) moves beside the nearest person.
+    for q in scene.get("props", []) or []:
+        if q.get("held_by") or q.get("y") is not None or q.get("prop_id") in SYMBOLS or q.get("prop_id") in SEATS \
+                or q.get("prop_id") == "bed" or q.get("layer", "main") != "main" or not cast:
+            continue
+        qx = float(q.get("x", 0.5) or 0.5)
+        c = min(cast, key=lambda c: abs(float(c.get("x", 0.5) or 0.5) - qx))
+        cx = float(c.get("x", 0.5) or 0.5)
+        if abs(cx - qx) < PERSON_CLEAR:
+            ahead = 1.0 if c.get("facing", "right") != "left" else -1.0
+            nx = cx + ahead * PERSON_CLEAR * 1.4
+            if not 0.12 <= nx <= 0.88:
+                nx = cx - ahead * PERSON_CLEAR * 1.4
+            q["x"] = round(min(0.88, max(0.12, nx)), 3)
+            notes.append(f"{q.get('prop_id')} moved off {c.get('ref')}")
     # props stacked on one spot: spread them apart, away from the people
     floor = sorted((q for q in scene.get("props", []) if not q.get("held_by") and q.get("y") is None
                     and q.get("prop_id") not in SYMBOLS and q.get("layer", "main") == "main"),
