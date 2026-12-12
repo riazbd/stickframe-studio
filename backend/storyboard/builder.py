@@ -553,6 +553,64 @@ def weather_beats(scenes: list[dict], narration: dict[str, str]) -> list[str]:
     return notes
 
 
+FEELINGS = (  # strongest first: the first feeling a sentence names is the face it gets
+    ("shocked", r"shock\w*|stunned|gasp\w*|can.?t believe|jaw.?drop\w*|froze|horrif\w*"),
+    ("afraid", r"scar(?:ed|y)|afraid|terrif\w*|fear\w*|panic\w*|dread\w*|creep\w*"),
+    ("angry", r"angry|anger|furious|rage|mad at|annoy\w*|hate[sd]?|livid"),
+    ("sad", r"sad|cr(?:y|ied|ies|ying)|tears?|lonely|grief|regret\w*|heartbr\w*|miss(?:es|ed)? (?:him|her|them|you|home)"),
+    ("relieved", r"relie(?:f|ved)|phew|finally safe|safe at last|thank god"),
+    ("happy", r"happ(?:y|ier|iest)|joy\w*|smil\w*|laugh\w*|excit\w*|wonderful|love[sd]?|grin\w*|delight\w*"),
+    ("surprised", r"surpris\w*|wow|unexpected\w*|turns out|out of nowhere|suddenly"),
+    ("worried", r"worr\w*|anxi\w*|nervous\w*|uneasy|stress\w*|uh.?oh"),
+    ("embarrassed", r"embarrass\w*|awkward\w*|blush\w*|ashamed|cringe\w*"),
+    ("exhausted", r"tired|exhaust\w*|sleepy|drained|worn out|yawn\w*"),
+    ("determined", r"decid\w*|determin\w*|refus\w*|no matter what|focus\w*|won.?t give up|fight\w*"),
+    ("smug", r"clever|outsmart\w*|knew it|told you so|trick(?:ed)?"),
+    ("confused", r"confus\w*|puzzl\w*|strange|weird|doesn.?t make sense|baffl\w*"),
+    ("curious", r"curious|wonder\w*|secret\w*|discover\w*|what if|mystery|interesting"),
+)
+FEELING_RX = [(k, re.compile(r"\b(?:" + rx + r")\b", re.I)) for k, rx in FEELINGS]
+SENTENCE_RX = re.compile(r"[^.!?]+[.!?]*")
+
+
+def feeling_of(sentence: str) -> str | None:
+    for kind, rx in FEELING_RX:
+        if rx.search(sentence):
+            return kind
+    if sentence.strip().endswith("?"):
+        return "curious"
+    return None
+
+
+def expression_beats(scenes: list[dict], narration: dict[str, str], known: set[str]) -> list[str]:
+    """The lead's face follows the words: each sentence that names a feeling turns the face to it as that sentence is
+    spoken (timed by its place in the scene's text), and the face eases from one feeling to the next instead of
+    holding one look for the whole scene. A scene whose storyboard already times its own expressions is left alone."""
+    notes = []
+    for sc in scenes:
+        evs = sc.setdefault("animation_events", [])
+        if any(e.get("action") == "expression" for e in evs):
+            continue
+        lead = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
+        text = " ".join(narration.get(i, "") for i in sc.get("narration_segment_ids") or []).strip()
+        if lead is None or not text:
+            continue
+        dur = float(sc.get("duration") or 4.0)
+        cur = lead.get("expression", "neutral")
+        pos, total = 0, max(1, len(text))
+        for m in SENTENCE_RX.finditer(text):
+            sent = m.group(0)
+            start = m.start() / total * dur
+            feel = feeling_of(sent)
+            if feel and feel != cur and (not known or feel in known) and start < dur - 0.6:
+                t = round(max(0.15, start + 0.2), 2)
+                evs.append({"id": f"{sc.get('scene_id', 's')}_face{len(notes)}", "action": "expression", "target": lead["ref"],
+                            "start": t, "duration": 0.45, "params": {"expression": feel}, "intent": "rule: the face follows the words"})
+                notes.append(f"{sc.get('scene_id')}@{t}: {feel}")
+                cur = feel
+    return notes
+
+
 WALL_PROPS = {"window", "clock", "calendar"}  # centre-anchored; the mirror stands on the floor
 WALL_LIFT = 0.26  # a wall prop's centre sits this far above the ground line: at head height
 
@@ -1329,6 +1387,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         atmosphere_beats(scenes, narration)
     if narration and getattr(st.traits, "weather", True):
         weather_beats(scenes, narration)
+    if narration:
+        expression_beats(scenes, narration, set(st.expressions()) if hasattr(st, "expressions") else set())
     prev_pose = None
     for i, sc in enumerate(scenes):
         if fmt == "short":

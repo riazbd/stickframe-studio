@@ -237,6 +237,18 @@ class CharActor:
         if bp < 0.12 and face.eye_open > 0.3:
             face = _face_blend(face, FaceState(**{**face.__dict__, "eye_open": 0.05}), 1 - abs(bp - 0.06) / 0.06)
         gx, gy = s["gaze_x"], s["gaze_y"]
+        if abs(gx) < 1e-3 and abs(gy) < 1e-3:
+            # eyes are never frozen: small quick glances (saccades) every second or two, held between, the way a
+            # person's eyes keep checking the room; smaller while they talk
+            sdx, sdy = _saccade(self.seed, t, 0.5 if talk > 0 else 1.0)
+            face = FaceState(**{**face.__dict__, "pupil_dx": max(-1, min(1, face.pupil_dx + sdx)),
+                                "pupil_dy": max(-1, min(1, face.pupil_dy + sdy))})
+        if talk > 0 and rt.speech_env is not None:
+            # stressed words lift the brows and nod the head a touch
+            e = max(0.0, (rt.speech_env(rt.scene_start + t) - 0.55) / 0.45) * min(1.0, talk)
+            if e > 0:
+                face = FaceState(**{**face.__dict__, "brow_y": face.brow_y + 0.14 * e})
+                pose["head"] = pose.get("head", 0) + 2.2 * e
         if abs(gx) > 1e-3 or abs(gy) > 1e-3:
             face = FaceState(**{**face.__dict__, "pupil_dx": max(-1, min(1, face.pupil_dx + gx)), "pupil_dy": max(-1, min(1, face.pupil_dy + gy))})
         pose["lift"] = pose.get("lift", 0) + s["lift"]
@@ -253,6 +265,29 @@ class CharActor:
                         ik[limb] = (target(t), w)
         return CharacterState(self.ref, self.cid, x, y, s["scale"], facing, pose, face, s["opacity"], ik,
                               True, talk_amt, self.layer, mouth_shape=mouth_shape, steps=walk_steps)
+
+
+def _saccade(seed: int, t: float, amp: float = 1.0) -> tuple[float, float]:
+    """Where the eyes glance at time t: hold, then a 70 ms jump to the next spot. Deterministic per character."""
+    def spot(k: int) -> tuple[float, float, float]:
+        h = math.sin(k * 12.9898 + seed * 0.731) * 43758.5453
+        a = h - math.floor(h)
+        h2 = math.sin(k * 78.233 + seed * 0.117) * 24634.6345
+        b = h2 - math.floor(h2)
+        dur = 0.9 + 1.8 * ((a * 7.31) % 1.0)
+        home = (k % 3) == 0  # every third glance returns to centre
+        return (0.0 if home else (a - 0.5) * 0.44), (0.0 if home else (b - 0.5) * 0.2), dur
+
+    # walk the glance chain from a fixed start (cheap: a few steps per scene second)
+    k, t0 = 0, -((seed % 97) / 97.0) * 2.0
+    prev = (0.0, 0.0)
+    while True:
+        dx, dy, dur = spot(k)
+        if t < t0 + dur:
+            u = min(1.0, (t - t0) / 0.07)
+            u = u * u * (3 - 2 * u)
+            return (prev[0] + (dx - prev[0]) * u) * amp, (prev[1] + (dy - prev[1]) * u) * amp
+        prev, t0, k = (dx, dy), t0 + dur, k + 1
 
 
 class PropActor:

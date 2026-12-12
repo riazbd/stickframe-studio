@@ -106,3 +106,19 @@ def test_walking_feet_stay_planted_and_bones_keep_their_length():
                     planted += 1
         prev = (c.steps, dict(j))
     assert planted > 15
+
+
+def test_the_face_follows_the_words_and_the_eyes_glance_around():
+    from backend.storyboard.builder import expression_beats
+    from backend.animation.scene_runtime import _saccade
+    sc = {"scene_id": "f", "duration": 9.0, "narration_segment_ids": ["1"],
+          "characters": [{"ref": "a", "character_id": "b1_pip", "expression": "neutral"}], "animation_events": []}
+    narr = {"1": "Mia opened the box. She was terrified of what was inside. Then she laughed, it was only a cat. Why was it there?"}
+    expression_beats([sc], narr, {"afraid", "happy", "curious", "neutral"})
+    faces = [(e["start"], e["params"]["expression"]) for e in sc["animation_events"]]
+    assert [f for _, f in faces] == ["afraid", "happy", "curious"]
+    assert faces == sorted(faces)
+    spots = {tuple(round(v, 3) for v in _saccade(7, t / 10)) for t in range(0, 100)}
+    assert len(spots) > 3  # the eyes move...
+    assert all(abs(dx) <= 0.23 and abs(dy) <= 0.11 for dx, dy in spots)  # ...by small glances
+    assert _saccade(7, 3.3) == _saccade(7, 3.3)
