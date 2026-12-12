@@ -37,3 +37,10 @@ def test_two_people_never_start_one_inside_the_other():
     hug = {"characters": [{"ref": "a", "x": 0.5}, {"ref": "b", "x": 0.53}],
            "animation_events": [{"target": "a", "action": "embrace", "params": {"with": "b"}}]}
     assert not staging.space_people(hug)
+
+
+def test_a_held_map_is_kept_off_the_face_too():
+    scene = {"characters": [{"ref": "a", "pose": "cower"}],
+             "props": [{"ref": "m", "prop_id": "map", "scale": 1.0, "held_by": "a.f"}], "animation_events": []}
+    staging.stage_holding(scene)
+    assert scene["characters"][0]["pose"] == "hold" and scene["props"][0]["scale"] == 1.0

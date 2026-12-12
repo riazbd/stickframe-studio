@@ -264,14 +264,17 @@ def stage_holding(scene: dict) -> bool:
     holders: set[str] = set()
     for p in scene.get("props", []) or []:
         pdef = PROPS.get(p.get("prop_id") or "")
+        if p.get("held_by"):
+            holders.add(str(p["held_by"]).split(".")[0])  # anything held, a big map too, stays off the face
         if not pdef or not pdef.handheld or max(pdef.size) > HAND_SIZE_U:
             continue
         s = float(p.get("scale", 1.0) or 1.0)
         if s > HAND_SCALE_MAX:
             p["scale"] = HAND_SCALE_MAX
             changed = True
-        if p.get("held_by"):
-            holders.add(str(p["held_by"]).split(".")[0])
+    for e in scene.get("animation_events", []) or []:
+        if e.get("action") in ("pick_up", "hold"):
+            holders.add(str(e.get("target") or ""))
     for c in scene.get("characters", []) or []:
         if c.get("ref") in holders and c.get("pose") in FACE_HANDS:
             c["pose"] = "hold"
