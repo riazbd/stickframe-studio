@@ -31,7 +31,7 @@ VISUAL_RULES = {
 TRAITS = StyleTraits(
     engine="code",
     look={"paper": "#17181a", "ink": "#f3ead8", "accent": "#f0b54a"},
-    char_height=(560.0, 450.0),
+    char_height=(660.0, 480.0),  # = character_system.BASE_HEIGHT
     lit=True,
     default_time_of_day="night",
     preview_background="room",

@@ -6,12 +6,16 @@ MAX_SHOT = 3.0
 ALLOWED_MOVES = ["static", "push_in", "pull_out", "drift", "shake", "pan_left", "pan_right"]
 FRAMINGS = {"wide": 1.0, "medium": 1.28, "close": 1.6, "insert": 1.75}
 MARGIN = 0.07     # keep framed subjects this far (in frame fractions) from the frame edge
-# Per format: ground line, head-centre height above the ground for a scale-1 character
-# (rig: shin+thigh+spine+neck+head_r = 0.828 of the body height; body 560 px of 1920 / 450 px of 1080),
-# and the lowest/highest the head centre may sit on screen so captions never cross the face.
+# Per format: ground line, head-centre height above the ground for a scale-1 character (rig: shin+thigh+spine+neck+
+# head_r of the body height, times the body height over the frame height), and the lowest/highest the head centre may
+# sit on screen so captions never cross the face.
+from .character_system import BASE_HEIGHT as _BH, proportions as _prop
+
+_P = _prop("b4_rowan", "short")
+_HEAD = _P.shin + _P.thigh + _P.spine + _P.neck + _P.head_r
 GEOMETRY = {
-    "short": {"ground": 0.70, "head": 0.828 * 560 / 1920, "head_min": 0.27, "head_max": 0.62},
-    "long": {"ground": 0.82, "head": 0.828 * 450 / 1080, "head_min": 0.14, "head_max": 0.72},
+    "short": {"ground": 0.70, "head": _HEAD * _BH["short"] / 1920, "head_min": 0.27, "head_max": 0.62},
+    "long": {"ground": 0.82, "head": _HEAD * _BH["long"] / 1080, "head_min": 0.14, "head_max": 0.72},
 }
 GROUND = GEOMETRY["short"]["ground"]
 
