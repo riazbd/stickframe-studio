@@ -2,6 +2,8 @@
 painted, and on-screen text never repeats the spoken words that the captions already show."""
 import re
 
+import pytest
+
 from backend.storyboard import builder
 from backend.styles.registry import get_style
 
@@ -87,3 +89,19 @@ def test_model_slips_no_longer_throw_away_the_ai_storyboard():
         sc.setdefault("animation_events", []).append({"id": "tl", "action": "text_reveal", "target": "t_long", "start": 0.2, "duration": 0.5})
         out = finish(sb, style, "short")["storyboard"]
         assert not any(e.get("target") == "t_long" for e in out["scenes"][0]["animation_events"])
+
+
+@pytest.mark.parametrize("style", ["B1", "B4", "B9"])
+def test_second_beat_only_adds_real_actions(style):
+    # live: second_beat picked "determined" (a pose, not an action) for angry/proud leads, so validate() failed and
+    # every AI storyboard fell back to the rule-based template
+    from backend.storyboard.builder import BEAT_POSES, build_rule_based, finish
+    from backend.storyboard.schema import ACTIONS
+    from tests.scripts import SCRIPTS
+    sb = build_rule_based(SCRIPTS["phone"], style, "short")["storyboard"]
+    for k, expr in enumerate(BEAT_POSES):
+        for sc in sb["scenes"]:
+            for c in sc.get("characters", []):
+                c["expression"] = expr
+        out = finish(sb, style, "short", "", "")["storyboard"]  # validate() raises on an unknown action
+        assert all(e["action"] in ACTIONS for sc in out["scenes"] for e in sc["animation_events"]), expr

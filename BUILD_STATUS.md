@@ -447,3 +447,11 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 ### Daily limits reset on the owner's request (2026-12-11 20:17 UTC, Claude Duet)
 - `playbook.LIMITS_RESET_AT`: attempts and good videos made before it don't count toward the 12-attempt / 6-good
   daily caps. The caps themselves are unchanged; publishing still uses the fixed slots. Revert this commit to undo.
+
+### AI storyboards were all failing again: second_beat added a non-action (2026-12-12, Claude Duet)
+- Since 70811f3 (12-11 ~19:45 UTC) `second_beat` could pick "determined", which is a pose but not a storyboard action.
+  validate() then failed ("animation_events.N.action"), so every AI storyboard fell back to the rule-based template:
+  6 of 6 live videos looked the same (owner: "same coin drawing every place ... same template in all shorts").
+- second_beat now only uses poses that are also ACTIONS, and `prune_dangling_events` drops any event with an unknown
+  action before validate(), so a rule like this can't sink a storyboard again.
+- Test `test_second_beat_only_adds_real_actions` (B1, B4, B9; fails without the fix). Fast 127 passed.

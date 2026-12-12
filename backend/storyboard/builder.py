@@ -106,10 +106,11 @@ def nearest_transition(name) -> str:
 
 
 def prune_dangling_events(scene: dict) -> int:
-    """Drop events whose target left the scene (a text removed by layout, a prop dropped). Returns how many."""
+    """Drop events whose target left the scene (a text removed by layout, a prop dropped), or whose action no style
+    rule should have added. Returns how many."""
     refs = {x.get("ref") for k in ("characters", "props", "texts", "lights") for x in scene.get(k, []) or []}
     evs = scene.get("animation_events", []) or []
-    keep = [e for e in evs if e.get("target", "") in refs | {"camera", "scene", ""}]
+    keep = [e for e in evs if e.get("target", "") in refs | {"camera", "scene", ""} and e.get("action") in ACTIONS]
     scene["animation_events"] = keep
     return len(evs) - len(keep)
 
@@ -480,7 +481,10 @@ def second_beat(scene: dict, poses: set | None, index: int = 0) -> dict:
            for e in evs):
         return scene
     cur = lead.get("pose", "stand")
-    options = [p for p in BEAT_POSES.get(str(lead.get("expression", "neutral")), BEAT_POSES["neutral"]) if p in poses and p != cur]
+    # a pose name is only usable here if it is also a storyboard action ("determined" is a pose, not an action: it
+    # failed validation and threw away every AI storyboard with an angry or proud lead)
+    options = [p for p in BEAT_POSES.get(str(lead.get("expression", "neutral")), BEAT_POSES["neutral"])
+               if p in poses and p != cur and p in ACTIONS]
     if not options:
         return scene
     evs.append({"id": f"beat_{len(evs)}", "action": options[index % len(options)], "target": lead["ref"],
