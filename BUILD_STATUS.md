@@ -492,3 +492,10 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   hallway outside it -> the living room). A line that names its own place keeps it. Two places from 4 scenes, three
   from 6. Painting cost: one cold start per batch, a few extra seconds per place, still under the Modal guard.
 - Frames checked (procedural). RENDERER_VERSION 1.0.19. Test `test_one_room_videos_move_to_neighbouring_places`.
+
+### B4 figure: a neck, and messy hair as one cap (2026-12-12, Claude Duet)
+- Owner: "Stickman figures looking weird". Up close the B4 head floated above the body (the rig's neck segment was never
+  drawn) and "messy" hair was four separate spikes that read as horns.
+- `character_system.draw` inks chest -> head centre before the head (the head covers the inner part), and messy hair is
+  one cap with a ragged fringe that dips toward the side the face looks to.
+- Frames checked (bedroom close and kitchen wide). RENDERER_VERSION 1.0.20. Fast 135, slow 2 passed.

@@ -179,6 +179,8 @@ def draw(cv: Canvas, st: CharacterState, fmt: str, light_dir: float = -1.0) -> N
 
     hx, hy = j["head"]
     r = prop.head_r * H
+    # the neck: without it the head floated above the body as a separate ball (owner: "figures looking weird")
+    cv.ink([j["chest"], (hx, hy)], LIMB, lw * 1.05, opacity=op, taper=0.0)
     head = sketch.ellipse_pts(hx, hy, r, r, 44)
     cv.polygon(head, fill=HEAD_WHITE, opacity=op)
     # restrained cel-shade crescent on the side away from the key light
@@ -198,12 +200,20 @@ def _headwear(cv: Canvas, b: dict, hx, hy, r, f, H, op):
     col = b.get("hair_color", "#2b2420")
     lw = H * HEAD_LINE * 0.9
     if hair == "messy":
-        clumps = [(-0.55, -0.78, 0.34), (-0.15, -0.95, 0.36), (0.25, -0.9, 0.34), (0.6, -0.68, 0.28)]
-        for i, (dx, dy, s) in enumerate(clumps):
-            cx, cy = hx + (dx - f * 0.12) * r, hy + dy * r
-            pts = [(cx - s * r, cy + s * r * 0.4), (cx - s * r * 0.3, cy - s * r * 0.9), (cx + s * r * 0.2, cy - s * r * 0.5),
-                   (cx + s * r * 0.8, cy - s * r * 0.8), (cx + s * r, cy + s * r * 0.5)]
-            cv.polygon(sketch.quad(pts[0], pts[1], pts[2], 4) + sketch.quad(pts[2], pts[3], pts[4], 4), fill=col, stroke=CONTOUR, width=lw * 0.7, opacity=op)
+        # one hair cap with a ragged fringe (four separate spikes read as a crown of horns)
+        ox = hx - f * r * 0.06
+        outer = sketch.arc(ox, hy - r * 0.02, r * 1.05, r * 1.05, 198, 342, 26)
+        x0, y0 = outer[-1]
+        x1, y1 = outer[0]
+        fringe = []
+        n = 7
+        for i in range(1, n):
+            u = i / n
+            x = x0 + (x1 - x0) * u
+            low = 0.28 + 0.2 * (u if f < 0 else 1 - u)  # the fringe dips toward the side the face looks to
+            y = hy - r * (low if i % 2 else low + 0.22)
+            fringe.append((x, y))
+        cv.polygon(outer + fringe, fill=col, stroke=CONTOUR, width=lw * 0.7, opacity=op)
     elif hair == "bob":
         outer = sketch.arc(hx, hy - r * 0.04, r * 1.12, r * 1.12, 160, 380, 26)
         inner = sketch.arc(hx + f * r * 0.15, hy + r * 0.1, r * 0.85, r * 0.75, 380, 160, 20)

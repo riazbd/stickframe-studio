@@ -28,7 +28,7 @@ from . import encoder
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.19"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
+RENDERER_VERSION = "1.0.20"  # bump whenever drawing output changes: invalidates scene checkpoints and preview caches
 OPENING_SECONDS = 20.0
 
 
