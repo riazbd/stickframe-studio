@@ -65,6 +65,14 @@ NICHES = [
      "queries": ["money explained shorts", "economics explained simply", "how money works shorts"]},
 ]
 
+# Each niche is one named, numbered series, so a viewer who likes one video finds the next ("Rules of the Night #4").
+# The CTA is the series' own follow line (at most 5 words, rule 8).
+SERIES = {
+    "psych": {"name": "Brain Glitches", "cta": "Follow for more brain glitches."},
+    "rules": {"name": "Rules of the Night", "cta": "Follow for tomorrow night's rule."},
+    "money": {"name": "Money on the Whiteboard", "cta": "Follow for more money basics."},
+}
+
 # Owner's decision (2026-12-11): English only; audience mainly the US, then UK and worldwide.
 AUDIENCE_RULES = ("AUDIENCE: English only. Viewers are mainly in the United States (then the UK and worldwide). "
                   "Use American English spelling, US everyday settings, dollars, miles, US school/work/holiday references. "

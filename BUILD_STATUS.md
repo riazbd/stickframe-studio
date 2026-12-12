@@ -499,3 +499,5 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
 - `character_system.draw` inks chest -> head centre before the head (the head covers the inner part), and messy hair is
   one cap with a ragged fringe that dips toward the side the face looks to.
 - Frames checked (bedroom close and kitchen wide). RENDERER_VERSION 1.0.20. Fast 135, slow 2 passed.
+
+- Agency: every niche is now a named, numbered series (Brain Glitches, Rules of the Night, Money on the Whiteboard). The script brief knows the episode number and the one closing line to use, and each upload's description opens with "<series> #N" plus a series hashtag. Rejected and failed videos don't use up a number.

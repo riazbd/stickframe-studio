@@ -325,3 +325,20 @@ def test_hook_question_is_whole_on_the_first_frame(style):
     assert hook["start"] == 0.0 and (hook["predrawn"] or hook["reveal"] == "none")
     pay = next(t for t in sb["scenes"][0]["texts"] if t["ref"] == "open_payoff")
     assert pay["reveal"] != "none" and not pay["predrawn"]  # the answer still writes on
+
+
+def test_each_niche_is_a_numbered_series(agency):
+    db, playbook, strategist, _ = agency
+    from agency import packaging
+    now = time.time()
+    for i, st in enumerate(("published", "scheduled", "rejected", "failed")):
+        db.execute("INSERT INTO videos (id,niche,status,created_at,updated_at,attempts) VALUES (?,?,?,?,?,1)",
+                   (f"v{i}", "rules", st, now, now))
+    s = strategist.series_for("rules")
+    assert s["name"] == "Rules of the Night" and s["episode"] == 3  # rejected and failed videos don't count
+    assert len(s["cta"].rstrip(".").split()) <= 5
+    notes = strategist.notes_for(next(n for n in strategist.niches() if n["id"] == "rules"))
+    assert "episode 3" in notes and s["cta"] in notes
+    out = packaging.build(lambda p, n: {"title": "The knock rule", "description": "Never open the door after 3 AM, here is why."},
+                          {"name": "Rules", "pillar": "Survival rules"}, {"title": "T"}, {"segments": []}, [], {}, series=s)
+    assert out["description"].startswith("Rules of the Night #3\n") and "#RulesoftheNight" in out["description"]

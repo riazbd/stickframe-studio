@@ -144,7 +144,8 @@ def produce_one(f: Factory) -> dict | None:
         db.update_video(vid, status="failed", error=str(e)[:1000])
         db.log("produce", f"{vid} failed: {str(e)[:300]}")
         return None
-    meta = packaging.build(f.ask_json, niche, out["idea"], out["script"], research.inspiration(niche["id"]), out["meta"])
+    meta = packaging.build(f.ask_json, niche, out["idea"], out["script"], research.inspiration(niche["id"]), out["meta"],
+                           series=strategist.series_for(niche["id"]))
     title = meta["title"]
     out["idea"]["comment"] = meta["pinned_comment"]
     db.update_video(vid, status="ready", project_id=out["project_id"], title=title, idea=out["idea"],

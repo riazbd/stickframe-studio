@@ -75,10 +75,23 @@ def pick_niche() -> dict:
     return act[-1]
 
 
+def series_for(niche_id: str) -> dict | None:
+    """The niche's series with the next episode number (finished videos so far + 1; rejected ones don't count)."""
+    base = getattr(playbook, "SERIES", {}).get(niche_id)
+    if not base:
+        return None
+    done = _count(niche_id, ("ready", "scheduled", "published"))
+    return {**base, "episode": done + 1}
+
+
 def notes_for(niche: dict) -> str:
     lessons = db.kv_get("lessons", []) or []
     hot = research.inspiration(niche["id"])
     parts = [playbook.SHORTS_RULES, playbook.AUDIENCE_RULES, f"NICHE DIRECTION: {niche['direction']}"]
+    series = series_for(niche["id"])
+    if series:
+        parts.append(f"SERIES: this is episode {series['episode']} of our series \"{series['name']}\". Each episode stands "
+                     f"alone. If the video ends on a CTA, use exactly: \"{series['cta']}\"")
     if lessons:
         parts.append("LESSONS FROM OUR OWN ANALYTICS (highest priority):\n- " + "\n- ".join(lessons[:8]))
     fixes = [f.split("] ", 1)[-1] for f in (db.kv_get("judge_fixes", []) or []) if f.startswith(f"[{niche['id']}]")]

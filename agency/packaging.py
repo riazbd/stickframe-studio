@@ -63,7 +63,8 @@ def _hashtags(items) -> list[str]:
     return out[:3]
 
 
-def build(ask_json, niche: dict, idea: dict, script_doc: dict, hot_titles: list[str], fallback: dict) -> dict:
+def build(ask_json, niche: dict, idea: dict, script_doc: dict, hot_titles: list[str], fallback: dict,
+          series: dict | None = None) -> dict:
     """Returns {title, alt_titles, description, tags, hashtags, pinned_comment, thumb_text}. Never raises."""
     script = " ".join(re.sub(r"\[[^\]]*\]", "", s.get("text", "")) for s in (script_doc.get("segments") or []))
     prompt = PROMPT.format(niche=niche.get("name", ""), pillar=niche.get("pillar", ""), audience=niche.get("audience", ""),
@@ -86,7 +87,13 @@ def build(ask_json, niche: dict, idea: dict, script_doc: dict, hot_titles: list[
         desc = (str(idea.get("premise") or idea.get("hook") or title)).strip()[:300]
     comment = re.sub(r"\s+", " ", str(d.get("pinned_comment") or "")).strip()[:120] or playbook.PINNED_COMMENTS["default"]
     thumb = re.sub(r"\s+", " ", str(d.get("thumb_text") or "")).strip()[:40]
+    head = ""
+    if series and series.get("name"):
+        head = f"{series['name']} #{int(series.get('episode') or 1)}\n"
+        tag = re.sub(r"[^A-Za-z0-9]", "", series["name"])
+        if tag.lower() not in {h.lower() for h in hashtags}:
+            hashtags = hashtags + [tag]
     tag_line = " ".join(f"#{h}" for h in hashtags + ["shorts"])
-    description = f"{desc}\n\n{tag_line}\n\nAnimated with AI assistance."
+    description = f"{head}{desc}\n\n{tag_line}\n\nAnimated with AI assistance."
     return {"title": title, "alt_titles": alts, "description": description, "tags": tags, "hashtags": hashtags,
             "pinned_comment": comment, "thumb_text": thumb, "llm": bool(d)}
