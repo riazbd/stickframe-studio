@@ -344,6 +344,38 @@ WALL_PROPS = {"window", "clock", "calendar"}  # centre-anchored; the mirror stan
 WALL_LIFT = 0.26  # a wall prop's centre sits this far above the ground line: at head height
 
 
+def cast_host(storyboard: dict, host_id: str, style_id: str) -> str | None:
+    """Give the film's lead the series host's look, so every episode of a channel stars the same figure.
+
+    The lead is the character ref seen in the most scenes (first seen wins a tie); a threat figure is never the lead.
+    If another ref already wears the host's look, the two swap looks. Returns the ref that became the host, or None."""
+    chars = get_style(style_id).characters()
+    if host_id not in chars:
+        return None
+    seen: dict[str, int] = {}
+    looks: dict[str, str] = {}
+    for sc in storyboard.get("scenes", []):
+        for c in sc.get("characters", []):
+            ref, cid = c.get("ref"), c.get("character_id")
+            if not ref or "threat" in str((chars.get(cid) or {}).get("role", "")):
+                continue
+            seen[ref] = seen.get(ref, 0) + 1
+            looks.setdefault(ref, cid)
+    if not seen:
+        return None
+    lead = max(seen, key=lambda r: seen[r])  # dicts keep insertion order: the first seen wins a tie
+    old = looks[lead]
+    if old == host_id:
+        return lead
+    for sc in storyboard.get("scenes", []):
+        for c in sc.get("characters", []):
+            if c.get("ref") == lead:
+                c["character_id"] = host_id
+            elif c.get("character_id") == host_id:
+                c["character_id"] = old
+    return lead
+
+
 def hang_wall_props(scenes: list[dict], ground_y: float) -> int:
     """A window or a clock with no height was drawn standing on the floor like a cabinet (frames 2026-12-12).
     Hang it on the wall. Returns how many were moved."""

@@ -120,7 +120,7 @@ def update_project(pid: str, changes: dict) -> dict:
             for k, v in changes["settings"].items():
                 if k in ("topic", "pillar", "audience", "language", "min_s", "max_s", "voice", "delivery", "music_profile",
                          "music_volume_db", "auto_sfx", "auto_ambience", "burn_captions", "notes", "storyboard_notes", "tts_model",
-                         "premise", "provider", "working_title"):
+                         "premise", "provider", "working_title", "host"):
                     st[k] = v
             p.settings = st
         if "archived" in changes:

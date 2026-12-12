@@ -368,3 +368,22 @@ def test_research_keeps_only_titles_on_the_niche():
     assert research.on_topic("How Money Works", {"id": "money"})
     assert not research.on_topic("The Fastest Gunman Never Draws First!", {"id": "psych"})
     assert research.on_topic("anything at all", {"id": "unknown"})
+
+
+def test_every_series_has_one_recurring_host():
+    """Channel identity: each series stars the same original figure, and the studio casts it as the lead."""
+    from agency import playbook
+    from backend.storyboard import builder
+    from backend.styles.registry import get_style
+    from tests.scripts import SCRIPTS
+
+    hosts = {n["id"]: (playbook.SERIES[n["id"]]["host"], n["style"]) for n in playbook.NICHES}
+    assert len({h for h, _ in hosts.values()}) == len(hosts)
+    for host, style in hosts.values():
+        assert host in get_style(style).characters()
+    sb = builder.build_rule_based(SCRIPTS["phone"], "B4", "short")["storyboard"]
+    sb["scenes"][0]["characters"].append({"ref": "other", "character_id": "b4_mara", "x": 0.8})
+    lead = builder.cast_host(sb, "b4_mara", "B4")
+    ids = {c["ref"]: c["character_id"] for sc in sb["scenes"] for c in sc.get("characters", [])}
+    assert ids[lead] == "b4_mara" and ids["other"] != "b4_mara"
+    assert builder.cast_host(sb, "b9_lena", "B4") is None  # a host from another style is ignored

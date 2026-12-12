@@ -69,11 +69,12 @@ NICHES = [
 ]
 
 # Each niche is one named, numbered series, so a viewer who likes one video finds the next ("Rules of the Night #4").
-# The CTA is the series' own follow line (at most 5 words, rule 8).
+# The CTA is the series' own follow line (at most 5 words, rule 8). `host` is the series' recurring lead: the same
+# original figure (a character id of the niche's style) stars in every episode, so the channel has a face.
 SERIES = {
-    "psych": {"name": "Brain Glitches", "cta": "Follow for more brain glitches."},
-    "rules": {"name": "Rules of the Night", "cta": "Follow for tomorrow night's rule."},
-    "money": {"name": "Money on the Whiteboard", "cta": "Follow for more money basics."},
+    "psych": {"name": "Brain Glitches", "cta": "Follow for more brain glitches.", "host": "b1_juno"},
+    "rules": {"name": "Rules of the Night", "cta": "Follow for tomorrow night's rule.", "host": "b4_rowan"},
+    "money": {"name": "Money on the Whiteboard", "cta": "Follow for more money basics.", "host": "b9_lena"},
 }
 
 # Owner's decision (2026-12-11): English only; audience mainly the US, then UK and worldwide.

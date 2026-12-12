@@ -626,3 +626,11 @@ Design: `docs/superpowers/specs/2026-12-11-autonomous-agency-design.md`. Code: `
   1.28, close 1.6, insert 1.75. Weak cuts: 15 of 144, all next to an insert that the half-face rule had to widen.
 - The 3 s shot cap halves the gap instead of cutting at +2.7 s, which left 0.5 s slivers.
 - Test `test_every_b4_cut_changes_shot_size`. Pillow script sheet checked by eye.
+
+## 2026-12-12 Each series has a recurring host
+
+- `playbook.SERIES[*].host`: Brain Glitches stars Juno (B1, ponytail and yellow scarf), Rules of the Night stars Rowan
+  (B4), Money on the Whiteboard stars Lena (B9). The factory puts it in the project's `host` setting, the storyboard
+  notes name it, and `builder.cast_host` (run on both the AI and rule storyboards in the `ai_storyboard` job) gives the
+  lead (the ref in the most scenes, never a threat figure) that look, swapping with any other ref already wearing it.
+- Test `test_every_series_has_one_recurring_host`. One frame per style checked by eye.

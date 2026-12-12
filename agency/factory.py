@@ -17,6 +17,8 @@ import httpx
 
 from backend.core.paths import resolve_inside
 
+from . import playbook
+
 ROOT = Path(__file__).resolve().parents[1]
 WORK = Path(os.environ.get("STICKFRAME_WORKDIR") or ROOT)  # where StickFrame writes renders (relative paths resolve here)
 BASE = os.environ.get("AGENCY_API", "http://127.0.0.1:8765/api")
@@ -167,6 +169,9 @@ class Factory:
                     # models write ~20% under the asked length: asking for 46-56 s lands at the 40-50 s we want
                     "min_s": 46, "max_s": 56,
                     "notes": notes[:4000], "storyboard_notes": storyboard_notes[:3000]}
+        host = (getattr(playbook, "SERIES", {}).get(niche.get("id")) or {}).get("host")
+        if host:
+            settings["host"] = host  # the studio gives the storyboard's lead this look
         p = self.post("/projects", {"name": name[:190], "format": fmt, "style_id": niche["style"], "settings": settings})
         pid = p["id"]
         log(f"project {pid} ({niche['style']})")

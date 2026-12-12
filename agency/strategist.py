@@ -109,6 +109,10 @@ def notes_for(niche: dict) -> str:
 
 def storyboard_notes_for(niche: dict) -> str:
     parts = [playbook.STORYBOARD_RULES]
+    host = (getattr(playbook, "SERIES", {}).get(niche["id"]) or {}).get("host")
+    if host:
+        parts.append(f"RECURRING HOST: the lead character (the 'you' of the story or the presenter) is always "
+                     f"character_id \"{host}\". Other characters only when the narration needs them.")
     fixes = [f.split("] ", 1)[-1] for f in (db.kv_get("judge_fixes", []) or []) if f.startswith(f"[{niche['id']}]")]
     if fixes:
         parts.append("EDITOR FEEDBACK ON OUR LAST VIDEOS (fix these):\n- " + "\n- ".join(fixes[-5:]))

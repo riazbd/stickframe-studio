@@ -274,6 +274,10 @@ def _ai_storyboard(ctx, params):
         res = build_rule_based(sc["doc"], proj["style_id"], proj["format"])
     else:
         res = generate_ai(sc["doc"], proj["style_id"], proj["format"], (proj.get("settings") or {}).get("storyboard_notes") or "")
+    host = (proj.get("settings") or {}).get("host")
+    if host:
+        from ..storyboard.builder import cast_host
+        cast_host(res["storyboard"], str(host), proj["style_id"])
     idea = (proj.get("episode") or {}).get("idea") or {}
     opening = (params.get("opening_setup") or idea.get("opening_setup") or sc["doc"]["hook"][:80],
                params.get("opening_payoff") or idea.get("opening_payoff") or "")
