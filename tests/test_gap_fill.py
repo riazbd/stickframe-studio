@@ -23,3 +23,11 @@ def test_someone_who_walked_out_is_not_asked_to_move():
     fill_measured_gaps(sc, "CARTOON", "short")
     assert compiled_motion([sc], "CARTOON", "short")[0]["passed"]
     assert all(e["target"] != "a" for e in sc["animation_events"] if e["id"].startswith("gap_"))
+
+
+def test_a_driver_is_never_asked_to_step_out_of_the_car_to_fill_a_still_window():
+    sc = _scene(duration=8.0, characters=[{"ref": "a", "character_id": "rowan", "x": 0.5, "pose": "sit",
+                                           "in_vehicle": "car1:driver"}])
+    fill_measured_gaps(sc, "CARTOON", "short")
+    acts = {e["action"] for e in sc["animation_events"] if e["target"] == "a"}
+    assert acts and not acts & {"step_back", "shrug", "walk_to"}

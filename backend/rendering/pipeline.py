@@ -28,7 +28,7 @@ from . import encoder, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.92"
+RENDERER_VERSION = "1.0.93"
 OPENING_SECONDS = 20.0
 
 
@@ -193,6 +193,7 @@ def episode_timeline(req: RenderRequest, style=None, spec=None):
 
 
 _GAP_ACTIONS = ("react", "step_back", "shrug")
+_SEATED_GAP_ACTIONS = ("react", "look", "nod")
 
 
 def fill_measured_gaps(sc: dict, style_id: str, fmt: str, rounds: int = 6) -> dict:
@@ -221,7 +222,8 @@ def fill_measured_gaps(sc: dict, style_id: str, fmt: str, rounds: int = 6) -> di
             cands = [("light", lt)]
         kind, obj = cands[i % len(cands)]
         if kind == "char":
-            ev = {"action": _GAP_ACTIONS[i % len(_GAP_ACTIONS)], "target": obj["ref"], "params": {}, "duration": 0.8}
+            acts = _SEATED_GAP_ACTIONS if obj.get("in_vehicle") else _GAP_ACTIONS  # a driver stays in the seat
+            ev = {"action": acts[i % len(acts)], "target": obj["ref"], "params": {}, "duration": 0.8}
         elif kind == "prop":
             ev = {"action": "prop_shake" if i % 2 == 0 else "prop_bounce", "target": obj["ref"], "params": {}, "duration": 0.7}
         else:
