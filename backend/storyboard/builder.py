@@ -1168,6 +1168,8 @@ def show_named_props(scenes: list[dict], narration: dict[str, str] | None, groun
 
 PROP_SCALE_MAX = 1.3        # props are drawn at their real size next to the cast; a model's 2.0-2.5 drew a clock as
 PROP_SCALE_CAPS = {"clock": 1.15, "window": 1.25, "calendar": 1.1, "eye": 1.0, "tv": 1.2, "chart": 1.3}  # tall as a person
+# In a hand: "Why Free Water Costs $20" (2026-12-13) drew a payment card the size of a torso at scale 1.0.
+HELD_SCALE_CAPS = {"credit_card": 0.55}
 
 
 def cap_prop_sizes(scenes: list[dict]) -> int:
@@ -1177,6 +1179,8 @@ def cap_prop_sizes(scenes: list[dict]) -> int:
     for sc in scenes:
         for q in sc.get("props", []) or []:
             cap = PROP_SCALE_CAPS.get(q.get("prop_id"), PROP_SCALE_MAX)
+            if q.get("held_by"):
+                cap = min(cap, HELD_SCALE_CAPS.get(q.get("prop_id"), cap))
             try:
                 k = float(q.get("scale", 1.0) or 1.0)
             except (TypeError, ValueError):
@@ -1196,6 +1200,14 @@ def hang_wall_props(scenes: list[dict], ground_y: float) -> int:
             if q.get("prop_id") in WALL_PROPS and q.get("y") is None and not q.get("held_by"):
                 q["y"] = round(ground_y - WALL_LIFT * float(q.get("scale", 1.0) or 1.0), 3)
                 n += 1
+            elif q.get("prop_id") in WALL_PROPS and not q.get("held_by"):
+                # "Why Free Water Costs $20": a wall clock given y 0.44 hung in mid-air between two faces, in front of
+                # them. It goes on the wall, no lower than a wall prop is hung, behind the people.
+                hung = round(ground_y - WALL_LIFT * float(q.get("scale", 1.0) or 1.0), 3)
+                if float(q["y"]) > hung or q.get("layer", "main") == "main":
+                    q["y"] = min(float(q["y"]), hung)
+                    q["layer"] = "background"
+                    n += 1
             elif q.get("prop_id") in WALL_BOARDS and not q.get("held_by") and \
                     (q.get("y") is None or float(q["y"]) > ground_y - 0.05):
                 # a chart lying on the floor read as clutter: it hangs on the wall like a poster, behind the people

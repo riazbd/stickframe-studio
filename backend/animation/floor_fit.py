@@ -28,6 +28,19 @@ MARGIN = 0.02        # feet at least this far below the base of furniture: in fr
 K_FORWARD = 1.2      # a person may step forward until drawn this much larger than at the front feet line
 SIDE_REACH = 0.3     # how far sideways a person may move to find open floor
 PROP_HALF = 0.04
+GAP_PER_HEIGHT = 0.4   # centres at least 0.4 of a standing person's height apart, measured across the frame
+BACK_DEPTH = 0.5       # a person this far back is drawn smaller and higher: still never over someone in front
+EDGE = 0.1             # nobody's centre nearer the frame's side than this
+
+
+def people_gap(char_h: float, fit: float = 1.0, aspect: float | None = None) -> float:
+    """How far apart two people's centres must be, as a fraction of the frame width. 2026-12-13, "Why Free Water
+    Costs $20": GAP (0.14) is a fraction of the width, but a Short's frame is narrow, so there a person is 0.2 of the
+    width across and two people 0.14 apart were drawn one inside the other (judge 4.42: "characters stack on top of
+    each other", "severe clipping in frames 8, 11, 12")."""
+    if not aspect:
+        return GAP
+    return max(GAP, round(GAP_PER_HEIGHT * char_h * fit / aspect, 4))
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -60,8 +73,134 @@ def _map_y(y: float, g0: float, h0: float, g1: float, h1: float) -> float:
     return y + (h1 - h0)
 
 
-def fit_scene(scene: dict, ground: float, horizon: float, char_h: float) -> tuple[dict, dict | None]:
-    """Returns (scene, plan). The scene is a fitted copy when its painting carries a usable floor reading."""
+def fit_scene(scene: dict, ground: float, horizon: float, char_h: float,
+              aspect: float | None = None) -> tuple[dict, dict | None]:
+    """Returns (scene, plan). The scene is a fitted copy when its painting carries a usable floor reading.
+    `aspect` is the frame's width over its height; with it, people are also kept a body's width apart."""
+    sc, p = _fit_scene(scene, ground, horizon, char_h, aspect)
+    if aspect:
+        fit = p["fit"] if p else 1.0
+        gap, unit = people_gap(char_h, fit, aspect), char_h * fit / aspect
+        if crowded(sc, gap, unit):
+            sc = copy.deepcopy(sc) if sc is scene else sc
+            keep_apart(sc, gap, p.get("lane") if p else None, unit)
+    return sc, p
+
+
+def _close_scene(sc: dict) -> bool:
+    from ..styles.cartoon.staging import CLOSE_ACTIONS
+    return any(e.get("action") in CLOSE_ACTIONS for e in sc.get("animation_events") or [])
+
+
+def _standing(sc: dict) -> list[dict]:
+    return [c for c in sc.get("characters") or [] if c.get("visible", True) and not c.get("in_vehicle")
+            and isinstance(c.get("x"), (int, float)) and c.get("pose") != "lying"]
+
+
+def _is_back(c: dict) -> bool:
+    if isinstance(c.get("y"), (int, float)) and float(c.get("scale", 1.0) or 1.0) < 0.9:
+        return True  # placed higher and drawn smaller: further back
+    return float(c.get("depth") or 0) >= BACK_DEPTH
+
+
+# How far a pose reaches forward of the feet, as a fraction of the person's height (measured on the drawn cartoon,
+# 2026-12-13): a barista slumping over the counter and a customer leaning in, 0.24 apart, met head to head.
+REACH_H = {"slump": 0.2, "lean_in": 0.2, "bow": 0.2, "point": 0.22, "crouch": 0.1, "shrug": 0.05, "talk": 0.05,
+           "think": 0.03, "hold": 0.08, "wave": 0.05}
+
+
+def _reach(sc: dict, c: dict, toward_right: bool) -> float:
+    """The furthest forward reach, in person heights, of the poses `c` takes in the scene, when facing the other."""
+    facing = str(c.get("facing", "right"))
+    if facing not in ("left", "right") or (facing == "right") != toward_right:
+        return 0.0
+    poses = [str(c.get("pose", "stand"))] + [str(e.get("action")) for e in sc.get("animation_events") or []
+                                             if e.get("target") == c.get("ref")]
+    return max((REACH_H.get(p, 0.0) for p in poses), default=0.0)
+
+
+def _pair_need(sc: dict, a: dict, b: dict, gap: float, unit: float) -> float:
+    """Centre distance a (left) and b (right) need: a body's width plus whatever each reaches toward the other."""
+    base = gap if not (_is_back(a) or _is_back(b)) else gap * 0.75
+    if _is_back(a) != _is_back(b):
+        return base  # one is set back: only their bodies must not cover each other
+    return base + unit * (_reach(sc, a, True) + _reach(sc, b, False))
+
+
+def crowded(sc: dict, gap: float, unit: float = 0.0) -> bool:
+    if _close_scene(sc):
+        return False
+    people = sorted(_standing(sc), key=lambda c: float(c["x"]))
+    for i, a in enumerate(people):
+        for b in people[i + 1:]:
+            if float(b["x"]) - float(a["x"]) < _pair_need(sc, a, b, gap, unit) - 1e-6:
+                return True
+    return False
+
+
+def keep_apart(sc: dict, gap: float, lane: tuple[float, float] | None = None, unit: float = 0.0) -> None:
+    """People in front are spread apart around where they stood (inside the open floor when it is wide enough, else
+    as near it as the frame allows), a body's width plus how far each leans toward the other; a person further back
+    moves sideways off anyone in front, because a smaller figure over a bigger one reads as standing on their head
+    ("how rare it is" frame, 2026-12-13). `unit` is a person's height as a fraction of the frame width."""
+    people = _standing(sc)
+    front = sorted((c for c in people if not _is_back(c)), key=lambda c: float(c["x"]))
+    moved: dict[str, tuple[float, float]] = {}
+    needs = [_pair_need(sc, a, b, gap, unit) for a, b in zip(front, front[1:])]
+    if front and any(float(b["x"]) - float(a["x"]) < n for a, b, n in zip(front, front[1:], needs)):
+        span = sum(needs)
+        if span > 1 - 2 * EDGE:
+            needs = [n * (1 - 2 * EDGE) / span for n in needs]
+            span = 1 - 2 * EDGE
+        xs = [float(c["x"]) for c in front]
+        lo, hi = (lane[0] + BODY_HALF, lane[1] - BODY_HALF) if lane and lane[1] - lane[0] - 2 * BODY_HALF >= span \
+            else (EDGE, 1 - EDGE)
+        mid = _clamp((min(xs) + max(xs)) / 2, lo + span / 2, hi - span / 2)
+        x1 = mid - span / 2
+        for k, c in enumerate(front):
+            x0 = float(c["x"])
+            if k:
+                x1 += needs[k - 1]
+            if round(x1, 4) != x0:
+                c["x"] = round(x1, 4)
+                moved[c.get("ref")] = (x0, c["x"])
+    taken = [float(c["x"]) for c in front]
+    for c in sorted((c for c in people if _is_back(c)), key=lambda c: float(c["x"])):
+        x = float(c["x"])
+        need = gap * 0.75
+        if all(abs(x - t) >= need for t in taken):
+            taken.append(x)
+            continue
+        spots = [round(x + d * 0.01 * s, 4) for d in range(1, 90) for s in (1, -1)]
+        x1 = next((v for v in spots if EDGE <= v <= 1 - EDGE and all(abs(v - t) >= need for t in taken)), None)
+        if x1 is None:
+            c["visible"] = False  # no room beside the others: an extra in the back is better left out than on a head
+            continue
+        c["x"] = x1
+        moved[c.get("ref")] = (x, x1)
+        taken.append(x1)
+    for ev in sc.get("animation_events") or []:
+        prm = ev.get("params")
+        if ev.get("action") in ("walk_to", "run_to") and isinstance(prm, dict) and ev.get("target") in moved \
+                and isinstance(prm.get("x"), (int, float)):
+            x0, x1 = moved[ev["target"]]
+            prm["x"] = round(_clamp(float(prm["x"]) + (x1 - x0), EDGE, 1 - EDGE), 4)
+    shots = list(sc.get("shots") or [])
+    if isinstance(sc.get("camera"), dict):
+        shots.append(sc["camera"])
+    for sh in shots:
+        fx = sh.get("focus_x")
+        if not isinstance(fx, (int, float)) or float(sh.get("zoom", 1.0) or 1.0) <= 1.15 and sh is not sc.get("camera"):
+            continue
+        for x0, x1 in moved.values():
+            if abs(float(fx) - x0) <= FOLLOW_SHOT:
+                sh["focus_x"] = round(_clamp(float(fx) + (x1 - x0), 0.1, 0.9), 4)
+                break
+
+
+def _fit_scene(scene: dict, ground: float, horizon: float, char_h: float,
+               aspect: float | None = None) -> tuple[dict, dict | None]:
+    gap = people_gap(char_h, 1.0, aspect)
     bg = scene.get("background") if isinstance(scene.get("background"), dict) else {}
     pnt = bg.get("painting") if isinstance(bg.get("painting"), dict) else {}
     fl = pnt.get("floor")
@@ -71,7 +210,7 @@ def fit_scene(scene: dict, ground: float, horizon: float, char_h: float) -> tupl
         if not top:
             return scene, None
         sc = copy.deepcopy(scene)
-        keep_off_furniture(sc, top, ground, horizon)
+        keep_off_furniture(sc, top, ground, horizon, gap)
         return sc, None
     g1, h1, fit = p["ground"], p["horizon"], p["fit"]
     lane = clear_lane(fl)
@@ -81,7 +220,7 @@ def fit_scene(scene: dict, ground: float, horizon: float, char_h: float) -> tupl
         return scene, p
     sc = copy.deepcopy(scene)
     if lane:
-        keep_on_open_floor(sc, lane)
+        keep_on_open_floor(sc, lane, people_gap(char_h, fit, aspect))
     movers = set()
     for key in ("characters", "props"):
         for spec in sc.get(key) or []:
@@ -104,7 +243,7 @@ def fit_scene(scene: dict, ground: float, horizon: float, char_h: float) -> tupl
     if isinstance(cam, dict) and isinstance(cam.get("focus_y"), (int, float)):
         cam["focus_y"] = round(_clamp(float(cam["focus_y"]) + (g1 - ground), FOCUS_MIN, FOCUS_MAX), 4)
     if top:
-        keep_off_furniture(sc, top, g1, h1)
+        keep_off_furniture(sc, top, g1, h1, people_gap(char_h, fit, aspect))
     return sc, p
 
 
@@ -121,7 +260,7 @@ def clear_lane(floor: dict) -> tuple[float, float] | None:
     return round(lo, 4), round(hi, 4)
 
 
-def keep_on_open_floor(sc: dict, lane: tuple[float, float]) -> None:
+def keep_on_open_floor(sc: dict, lane: tuple[float, float], gap: float = GAP) -> None:
     """2026-12-13, owner's screenshots of "The Supermarket Floor Rule": a man stood on a painted shelf and on the
     checkout counter, because every x across the picture was taken as floor. People, the spots they walk to and things
     standing on the floor stay inside the open floor the reading found; shots aimed at a moved person follow them."""
@@ -141,12 +280,14 @@ def keep_on_open_floor(sc: dict, lane: tuple[float, float]) -> None:
                     , key=lambda c: float(c.get("x", 0.5)))
     people = [c for c in people if not c.get("in_vehicle") and isinstance(c.get("x"), (int, float))
               and not isinstance(c.get("y"), (int, float)) and float(c.get("depth") or 0) < 0.5]
-    if moved and len(people) > 1 and any(float(b["x"]) - float(a["x"]) < GAP for a, b in zip(people, people[1:])):
-        span = GAP * (len(people) - 1)
-        mid = _clamp((lo + hi) / 2, BODY_HALF + span / 2, 1 - BODY_HALF - span / 2)
+    if moved and len(people) > 1 and any(float(b["x"]) - float(a["x"]) < gap for a, b in zip(people, people[1:])):
+        span = gap * (len(people) - 1)
+        if span > 1 - 2 * EDGE:
+            gap, span = (1 - 2 * EDGE) / (len(people) - 1), 1 - 2 * EDGE
+        mid = _clamp((lo + hi) / 2, EDGE + span / 2, 1 - EDGE - span / 2)
         for k, c in enumerate(people):
             x0 = moved.get(c.get("ref"), (float(c["x"]), 0))[0]
-            c["x"] = round(mid - span / 2 + k * GAP, 4)
+            c["x"] = round(mid - span / 2 + k * gap, 4)
             moved[c.get("ref")] = (x0, c["x"])
     for q in sc.get("props") or []:
         if q.get("held_by") or isinstance(q.get("y"), (int, float)) or q.get("layer", "main") != "main" \
@@ -197,16 +338,16 @@ def _depth_k(depth) -> float:
     return max(0.4, 1.0 - 0.6 * max(0.0, min(0.9, d)))  # scene_runtime.depth_place
 
 
-def _side_spot(top: list[float], x: float, y: float, half: float, taken: list[float]) -> float | None:
+def _side_spot(top: list[float], x: float, y: float, half: float, taken: list[float], gap: float = GAP) -> float | None:
     """The nearest x where feet at `y` are on open floor and nobody else stands, or None."""
     for step in range(1, int(SIDE_REACH / 0.01) + 1):
         for x1 in (x + step * 0.01, x - step * 0.01):
-            if 0.1 <= x1 <= 0.9 and _need(top, x1, half) <= y and all(abs(x1 - t) >= GAP for t in taken):
+            if 0.1 <= x1 <= 0.9 and _need(top, x1, half) <= y and all(abs(x1 - t) >= gap for t in taken):
                 return round(x1, 4)
     return None
 
 
-def keep_off_furniture(sc: dict, top: list[float], ground: float, horizon: float) -> None:
+def keep_off_furniture(sc: dict, top: list[float], ground: float, horizon: float, gap: float = GAP) -> None:
     """2026-12-13, owner's screenshots of "The Supermarket Floor Rule": a man stood on a painted shelf and on the
     checkout counter. A figure placed further back (depth) has its feet higher in the frame; when the painted
     furniture's base is lower than those feet, the figure reads as standing on it. Such a person steps forward until
@@ -234,7 +375,7 @@ def keep_off_furniture(sc: dict, top: list[float], ground: float, horizon: float
             c["scale"] = round(float(c.get("scale", 1.0) or 1.0) * k_need / k, 4)
         else:
             taken = [float(o["x"]) for o in chars if o is not c]
-            x1 = _side_spot(top, x, y, BODY_HALF, taken)
+            x1 = _side_spot(top, x, y, BODY_HALF, taken, gap)
             if x1 is not None:
                 c["x"] = x1
                 moved[c.get("ref")] = (x, x1)

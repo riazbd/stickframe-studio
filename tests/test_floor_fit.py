@@ -129,3 +129,70 @@ def test_landmarks_a_scene_names_go_into_the_painting():
           {"summary": "The cabin plunges into darkness as well", "background": {"location": "a road"}},
           {"summary": "He waits at the bus stop", "background": {"location": "a bus stop"}}]
     assert landmark_words(sc) == ["silo"]
+
+
+def _short_two(lane=None, back=None, close=False):
+    floor = {"feet_y": 0.72, "person_h": 0.34, "horizon": 0.46}
+    if lane:
+        floor.update(clear_left=lane[0], clear_right=lane[1])
+    sc = {"scene_id": "s", "duration": 4.0,
+          "background": {"template": "room", "painting": {"id": "p", "path": "x.png", "floor": floor}},
+          "characters": [{"ref": "ada", "character_id": "ada", "x": 0.3, "pose": "lean_in"},
+                         {"ref": "rowan", "character_id": "rowan", "x": 0.65, "pose": "stand"}],
+          "props": [], "animation_events": [{"id": "e", "target": "ada", "action": "embrace" if close else "talk",
+                                             "start": 0, "duration": 1}],
+          "shots": [{"start": 0, "zoom": 2.0, "focus_x": 0.3, "focus_y": 0.4}]}
+    if back is not None:
+        sc["characters"].append({"ref": "extra", "character_id": "crowd_1", "x": back, "depth": 0.62})
+    return sc
+
+
+def test_a_short_keeps_people_a_body_apart_even_in_a_narrow_open_floor():
+    """"Why Free Water Costs $20", 2026-12-13: the open floor read 0.3 to 0.6 wide, both people were pulled into it
+    0.14 apart, and in the narrow Short frame the barista was drawn inside the customer (judge 4.42)."""
+    from backend.animation.floor_fit import people_gap
+    aspect = 1080 / 1920
+    gap = people_gap(660 / 1920, 1.0, aspect)
+    assert gap > 0.2
+    out, _ = fit_scene(_short_two(lane=(0.3, 0.6)), 0.70, 0.46, 660 / 1920, aspect)
+    xs = sorted(float(c["x"]) for c in out["characters"])
+    assert xs[1] - xs[0] >= gap * 0.98
+    assert all(0.09 <= x <= 0.91 for x in xs)
+    # the close-up on the moved person follows her
+    ada = next(c for c in out["characters"] if c["ref"] == "ada")
+    assert abs(out["shots"][0]["focus_x"] - float(ada["x"])) < 0.02
+
+
+def test_a_person_further_back_never_stands_over_someone_in_front():
+    """Same Short, "how rare it is": an extra set back at the lead's x was drawn smaller and higher, on her head."""
+    aspect = 1080 / 1920
+    out, _ = fit_scene(_short_two(back=0.32), 0.70, 0.46, 660 / 1920, aspect)
+    from backend.animation.floor_fit import people_gap
+    gap = people_gap(660 / 1920, 1.0, aspect)
+    extra = next(c for c in out["characters"] if c["ref"] == "extra")
+    front = [float(c["x"]) for c in out["characters"] if c["ref"] != "extra"]
+    assert extra.get("visible", True) is False or all(abs(float(extra["x"]) - x) >= gap * 0.75 - 1e-6 for x in front)
+
+
+def test_spacing_leaves_a_long_video_and_a_hug_alone():
+    s = _short_two()
+    assert fit_scene(s, 0.82, 0.46, 480 / 1080, 1920 / 1080)[0]["characters"][0]["x"] == 0.3
+    hug = _short_two(lane=None, close=True)
+    hug["characters"][1]["x"] = 0.36
+    out, _ = fit_scene(hug, 0.70, 0.46, 660 / 1920, 1080 / 1920)
+    assert [c["x"] for c in out["characters"]] == [0.3, 0.36]
+
+
+def test_a_wall_clock_given_a_height_hangs_behind_people_and_a_card_stays_card_sized():
+    """"Why Free Water Costs $20": the model put the wall clock at y 0.44 on the main layer, so it hung in mid-air
+    between two faces, and a payment card in a hand was drawn the size of a torso."""
+    from backend.storyboard.builder import cap_prop_sizes, hang_wall_props
+    sc = {"props": [{"ref": "p1", "prop_id": "clock", "x": 0.5, "y": 0.5, "scale": 1.0, "layer": "main"},
+                    {"ref": "p2", "prop_id": "credit_card", "x": 0.3, "scale": 1.0, "held_by": "ada.f"},
+                    {"ref": "p3", "prop_id": "credit_card", "x": 0.6, "scale": 1.0}]}
+    cap_prop_sizes([sc])
+    hang_wall_props([sc], 0.70)
+    clock, held, loose = sc["props"]
+    assert clock["layer"] == "background" and clock["y"] <= 0.44
+    assert held["scale"] <= 0.55 and loose["scale"] == 1.0
+    assert hang_wall_props([sc], 0.70) == 0  # settled: a second pass changes nothing

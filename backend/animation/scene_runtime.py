@@ -560,7 +560,8 @@ class SceneRuntime:
         self.horizon = HORIZON
         self.char_unit = style.char_base_height(fmt) / 100.0
         from .floor_fit import fit_scene  # stand people on the painted floor (2026-12-12)
-        scene, self.floor = fit_scene(scene, self.ground, self.horizon, style.char_base_height(fmt) / self.H)
+        scene, self.floor = fit_scene(scene, self.ground, self.horizon, style.char_base_height(fmt) / self.H,
+                                      self.W / self.H)
         if self.floor:
             self.ground, self.horizon = self.floor["ground"], self.floor["horizon"]
         self.scene = scene
