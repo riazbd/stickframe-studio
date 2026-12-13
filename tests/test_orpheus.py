@@ -137,3 +137,11 @@ def test_orpheus_failing_partway_gives_the_whole_video_to_kokoro(client, fakes, 
     j = wait(c, ok(c.post(f"/api/projects/{pid}/segments/generate-all", json={}, headers=H))["id"])
     assert j["state"] == "COMPLETED" and not j["result"]["failed"], j
     assert [s["source"] for s in ok(c.get(f"/api/projects/{pid}/segments"))] == ["kokoro"] * 6
+
+
+def test_a_day_of_orpheus_holds_about_four_shorts():
+    """Groq counts about a token a character: about four 150-word Shorts fit a day, not twelve."""
+    short = ["Five dollars a day feels like nothing at all to most people."] * 14  # about 150 words, 850 characters
+    req, tok = orpheus_tts.cost(short)
+    assert 800 <= tok <= 900
+    assert 3 * tok <= orpheus_tts.TOKENS_PER_DAY < 5 * tok

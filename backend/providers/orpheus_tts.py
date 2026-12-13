@@ -35,7 +35,10 @@ MODEL_ID = "canopylabs/orpheus-v1-english"
 MAX_CHUNK = 200
 REQUESTS_PER_DAY = 95          # Groq allows 100; a few kept spare
 TOKENS_PER_DAY = 3400          # Groq allows 3,600
-CHARS_PER_TOKEN = 3.5          # counted on the safe side
+# Groq counts about one token per character for Orpheus: a 145-character request was "Requested 138" tokens
+# (2026-12-13). At 3.5 the agency thought a day held ~12,000 characters, started videos that ran out partway, and
+# then voiced them again with Kokoro. The day holds about 3,400 characters: about four 150-word Shorts.
+CHARS_PER_TOKEN = 1.0
 JOIN_PAUSE_S = 0.08            # breath between the pieces of one line
 VOICES = {"male": ["daniel", "troy", "austin"], "female": ["hannah", "diana", "autumn"]}
 DEFAULT_MALE, DEFAULT_FEMALE = "daniel", "hannah"
