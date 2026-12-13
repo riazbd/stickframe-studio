@@ -23,7 +23,7 @@ Titles that are getting views in this niche right now (for style only, never cop
 
 Return JSON only:
 {{
- "title": "under 50 characters: curiosity gap + one searchable keyword people actually type (e.g. the effect's name, 'psychology', 'money')",
+ "title": "under 50 characters: curiosity gap + one searchable keyword people actually type (e.g. 'adhd', 'time blindness', 'hyperfocus')",
  "alt_titles": ["2 other strong options"],
  "description": "2-3 short lines: first line restates the hook as a question/claim with the main keyword, second gives a reason to watch to the end, third a soft follow line. No hashtags here, no links, no emojis spam.",
  "keywords": ["8-14 search phrases a viewer would type, lowercase, 1-4 words each, specific to THIS video (no generic words like 'video', 'all', 'alive')"],

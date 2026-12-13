@@ -52,29 +52,23 @@ def shorts_rules(length: dict | None = None) -> str:
 
 
 # More kinds of story (plan phase 6). One form per video, rotated so a niche never tells its stories the same way
-# twice in a row. `niches` limits a form to the niches it suits (None = any).
+# twice in a row. `niches` limits a form to the niches it suits (None = any): every form suits the ADHD series.
 STORY_FORMS = [
     {"id": "pov", "niches": None, "text": "Second-person POV: the viewer ('you') lives the moment step by step, in one real place."},
     {"id": "mystery", "niches": None, "text": "A small mystery: open on a strange event, drop two clues, reveal the cause at the end."},
-    {"id": "two_people", "niches": ["psych", "money"], "text": "Two people talk it out: one of them gets it wrong, the other "
+    {"id": "two_people", "niches": None, "text": "Two people talk it out: one of them gets it wrong, the other "
      "shows why, and the narrator carries the story around them."},
-    {"id": "myth_truth", "niches": ["psych", "money"], "text": "Myth vs truth: start with what most people believe, show it "
+    {"id": "myth_truth", "niches": None, "text": "Myth vs truth: start with what most people believe, show it "
      "happening, then flip it with what is really going on."},
-    {"id": "countdown", "niches": ["psych", "money"], "text": "A countdown of three examples, each its own mini scene in its "
+    {"id": "countdown", "niches": None, "text": "A countdown of three examples, each its own mini scene in its "
      "own place, the strongest last."},
-    {"id": "what_if", "niches": ["psych", "money"], "text": "A 'what if' experiment: change one thing and follow it to its "
+    {"id": "what_if", "niches": None, "text": "A 'what if' experiment: change one thing and follow it to its "
      "surprising end."},
-    {"id": "day", "niches": ["psych", "money"], "text": "One ordinary day from morning to night, where the idea turns up "
+    {"id": "day", "niches": None, "text": "One ordinary day from morning to night, where the idea turns up "
      "at three moments in three places."},
-    {"id": "before_after", "niches": ["psych", "money"], "text": "Before and after: the same person in the same situation, "
+    {"id": "before_after", "niches": None, "text": "Before and after: the same person in the same situation, "
      "once without knowing the idea and once with it."},
-    {"id": "rule_game", "niches": ["rules"], "text": "A rule-game: one strange rule, a character who tests it, escalation, "
-     "and a twist that re-frames the rule."},
-    {"id": "three_warnings", "niches": ["rules"], "text": "A night that escalates: three warnings, each stranger than the "
-     "last, then the final twist."},
-    {"id": "found_note", "niches": ["rules"], "text": "Built around something found: a note, a voicemail or a sign the "
-     "character finds and has to obey."},
-    {"id": "outside_view", "niches": ["rules"], "text": "Told from outside: what a neighbour, a delivery driver or a pet "
+    {"id": "outside_view", "niches": None, "text": "Told from outside: what a neighbour, a delivery driver or a pet "
      "sees happening to someone else."},
 ]
 
@@ -125,35 +119,62 @@ PINNED_COMMENTS = {
 ENGINE = "CARTOON"
 DEFAULT_STYLE = ENGINE
 
-# Starting niche portfolio. The review kills losers and boosts winners. `queries` drive the trend research (YouTube search for what is getting views right now).
+# Owner (2026-12-13): "our channel is ADHD Riot. So, why not everything on adhd? This make consistency, right?"
+# Every video is about life with ADHD. Three series cover it; the review re-weights them and may open another ADHD angle.
+CHANNEL = "ADHD Riot"
+CHANNEL_TOPIC = "life with ADHD"
+# Every ADHD brief carries this: the channel is relatable and kind, and never a doctor.
+ADHD_CARE = ("Respectful and on the viewer's side: laugh with ADHD, never at it. Speak to everyone who recognises "
+             "the moment ('anyone else do this?') and never tell a viewer they have ADHD: no diagnosis or self-test, "
+             "no medication, dose or treatment advice, no cure claims, no invented statistics. A brain fact only when "
+             "it is well established, said simply and without overclaiming. Owner: the channel also comforts real "
+             "people with ADHD, so every video leaves them feeling understood, not broken or lazy.")
+
 NICHES = [
-    {"id": "psych", "name": "Psychology quirks", "style": ENGINE, "pillar": "Psychology",
-     "audience": "curious adults 18-35", "topic": "surprising everyday psychology: why your brain does weird things",
-     "direction": "Explain one real, well-known psychology effect through a relatable everyday moment. "
-                  "Name the effect at the payoff. Make the viewer recognise themselves.",
-     "keywords": ["psychology", "psychological", "brain", "mind", "effect", "bias", "habit", "memory", "think", "why you", "why we", "people who", "trick", "behavior", "behaviour", "personality", "mental", "fact"],
-     "queries": ["psychology facts shorts", "why your brain does this", "psychology trick shorts"]},
-    {"id": "rules", "name": "Survival rule stories", "style": ENGINE, "pillar": "Survival rules",
-     "audience": "suspense and creepy-story fans 16-30", "topic": "eerie rule-based mini horror stories at night",
-     "direction": "A second-person mini horror story built around one strange rule ('If X happens, never do Y'). "
-                  "Escalate fast, end on a twist that re-frames the rule. Spooky, not gory.",
-     "keywords": ["rule", "rules", "horror", "scary", "creepy", "night", "ghost", "haunted", "knock", "monster", "story", "stories", "never", "don't", "midnight", "survive", "survival", "dark", "spooky"],
-     "queries": ["scary rules story shorts", "horror rules animation", "creepy story shorts animated"]},
-    {"id": "money", "name": "Money explained simply", "style": ENGINE, "pillar": "Money basics",
-     "audience": "young adults starting out", "topic": "money and economics ideas explained with drawings",
-     "direction": "Explain one money/economics idea (inflation, compound growth, opportunity cost, scarcity, "
-                  "how banks create money...) with a tiny story and a drawing. No investment advice, no products.",
-     "keywords": ["money", "dollar", "bank", "inflation", "economy", "economics", "economic", "rich", "debt", "save", "saving", "invest", "price", "prices", "cost", "cash", "budget", "coin", "tax", "salary", "credit", "finance", "financial", "pay"],
-     "queries": ["money explained shorts", "economics explained simply", "how money works shorts"]},
+    {"id": "adhd_life", "name": "ADHD moments", "style": ENGINE, "pillar": "ADHD everyday life",
+     "audience": "adults 18-35 with ADHD, and everyone who wonders whether they have it",
+     "topic": "relatable everyday ADHD moments: time blindness, hyperfocus, forgotten things, open tabs, the doom pile",
+     "direction": "Tell one relatable ADHD moment as a tiny story with one person in one real place, so the viewer "
+                  "thinks 'that is literally me'. End on a funny or warm twist. " + ADHD_CARE,
+     "keywords": ["adhd", "add", "time blindness", "hyperfocus", "procrastination", "forgot", "forgetful", "focus",
+                  "distracted", "doom pile", "late", "chaos", "neurodivergent", "executive", "dopamine"],
+     "queries": ["adhd shorts relatable", "adhd moments animation", "life with adhd shorts"]},
+    {"id": "adhd_brain", "name": "ADHD brain explained", "style": ENGINE, "pillar": "Why the ADHD brain does that",
+     "audience": "adults 18-35 with ADHD, the people around them, and everyone who wonders whether they have it",
+     "topic": "why the ADHD brain does what it does (dopamine, interest-based focus, working memory, time blindness), "
+              "explained simply",
+     "direction": "Explain one well-known ADHD trait through an everyday moment, then the simple why behind it, so "
+                  "the viewer understands themselves or someone they love. " + ADHD_CARE,
+     "keywords": ["adhd", "brain", "dopamine", "why", "explained", "executive function", "working memory", "focus",
+                  "neurodivergent", "attention", "motivation", "rejection sensitive"],
+     "queries": ["adhd brain explained shorts", "why adhd shorts", "adhd explained animation"]},
+    {"id": "adhd_hacks", "name": "ADHD tricks that help", "style": ENGINE, "pillar": "ADHD-friendly tricks",
+     "audience": "adults 18-35 with ADHD, and everyone whose brain works a bit like that",
+     "topic": "small practical tricks that help an ADHD brain with time, money, chores, focus and remembering things",
+     "direction": "Show one small practical trick (body doubling, a visible timer, the two-minute start, a launch pad "
+                  "by the door...) working in a tiny before-and-after story. Ideas, never rules or treatment. " + ADHD_CARE,
+     "keywords": ["adhd", "tips", "hack", "hacks", "trick", "tricks", "help", "routine", "timer", "body doubling",
+                  "money", "chores", "focus", "productivity", "organize"],
+     "queries": ["adhd tips shorts", "adhd hacks that work", "adhd life hacks animation"]},
+    {"id": "adhd_kind", "name": "You're not broken", "style": ENGINE, "pillar": "Comfort for people with ADHD",
+     "audience": "adults 18-35 with ADHD who feel behind, lazy or misunderstood",
+     "topic": "warm, encouraging ADHD stories: the guilt, the 'just try harder', and the strengths that come with it",
+     "direction": "A warm story where someone with ADHD struggles with something everyone else finds easy, feels "
+                  "the shame, then is understood or finds what they are good at. Comfort, never pity; real feelings, "
+                  "no therapy or self-help promises. " + ADHD_CARE,
+     "keywords": ["adhd", "not lazy", "not broken", "shame", "guilt", "struggle", "understood", "you are not alone",
+                  "strength", "kind", "comfort", "neurodivergent", "feel"],
+     "queries": ["adhd you are not lazy", "adhd encouragement shorts", "adhd feelings animation"]},
 ]
 
-# Each niche is one named, numbered series, so a viewer who likes one video finds the next ("Rules of the Night #4").
+# Each niche is one named, numbered series, so a viewer who likes one video finds the next ("ADHD Moments #4").
 # The CTA is the series' own follow line (at most 5 words, rule 8). `host` is the series' recurring lead: the same
 # original figure (a character id of the cast) stars in every episode, so the channel has a face.
 SERIES = {
-    "psych": {"name": "Brain Glitches", "cta": "Follow for more brain glitches.", "host": "juno"},
-    "rules": {"name": "Rules of the Night", "cta": "Follow for tomorrow night's rule.", "host": "rowan"},
-    "money": {"name": "Money Made Simple", "cta": "Follow for more money basics.", "host": "ada"},
+    "adhd_life": {"name": "ADHD Moments", "cta": "Follow if this is you.", "host": "juno"},
+    "adhd_brain": {"name": "ADHD Brain Explained", "cta": "Follow for more ADHD brain.", "host": "ada"},
+    "adhd_hacks": {"name": "ADHD Tricks That Help", "cta": "Follow for tomorrow's trick.", "host": "rowan"},
+    "adhd_kind": {"name": "You're Not Broken", "cta": "Follow, you're not alone.", "host": "mara"},
 }
 
 # Owner's decision (2026-12-11): English only; audience mainly the US, then UK and worldwide.

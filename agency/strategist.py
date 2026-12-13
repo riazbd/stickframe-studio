@@ -51,6 +51,12 @@ def _sync_niches() -> None:
             if "style" in changed:
                 db.log("strategy", f"{n['name']} moves from {row[0].get('style')} to {n['style']} (playbook)")
     own = {n["id"] for n in playbook.NICHES}
+    # Owner (2026-12-13): the channel is ADHD Riot and every video is about ADHD. A niche that is neither the
+    # playbook's nor an ADHD angle the review opened (id "adhd_...") is retired; its history stays in the ledger.
+    for r in db.rows("SELECT id, name, status FROM niches"):
+        if r["id"] not in own and not r["id"].startswith("adhd_") and r["status"] != "killed":
+            db.execute("UPDATE niches SET status='killed' WHERE id=?", (r["id"],))
+            db.log("strategy", f"{r['name']} retired: every video on {playbook.CHANNEL} is about ADHD")
     for r in db.rows("SELECT id, name, style FROM niches"):
         if r["id"] not in own and r["style"] != playbook.ENGINE:
             db.execute("UPDATE niches SET style=? WHERE id=?", (playbook.ENGINE, r["id"]))
@@ -358,7 +364,8 @@ def _learn(factory: Factory, perf: list[dict]) -> list[str]:
         return {"niche": p["niche"], "title": p["title"], "hook": idea.get("hook"), "views": s["views"],
                 "avg_view_pct": s["avg_pct"], "subs": s["subs"], "length": plan.get("length"), "story_form": plan.get("form"),
                 "setting": plan.get("setting")}
-    prompt = ("You are the growth analyst of a faceless animated YouTube Shorts channel. Below are our best and worst "
+    prompt = (f"You are the growth analyst of {playbook.CHANNEL}, a faceless animated YouTube Shorts channel about "
+              f"{playbook.CHANNEL_TOPIC}. Below are our best and worst "
               "videos with real analytics. Find the patterns that explain the difference (hook type, topic, title, "
               "emotion, length, story form, setting). Return ONLY JSON: {\"lessons\": [\"5 short, concrete, actionable rules for the next "
               "scripts and titles, each under 25 words\"]}\n\nBEST:\n" + json.dumps([row(p) for p in perf[:5]], ensure_ascii=False) +
@@ -377,9 +384,10 @@ def _learn(factory: Factory, perf: list[dict]) -> list[str]:
 
 def _new_niche(factory: Factory) -> str | None:
     tried = [n["name"] for n in niches(False)]
-    prompt = ("Propose ONE new niche for a faceless animated English YouTube Shorts channel with high RPM and proven "
-              "demand, that a cartoon with people, real places, weather and day or night scenes can show well. "
-              f"Already tried: {tried}. "
+    prompt = (f"Our faceless animated English YouTube Shorts channel is {playbook.CHANNEL}: every video is about "
+              f"{playbook.CHANNEL_TOPIC}. Propose ONE new ADHD angle (a series) with proven demand, that a cartoon "
+              "with people, real places, weather and day or night scenes can show well. "
+              f"Already tried: {tried}. Rules for every video: {playbook.ADHD_CARE} "
               "Return ONLY JSON: {\"id\": \"short_slug\", \"name\": \"...\", "
               "\"pillar\": \"...\", \"audience\": \"...\", \"topic\": \"...\", \"direction\": \"2 sentences on what each "
               "video does\", \"queries\": [\"3 YouTube search queries for this niche\"]}")
@@ -387,13 +395,14 @@ def _new_niche(factory: Factory) -> str | None:
         d = factory.ask_json(prompt, 600)
         if not d.get("id"):
             return None
-        nid = "".join(ch for ch in str(d["id"]).lower() if ch.isalnum() or ch == "_")[:24]
+        nid = "".join(ch for ch in str(d["id"]).lower() if ch.isalnum() or ch == "_")[:19]
+        nid = nid if nid.startswith("adhd_") else "adhd_" + nid   # an ADHD angle, so the retire step keeps it
         if not nid or db.rows("SELECT id FROM niches WHERE id=?", (nid,)):
             return None
         db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                    (nid, str(d["name"])[:60], playbook.ENGINE, str(d.get("pillar", ""))[:60], str(d.get("audience", ""))[:80],
-                    str(d.get("topic", ""))[:200], str(d.get("direction", ""))[:600],
+                    str(d.get("topic", ""))[:200], (str(d.get("direction", ""))[:400] + " " + playbook.ADHD_CARE),
                     json.dumps([str(q)[:80] for q in d.get("queries", [])][:4]), "testing", 1.0, time.time()))
         return str(d["name"])[:60]
     except Exception as e:

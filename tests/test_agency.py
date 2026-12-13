@@ -23,7 +23,7 @@ def test_niches_seeded_and_explored_evenly(agency):
     ids = {n["id"] for n in strategist.niches()}
     assert ids == {n["id"] for n in playbook.NICHES}
     picks = []
-    for i in range(6):
+    for i in range(2 * len(playbook.NICHES)):
         n = strategist.pick_niche()
         picks.append(n["id"])
         db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", (f"v{i}", n["id"], "published", time.time()))
@@ -298,15 +298,15 @@ def test_niche_failing_the_judge_gets_only_a_small_share(agency, monkeypatch):
     db, playbook, strategist, _ = agency
     t = time.time()
     for i in range(3):
-        db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", (f"r{i}", "rules", "rejected", t + i))
-    assert strategist.judge_failing("rules") and not strategist.judge_failing("psych")
+        db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", (f"r{i}", "adhd_life", "rejected", t + i))
+    assert strategist.judge_failing("adhd_life") and not strategist.judge_failing("adhd_brain")
     monkeypatch.setattr(strategist.random, "random", lambda: 0.5)   # the usual case: no probe
-    assert all(strategist.pick_niche()["id"] != "rules" for _ in range(20))
+    assert all(strategist.pick_niche()["id"] != "adhd_life" for _ in range(20))
     monkeypatch.setattr(strategist.random, "random", lambda: 0.05)  # a probe: the failing niche can be picked again
-    assert strategist.pick_niche()["id"] == "rules"
+    assert strategist.pick_niche()["id"] == "adhd_life"
     # one pass among the last three ends the failing state
-    db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", ("p1", "rules", "ready", t + 10))
-    assert not strategist.judge_failing("rules")
+    db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", ("p1", "adhd_life", "ready", t + 10))
+    assert not strategist.judge_failing("adhd_life")
 
 
 def test_deploys_dont_cost_attempts(agency, monkeypatch, tmp_path):
@@ -386,15 +386,15 @@ def test_each_niche_is_a_numbered_series(agency):
     now = time.time()
     for i, st in enumerate(("published", "scheduled", "rejected", "failed")):
         db.execute("INSERT INTO videos (id,niche,status,created_at,updated_at,attempts) VALUES (?,?,?,?,?,1)",
-                   (f"v{i}", "rules", st, now, now))
-    s = strategist.series_for("rules")
-    assert s["name"] == "Rules of the Night" and s["episode"] == 3  # rejected and failed videos don't count
+                   (f"v{i}", "adhd_life", st, now, now))
+    s = strategist.series_for("adhd_life")
+    assert s["name"] == "ADHD Moments" and s["episode"] == 3  # rejected and failed videos don't count
     assert len(s["cta"].rstrip(".").split()) <= 5
-    notes = strategist.notes_for(next(n for n in strategist.niches() if n["id"] == "rules"))
+    notes = strategist.notes_for(next(n for n in strategist.niches() if n["id"] == "adhd_life"))
     assert "episode 3" in notes and s["cta"] in notes
-    out = packaging.build(lambda p, n: {"title": "The knock rule", "description": "Never open the door after 3 AM, here is why."},
-                          {"name": "Rules", "pillar": "Survival rules"}, {"title": "T"}, {"segments": []}, [], {}, series=s)
-    assert out["description"].startswith("Rules of the Night #3\n") and "#RulesoftheNight" in out["description"]
+    out = packaging.build(lambda p, n: {"title": "The keys in your hand", "description": "You searched ten minutes for the keys you were holding."},
+                          {"name": "ADHD moments", "pillar": "ADHD everyday life"}, {"title": "T"}, {"segments": []}, [], {}, series=s)
+    assert out["description"].startswith("ADHD Moments #3\n") and "#ADHDMoments" in out["description"]
 
 
 def test_judge_looks_at_each_scene_finished():
@@ -416,10 +416,10 @@ def test_judge_looks_at_each_scene_finished():
 
 def test_research_keeps_only_titles_on_the_niche():
     from agency import research
-    assert not research.on_topic("GTA V gulli bulli #cartoon #gta5 #short", {"id": "rules"})
-    assert research.on_topic("I spent 1,000 days in a bunker. Then someone knocked", {"id": "rules"})
-    assert research.on_topic("How Money Works", {"id": "money"})
-    assert not research.on_topic("The Fastest Gunman Never Draws First!", {"id": "psych"})
+    assert not research.on_topic("GTA V gulli bulli #cartoon #gta5 #short", {"id": "adhd_life"})
+    assert research.on_topic("POV: your ADHD brain at 3 AM", {"id": "adhd_life"})
+    assert research.on_topic("Why hyperfocus happens", {"id": "adhd_brain"})
+    assert not research.on_topic("The Fastest Gunman Never Draws First!", {"id": "adhd_hacks"})
     assert research.on_topic("anything at all", {"id": "unknown"})
 
 
@@ -478,18 +478,24 @@ def test_long_tries_dont_use_up_the_shorts_cap(agency):
 
 
 def test_playbook_changes_reach_the_live_ledger(agency):
-    """A niche seeded on the whiteboard moves when the playbook moves it; review weight and status are kept."""
+    """A niche moves when the playbook moves it; review weight and status are kept. Owner 2026-12-13: every video is
+    about ADHD, so the old niches and any non-ADHD one are retired, and an ADHD angle the review opened stays."""
     db, playbook, strategist, _ = agency
-    db.execute("UPDATE niches SET style='B9', weight=2.5, status='winning' WHERE id='money'")
-    db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
-               "VALUES ('ai1','AI niche','B9','p','a','t','d','[]','testing',1.0,0)")
+    db.execute("UPDATE niches SET style='B9', weight=2.5, status='winning' WHERE id='adhd_hacks'")
+    for nid in ("money", "ai1", "adhd_naps"):
+        db.execute("INSERT INTO niches (id,name,style,pillar,audience,topic,direction,queries,status,weight,created_at) "
+                   "VALUES (?,?,'B9','p','a','t','d','[]','testing',1.0,0)", (nid, nid))
     strategist.ensure_niches()
     rows = {r["id"]: r for r in db.rows("SELECT * FROM niches")}
-    want = next(n for n in playbook.NICHES if n["id"] == "money")
-    assert rows["money"]["style"] == want["style"] != "B9"
-    assert rows["money"]["weight"] == 2.5 and rows["money"]["status"] == "winning"
-    assert rows["ai1"]["style"] == playbook.DEFAULT_STYLE
+    want = next(n for n in playbook.NICHES if n["id"] == "adhd_hacks")
+    assert rows["adhd_hacks"]["style"] == want["style"] != "B9"
+    assert rows["adhd_hacks"]["weight"] == 2.5 and rows["adhd_hacks"]["status"] == "winning"
+    assert rows["money"]["status"] == rows["ai1"]["status"] == "killed" and rows["adhd_naps"]["status"] == "testing"
+    assert {n["id"] for n in strategist.niches()} == {"adhd_life", "adhd_brain", "adhd_hacks", "adhd_kind", "adhd_naps"}
     assert all(n["style"] == playbook.ENGINE for n in strategist.niches(False))
+    assert all("never tell a viewer they have ADHD" in n["direction"] and "not broken" in n["direction"]
+               for n in playbook.NICHES)
+    assert set(playbook.SERIES) == {n["id"] for n in playbook.NICHES}
 
 
 def test_shorts_vary_in_length_story_form_and_place(agency):
@@ -499,15 +505,15 @@ def test_shorts_vary_in_length_story_form_and_place(agency):
     import random
     db, playbook, strategist, runner = agency
     random.seed(3)
-    rules = next(n for n in strategist.niches() if n["id"] == "rules")
+    rules = next(n for n in strategist.niches() if n["id"] == "adhd_life")
     seen_len, seen_form = set(), []
     for i in range(12):
         plan = strategist.plan_for(rules)
         seen_len.add(plan["length"])
         seen_form.append(plan["form"])
-        assert plan["form"] in {f["id"] for f in playbook.STORY_FORMS if not f["niches"] or "rules" in f["niches"]}
+        assert plan["form"] in {f["id"] for f in playbook.STORY_FORMS if not f["niches"] or "adhd_life" in f["niches"]}
         db.execute("INSERT INTO videos (id,niche,fmt,status,created_at,experiment) VALUES (?,?,?,?,?,?)",
-                   (f"P{i}", "rules", "short", "ready", time.time() + i, _json.dumps({"plan": plan})))
+                   (f"P{i}", "adhd_life", "short", "ready", time.time() + i, _json.dumps({"plan": plan})))
     assert seen_len == {"quick", "extended", "story"}
     assert all(a != b for a, b in zip(seen_form, seen_form[1:]))          # never the same form twice in a row
     notes = strategist.notes_for(rules, "short", plan)
