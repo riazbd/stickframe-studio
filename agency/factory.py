@@ -345,8 +345,11 @@ class Factory:
                 log(f"script attempt {attempt + 1} failed the story check ({verdict['score']}): "
                     + "; ".join(verdict.get("problems") or [])[:300] + "; rewriting the flagged lines")
                 fixed = self._patch(pid, cand, verdict, niche, fmt, min_words, log)
-                if fixed is not None:
+                # 2026-12-13: a 7.5 draft "fixed" to 5.5 sent the rewrite the worse draft's notes; a worse fix is dropped
+                if fixed is not None and (fixed[1]["verdict"] == "pass" or fixed[1]["score"] >= verdict["score"]):
                     cand, verdict = fixed
+                elif fixed is not None:
+                    log(f"the line fix scored lower ({fixed[1]['score']}); keeping the draft's own notes")
             if verdict["verdict"] != "pass":
                 log(f"script attempt {attempt + 1} failed the story check ({verdict['score']}): "
                     + "; ".join(verdict.get("problems") or [])[:300])
