@@ -1891,6 +1891,11 @@ POSE_FAMILIES = [
 ]
 
 
+# The Open Tab Trail 2026-12-13, judge: "the character remains in the exact same pose on the same chair throughout the
+# entire video". A lead who sits in two scenes stands up for the rest, unless a line sits them down again.
+SIT_FAMILY = ("sit", "think", "talk", "stand", "idle")
+
+
 def vary_base_poses(scenes: list[dict]) -> int:
     used: dict[tuple[str, str], int] = {}
     changed = 0
@@ -1899,9 +1904,20 @@ def vary_base_poses(scenes: list[dict]) -> int:
             pose, cid = str(c.get("pose") or ""), str(c.get("character_id") or "")
             fam = next((f for f in POSE_FAMILIES if f[0] == pose), None) \
                 or next((f for f in POSE_FAMILIES if pose in f), None)
+            if pose == "sit" and not c.get("in_vehicle") and c.get("visible", True):
+                fam = SIT_FAMILY
             if not fam or c.get("in_vehicle") or not c.get("visible", True):
                 continue
-            if used.get((cid, pose), 0) >= BASE_POSE_MAX:
+            if used.get((cid, pose), 0) >= BASE_POSE_MAX and pose == "sit":
+                alts = fitting_poses(sc, c, list(SIT_FAMILY[1:]))
+                if alts:
+                    pose = min(alts, key=lambda p: (used.get((cid, p), 0), SIT_FAMILY.index(p)))
+                    c["pose"] = pose
+                    gone = f"seat_{c.get('ref')}"  # the chair staging set under her goes with the sitting
+                    sc["props"] = [q for q in sc.get("props", []) or [] if q.get("ref") != gone]
+                    sc["animation_events"] = [e for e in sc.get("animation_events", []) or [] if e.get("target") != gone]
+                    changed += 1
+            elif used.get((cid, pose), 0) >= BASE_POSE_MAX:
                 alts = fitting_poses(sc, c, [p for p in fam if p != pose and p != "crouch"])
                 if alts:
                     pose = min(alts, key=lambda p: (used.get((cid, p), 0), fam.index(p)))

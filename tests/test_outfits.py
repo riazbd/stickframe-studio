@@ -42,3 +42,17 @@ def test_one_resting_pose_does_not_fill_every_frame():
     poses = [s["characters"][0]["pose"] for s in scenes]
     assert max(poses.count(p) for p in set(poses)) <= BASE_POSE_MAX
     assert set(poses) <= {"think", "lean_in", "shrug", "idle"}
+
+
+def test_a_lead_does_not_sit_on_the_same_chair_all_video():
+    """The Open Tab Trail 2026-12-13, judge: "the exact same pose on the same chair throughout the entire video"."""
+    from backend.storyboard.builder import vary_base_poses, BASE_POSE_MAX
+    scenes = [{"characters": [{"ref": "a", "character_id": "juno", "pose": "sit", "visible": True}],
+               "props": [{"ref": "seat_a", "prop_id": "chair"}], "animation_events": [{"target": "seat_a", "action": "prop_shake"}]}
+              for _ in range(6)]
+    vary_base_poses(scenes)
+    poses = [sc["characters"][0]["pose"] for sc in scenes]
+    assert poses.count("sit") == BASE_POSE_MAX and len(set(poses)) >= 3
+    for sc in scenes:
+        sitting = sc["characters"][0]["pose"] == "sit"
+        assert bool(sc["props"]) == sitting and bool(sc["animation_events"]) == sitting
