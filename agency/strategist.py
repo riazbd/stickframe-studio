@@ -160,6 +160,25 @@ def plan_for(niche: dict, fmt: str = "short") -> dict:
     return plan
 
 
+def recent_titles(niche_id: str, n: int = 25) -> list[str]:
+    """Titles and chosen idea titles of this niche's recent videos, rejected ones included: the Swing Set Short was
+    rejected under the title "The Sunk Cost Trap: 40 Hours Lost" and the next idea was "The Shrinking Swing Set",
+    because the idea's own title never reached the list (2026-12-13)."""
+    out: list[str] = []
+    for r in db.rows("SELECT title, idea FROM videos WHERE niche=? AND (title IS NOT NULL OR idea IS NOT NULL) "
+                     "ORDER BY created_at DESC LIMIT ?", (niche_id, n)):
+        idea = r.get("idea")
+        try:
+            idea = json.loads(idea) if isinstance(idea, str) else idea
+        except ValueError:
+            idea = None
+        for t in (r.get("title"), (idea or {}).get("title") if isinstance(idea, dict) else None):
+            t = " ".join(str(t or "").split())
+            if t and t not in out:
+                out.append(t)
+    return out
+
+
 def notes_for(niche: dict, fmt: str = "short", plan: dict | None = None) -> str:
     lessons = db.kv_get("lessons", []) or []
     hot = research.inspiration(niche["id"])
@@ -182,8 +201,7 @@ def notes_for(niche: dict, fmt: str = "short", plan: dict | None = None) -> str:
     fixes = [f.split("] ", 1)[-1] for f in (db.kv_get("judge_fixes", []) or []) if f.startswith(f"[{niche['id']}]")]
     if fixes:
         parts.append("VISUAL EDITOR FEEDBACK ON OUR LAST VIDEOS (fix these):\n- " + "\n- ".join(fixes[-5:]))
-    made = [r["title"] for r in db.rows("SELECT title FROM videos WHERE niche=? AND title IS NOT NULL "
-                                        "ORDER BY created_at DESC LIMIT 25", (niche["id"],))]
+    made = recent_titles(niche["id"], 25)
     if made:
         parts.append("ALREADY MADE - pick a clearly different topic and effect:\n- " + "\n- ".join(t[:80] for t in made))
     if hot:

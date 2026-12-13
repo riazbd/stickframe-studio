@@ -166,7 +166,7 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     try:
         out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche, fmt, plan), fmt=fmt,
                         log=lambda m: db.log("produce", f"{vid}: {m}"), storyboard_notes=strategist.storyboard_notes_for(niche, fmt),
-                        plan=plan)
+                        plan=plan, recent=strategist.recent_titles(niche["id"], 10))
     except (FactoryError, Exception) as e:  # one failed video never stops the channel
         db.update_video(vid, status="failed", error=str(e)[:1000])
         db.log("produce", f"{vid} failed: {str(e)[:300]}")

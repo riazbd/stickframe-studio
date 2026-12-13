@@ -83,6 +83,26 @@ def _merge_silent(segs: list) -> list:
 MAIN_SETTING = re.compile(r"MAIN SETTING: [^\n]*")
 
 
+_IDEA_STOP = {"the", "a", "an", "of", "and", "or", "to", "in", "on", "for", "your", "you", "my", "why", "how", "what",
+              "that", "this", "with", "from", "into", "out", "trap", "cost", "money", "rule", "effect", "secret",
+              "hidden", "real", "truth", "simple", "explained", "sunk", "fallacy", "bias", "hours", "lost", "free"}
+
+
+def _idea_things(title: str) -> set[str]:
+    words = re.findall(r"[a-z]+", (title or "").lower())
+    return {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words if len(w) > 3 and w not in _IDEA_STOP}
+
+
+def pick_fresh(cands: list[dict], recent: list[str]) -> dict:
+    """The best idea whose title shares no thing with a recent video's title: the Shrinking Swing Set came right after
+    the Sunk Cost Swing Set (2026-12-13). Falls back to the best one when every idea repeats."""
+    seen = set().union(*(_idea_things(t) for t in recent)) if recent else set()
+    for c in cands:
+        if not (_idea_things(str(c.get("title") or "")) & seen):
+            return c
+    return cands[0]
+
+
 def settle_place(notes: str, idea: dict) -> str:
     """Sunk Cost Movie Ticket 2026-12-13: the plan's place was "a library" and the chosen idea was about a movie
     ticket, so the script mixed reference shelves with a projector and credits and failed the story check twice
@@ -101,6 +121,7 @@ def script_words(doc: dict) -> int:
 class Factory:
     def __init__(self, base: str = BASE):
         self.c = httpx.Client(base_url=base, headers=H, timeout=180)
+        self.recent: list[str] = []  # recent videos' titles: a new idea doesn't repeat their thing
 
     # ------------------------------------------------------------ plumbing
     def _ok(self, r: httpx.Response):
@@ -235,8 +256,9 @@ class Factory:
 
     # ------------------------------------------------------------ production
     def produce(self, name: str, niche: dict, notes: str, fmt: str = "short", log=print, storyboard_notes: str = "",
-                plan: dict | None = None) -> dict:
+                plan: dict | None = None, recent: list[str] | None = None) -> dict:
         lng = fmt == "long"
+        self.recent = list(recent or [])
         plan = plan or {}
         self.story = None
         settings = {"topic": niche["topic"], "pillar": niche["pillar"], "audience": niche["audience"], "language": "en",
@@ -264,7 +286,7 @@ class Factory:
             raise FactoryError("no ideas")
         cands.sort(key=lambda i: (i.get("score") or {}).get("total", 0) if isinstance(i.get("score"), dict) else (i.get("score") or 0),
                    reverse=True)
-        idea = {k: v for k, v in cands[0].items() if k not in ("score", "source")}
+        idea = {k: v for k, v in pick_fresh(cands, getattr(self, "recent", [])).items() if k not in ("score", "source")}
         self.post(f"/projects/{pid}/ideas/choose", idea)
         # The project name is what StickFrame's originality check compares new ideas against.
         self._ok(self.c.patch(f"/projects/{pid}", json={"name": str(idea.get("title") or "")[:190] or pid}))

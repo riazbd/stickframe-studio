@@ -51,3 +51,20 @@ def test_the_plans_place_gives_way_to_the_chosen_ideas_place():
     out = settle_place(notes, {"title": "The Sunk Cost Movie Ticket"})
     assert "a library" not in out and "Sunk Cost Movie Ticket" in out and out.startswith("RULES") and out.endswith("SERIES: x")
     assert settle_place("no setting here", {"title": "t"}) == "no setting here"
+
+
+def test_a_new_idea_does_not_repeat_the_last_videos_thing():
+    from agency.factory import pick_fresh
+    cands = [{"title": "The Shrinking Swing Set"}, {"title": "The Gym Card You Never Use"}]
+    recent = ["The Sunk Cost Trap: 40 Hours Lost", "The Sunk Cost Swing Set"]
+    assert pick_fresh(cands, recent)["title"] == "The Gym Card You Never Use"
+    assert pick_fresh(cands[:1], recent)["title"] == "The Shrinking Swing Set"  # nothing else: the best one
+    assert pick_fresh(cands, [])["title"] == "The Shrinking Swing Set"
+
+
+def test_recent_titles_include_the_chosen_idea(monkeypatch):
+    from agency import strategist
+    monkeypatch.setattr(strategist.db, "rows", lambda sql, args=(): [
+        {"title": "The Sunk Cost Trap: 40 Hours Lost", "idea": '{"title": "The Sunk Cost Swing Set"}'},
+        {"title": None, "idea": None}])
+    assert strategist.recent_titles("n1") == ["The Sunk Cost Trap: 40 Hours Lost", "The Sunk Cost Swing Set"]
