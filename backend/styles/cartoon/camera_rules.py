@@ -4,7 +4,7 @@ from __future__ import annotations
 
 MAX_SHOT = 3.0
 ALLOWED_MOVES = ["static", "push_in", "pull_out", "drift", "shake", "pan_left", "pan_right"]
-FRAMINGS = {"wide": 1.0, "medium": 1.28, "close": 1.6, "insert": 1.75}
+FRAMINGS = {"wide": 1.0, "medium": 1.32, "close": 1.9, "insert": 2.0}
 MARGIN = 0.07     # keep framed subjects this far (in frame fractions) from the frame edge
 # Per format: ground line, head-centre height above the ground for a scale-1 character (rig: shin+thigh+spine+neck+
 # head_r of the body height, times the body height over the frame height), and the lowest/highest the head centre may
