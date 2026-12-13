@@ -239,8 +239,10 @@ def renumber_scenes(scenes: list[dict]) -> None:
         sc["scene_id"], sc["sequence"] = f"scene_{k:03d}", k
 
 
-def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
-    """AI storyboard. A long script is storyboarded part by part, each part with the story so far as context."""
+def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "", check=None) -> dict:
+    """AI storyboard. A long script is storyboarded part by part, each part with the story so far as context.
+    `check` runs before each part, so a cancelled job stops there instead of holding the AI lane for every part left
+    (2026-12-13: a timed-out storyboard kept running while the agency's second try queued behind it)."""
     segs_all = script.get("segments") or []
     # Shorts run to 28 lines now (story band): 24 lines in one answer dropped the first 17 (2026-12-12), so they are
     # asked for in parts too once they pass SHORT_CHUNK_AFTER.
@@ -258,6 +260,8 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "") -> dict:
                + (f" Story so far: {before}" if before else ""))
         got = None
         for tries in range(2):  # a part the model cannot do is asked once more; then the whole storyboard fails
+            if check:
+                check()
             try:
                 got = _generate_ai_part(sub, style_id, fmt, (notes + "\n\n" + cue).strip())
                 break

@@ -244,3 +244,31 @@ def test_everyday_time_words_are_read_as_one_of_the_three_looks():
     assert BackgroundSpec(time_of_day="morning").time_of_day == "day"
     assert BackgroundSpec(time_of_day="midnight").time_of_day == "night"
     assert BackgroundSpec(time_of_day="night").time_of_day == "night"
+
+
+def test_a_cancelled_storyboard_job_stops_before_the_next_part(monkeypatch):
+    # 2026-12-13: a timed-out storyboard kept asking the AI for every part left while the second try queued behind it
+    import pytest
+    from backend.storyboard import builder
+    segs = [{"id": f"seg_{i:03d}", "text": f"Line {i} of the story.", "beat": "build"} for i in range(1, 31)]
+    asked = []
+
+    class Cancelled(Exception):
+        pass
+
+    checks = {"n": 0}
+
+    def check():
+        checks["n"] += 1
+        if checks["n"] > 1:
+            raise Cancelled()
+
+    monkeypatch.setattr(builder, "_generate_ai_part", lambda *a, **k: (asked.append(1), {"storyboard": {"scenes": []}, "source": "ai:test"})[1])
+    with pytest.raises(Cancelled):
+        builder.generate_ai({"title": "t", "hook": "h", "segments": segs}, "CARTOON", "short", check=check)
+    assert asked == [1]
+
+
+def test_the_agency_gives_a_storyboard_in_parts_enough_time():
+    from agency import factory
+    assert factory.STORYBOARD_LIMIT_S["short"] >= 2400 and factory.STORYBOARD_LIMIT_S["long"] >= 7200

@@ -383,7 +383,8 @@ def _ai_storyboard(ctx, params):
     if sc is None:
         raise ValueError("Approve a script first")
     ctx.progress("ai", 0.1, "Building the storyboard")
-    res = generate_ai(sc["doc"], proj["style_id"], proj["format"], (proj.get("settings") or {}).get("storyboard_notes") or "")
+    res = generate_ai(sc["doc"], proj["style_id"], proj["format"], (proj.get("settings") or {}).get("storyboard_notes") or "",
+                      check=ctx.check)
     host = (proj.get("settings") or {}).get("host")
     if host:
         from ..storyboard.builder import cast_host

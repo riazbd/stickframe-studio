@@ -104,6 +104,9 @@ def pick_fresh(cands: list[dict], recent: list[str]) -> dict:
 
 
 STORYBOARD_TRIES = 2
+# A storyboard is asked for in parts of 10 lines (a story Short has 3, a long video 8-12), and on a day the fast free
+# models are used up each part takes about 5 minutes: the $5 Habit Short's 3 parts ran past 15 minutes (2026-12-13).
+STORYBOARD_LIMIT_S = {"short": 2400, "long": 7200}
 
 
 def settle_place(notes: str, idea: dict) -> str:
@@ -235,7 +238,8 @@ class Factory:
         # before anything is painted or narrated.
         for sb_try in range(STORYBOARD_TRIES):
             try:
-                self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "ai"}), "storyboard", 2700 if fmt == "long" else 900)
+                self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "ai"}), "storyboard",
+                          STORYBOARD_LIMIT_S[fmt])
                 break
             except FactoryError as e:
                 why = " ".join(str(e).split())[:400]
