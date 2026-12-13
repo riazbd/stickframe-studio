@@ -47,7 +47,8 @@ def test_the_painter_paints_the_named_place_not_the_layout():
 def test_painter_prompt_keeps_the_floor_clear_and_the_right_light():
     c = condense(kit().prompt("bedroom", "bedroom", "dusk", "", True))
     assert "bare open floor" in c and "night palette" not in c and "golden low sun" in c
-    assert "open clear ground" in condense(kit().prompt("street", "quiet street", "night", "", True))
+    assert "empty pavement in front" in condense(kit().prompt("street", "quiet street", "night", "", True))
+    assert "open clear ground" in condense(kit().prompt("park", "a city park", "day", "", True))
     assert len(condense(kit().prompt("street", "quiet street", "night", "tense", True)).split()) < 74
 
 

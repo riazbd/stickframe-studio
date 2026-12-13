@@ -195,6 +195,9 @@ def condense(prompt: str) -> str:
     if re.search(r"\b(indoor|room|kitchen|office|classroom|hallway|corridor|lab|shop|store|basement|elevator|theater|"
                  r"cinema|gym|hospital|cafe|restaurant|library|museum|lobby|bedroom|stairwell|bathroom)\b", place):
         bits.append("furniture against the walls, bare open floor in front")
+    elif re.search(r"\b(street|road|parking|car park|highway|kerb|curb|sidewalk|pavement|alley|garage)\b", place):
+        # 2026-12-13 parking meter Short: cars parked along the bottom edge, so the person stood over them
+        bits.append("empty pavement in front")
     else:
         bits.append("open clear ground in front")
     # SDXL warms every room to sunset unless the light is named plainly.

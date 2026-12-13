@@ -28,7 +28,7 @@ PROMPT = ("This picture must be an empty background set for an animation. Look c
           "partly hidden or reflected figures, silhouettes, posters and screens. Answer only with JSON: "
           '{"person": true or false (any human, humanoid figure, face, hand, mannequin or animal), '
           '"text": true or false (any readable letters, words or numbers), '
-          '"floor_blocked": true or false (a bed, sofa, table, counter or other big furniture fills the front of the '
+          '"floor_blocked": true or false (a bed, sofa, table, counter, parked car or other big thing fills the front of the '
           'floor along the bottom of the picture, so a person standing at the front would stand on it), '
           '"no_place": true or false (no readable place: a close-up of boards, a wall, ground or a texture fills the '
           'picture, with no far side, no horizon and nothing to show where it is), '
@@ -195,7 +195,7 @@ def acceptable(img: Image.Image) -> tuple[bool, str]:
     if r is None:
         return True, "unchecked"
     # 2026-12-12: rooms painted with the bed across the front left people standing on the blanket
-    bad = [k for k in ("person", "text") if r[k]] + (["furniture across the front floor"] if r.get("floor_blocked") else [])
+    bad = [k for k in ("person", "text") if r[k]] + (["something big across the front floor"] if r.get("floor_blocked") else [])
     if r.get("no_place"):  # 2026-12-12: two campfire scenes were bare wooden boards, the person floating on them
         bad.append("no readable place, only a surface")
     if r.get("no_ground"):  # 2026-12-12: mountain vistas with no near ground; the man stood on a far-off shack
@@ -214,7 +214,7 @@ def acceptable(img: Image.Image) -> tuple[bool, str]:
 FLOOR_PROMPT = (
     "This is an empty set painted for an animation. Cartoon people will be drawn standing in front of it. Find the open "
     "floor or ground near the front of the picture where a person could stand with both feet on the floor, not on "
-    "furniture, a rug edge, a bed, a table, a step or a wall. Give positions as fractions of the picture "
+    "furniture, a rug edge, a bed, a table, a car, a step or a wall. Give positions as fractions of the picture "
     "(0 = top or left edge, 1 = bottom or right edge). Answer only with JSON: "
     '{"feet_y": how far down that standing spot is, "person_h": how tall a normal adult standing there would look, as '
     'a fraction of the picture height, "horizon": how far down the eye-level line is (where the floor would meet the '
