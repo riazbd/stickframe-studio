@@ -64,6 +64,14 @@ class Overlay:
     params: dict = field(default_factory=dict)
 
 
+SEATED_KEYS = ("fh", "fk", "bh", "bk", "crouch", "lift")
+
+
+def _seated(p: Pose) -> bool:
+    """A pose with both thighs forward and both knees bent: the sitting pose, not a step or a crouch."""
+    return p.get("fh", 0.0) > 60 and p.get("bh", 0.0) > 55 and p.get("fk", 0.0) > 60
+
+
 class PoseTimeline:
     def __init__(self, base: Pose):
         self.keys: list[tuple[float, Pose, str]] = [(0.0, dict(base), "linear")]
@@ -845,6 +853,11 @@ class SceneRuntime:
             elif a in ("sit", "stand", "think", "shrug", "cower", "slump", "lean_in", "freeze", "determined", "talk", "point", "embrace", "celebrate"):
                 name = {"talk": "talk", "freeze": "freeze"}.get(a, a)
                 tgt_pose = pose(name)
+                cur = ch.poses.at(t0)
+                if a not in ("sit", "stand") and _seated(cur):
+                    # Tip Short 2026-12-13: a woman sitting in a booth "froze" and stood up off her seat; a seated
+                    # person thinks, talks, shrugs and freezes from the waist up and stays on the seat
+                    tgt_pose = {**tgt_pose, **{k: cur[k] for k in SEATED_KEYS if k in cur}}
                 ch.poses.move(t0, t0 + min(d, 0.45 if a not in ("sit", "stand") else d), tgt_pose, "anticipate_overshoot" if a in ("celebrate", "shrug") else ease)
                 if a == "point" and p.get("at"):
                     tp = self._pos_of(p["at"], t0)

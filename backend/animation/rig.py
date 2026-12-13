@@ -256,7 +256,8 @@ def chin_point(sk: Skeleton, prop: RigProportions) -> tuple[float, float]:
     return hx + sk.facing * r * 0.38, hy + r * 1.18
 
 
-def _reach_low_elbow(sk: Skeleton, prop: RigProportions, limb: str, target: tuple[float, float], weight: float) -> None:
+def _reach_low_elbow(sk: Skeleton, prop: RigProportions, limb: str, target: tuple[float, float], weight: float,
+                     low: bool = False) -> None:
     """IK that picks the natural one of the two ways an arm can bend to a point: seen from the front the lower
     elbow, turned the elbow forward, so a hand raised to the face never flings its elbow up or back."""
     H = prop.height * sk.scale
@@ -265,7 +266,7 @@ def _reach_low_elbow(sk: Skeleton, prop: RigProportions, limb: str, target: tupl
     for bend in (1.0, -1.0):
         elbow, end, _ = solve_two_bone(root, target, prop.upper_arm * H, prop.forearm * H, bend)
         # turned: the elbow comes forward, in front of the chest; seen from the front: the lower elbow
-        score = (elbow[0] - root[0]) * sk.facing if abs(sk.facing) >= 0.3 else elbow[1]
+        score = (elbow[0] - root[0]) * sk.facing if abs(sk.facing) >= 0.3 and not low else elbow[1]
         if score > best_score:
             best, best_score = (elbow, end), score
     elbow, end = best
@@ -291,7 +292,9 @@ def hand_to_chin(sk: Skeleton, prop: RigProportions, weight: float) -> None:
         sk.joints["f_elbow"] = (e0[0] + (elbow[0] - e0[0]) * w, e0[1] + (elbow[1] - e0[1]) * w)
         sk.joints["f_hand"] = (h0[0] + (chin[0] - h0[0]) * w, h0[1] + (chin[1] - h0[1]) * w)
     else:
-        _reach_low_elbow(sk, prop, "f", chin, weight)
+        # Tip Short 2026-12-13: side-on, the elbow-forward bend held the upper arm out level with the chest and laid the
+        # forearm across the mouth, which read as an arm thrown over the face; the chin rests on a fist, elbow down
+        _reach_low_elbow(sk, prop, "f", chin, weight, low=True)
     ex, ey = sk.joints["f_elbow"]
     _reach_low_elbow(sk, prop, "b", (ex - sk.facing * H * 0.01, ey + H * 0.018), weight)
 

@@ -307,4 +307,22 @@ def space_people(scene: dict) -> bool:
         mid = min(max((xa + xb) / 2, 0.12 + PEOPLE_GAP / 2), 0.88 - PEOPLE_GAP / 2)
         a["x"], b["x"] = round(mid - PEOPLE_GAP / 2, 3), round(mid + PEOPLE_GAP / 2, 3)
         changed = True
+    # Tip Short 2026-12-13: the guest "walked to x 0.6" and ended inside the host standing at 0.7, which the judge saw
+    # as a hug. A walk to a spot ends at least PEOPLE_GAP short of anyone already standing there.
+    where = {c.get("ref"): float(c.get("x", 0.5)) for c in cast}
+    for e in sorted(evs, key=lambda e: float(e.get("start", 0) or 0)):
+        p = e.get("params") or {}
+        if e.get("action") not in ("walk_to", "run_to") or e.get("target") not in where or not isinstance(p.get("x"), (int, float)):
+            continue
+        x0, x = where[e["target"]], float(p["x"])
+        for ref, ox in where.items():
+            if ref == e["target"] or abs(x - ox) >= PEOPLE_GAP:
+                continue
+            side = -1 if x0 < ox else 1
+            nx = ox + side * PEOPLE_GAP
+            if not 0.08 <= nx <= 0.92:
+                nx = ox - side * PEOPLE_GAP
+            p["x"] = x = round(nx, 3)
+            changed = True
+        where[e["target"]] = x
     return changed

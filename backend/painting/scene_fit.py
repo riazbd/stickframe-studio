@@ -53,11 +53,25 @@ def _touched_refs(scene: dict) -> set[str]:
     return refs
 
 
+# Frames 2026-12-13 ("Why a Bigger Tip Saves Money"): a woman sat on thin air in a painted booth, because the chair
+# set under her hips was a static set piece and the painting, which can't know where she sits, was left to draw it.
+# A seat that holds a sitting or lying person is the person's prop, not the place's.
+SEATS = {"chair", "bed", "stool", "bench", "sofa", "couch"}
+SEATED_POSES = {"sit", "sitting", "lying"}
+
+
+def _has_sitter(scene: dict) -> bool:
+    if any(c.get("pose") in SEATED_POSES for c in scene.get("characters") or []):
+        return True
+    return any(e.get("action") in SEATED_POSES for e in scene.get("animation_events") or [])
+
+
 def static_set_pieces(scene: dict) -> list[dict]:
-    """Set-piece props in the scene that no event touches."""
+    """Set-piece props in the scene that no event touches and nobody sits on."""
     touched = _touched_refs(scene)
+    sat = _has_sitter(scene)
     return [p for p in scene.get("props") or [] if p.get("prop_id") in SET_PIECES and p.get("ref") not in touched
-            and not p.get("held_by")]
+            and not p.get("held_by") and not (sat and p.get("prop_id") in SEATS)]
 
 
 def hidden_prop_refs(scene: dict) -> set[str]:

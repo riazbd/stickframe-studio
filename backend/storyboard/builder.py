@@ -918,6 +918,44 @@ NO_FLOOR_SMALL = {"cash", "battery", "hourglass", "lock", "headphones", "candle"
 FLOAT_LABEL_LIFT = 0.3
 
 
+# Tip Short 2026-12-13: cash that was picked up and "placed on the bill folder" landed on the restaurant floor, because
+# a move with no height puts a prop on the ground. A small thing that is moved, picked up or shown, but never lifted
+# onto something, ends in the hand of whoever picks it up (or any free hand), with no trip to the floor.
+_PROP_MOVES = {"prop_move", "prop_fall", "pick_up", "reach", "drop", "throw", "kick", "push", "pull"}
+
+
+def _lifted(ref, evs: list[dict]) -> bool:
+    return any(e.get("action") == "prop_move" and e.get("target") == ref and (e.get("params") or {}).get("y") is not None
+               for e in evs)
+
+
+def _moves_prop(e: dict, ref) -> bool:
+    if e.get("action") not in _PROP_MOVES:
+        return False
+    p = e.get("params") or {}
+    return e.get("target") == ref or any(p.get(k) == ref for k in ("prop_ref", "prop", "object", "target_ref", "at"))
+
+
+HELD_SMALL_U = 14.0      # a bill, a battery or a lock in a hand is about a hand's length (rig units), not chest-wide
+NOT_HANDED = {"candle"}   # nobody carries a lit candle around a restaurant: it is someone's only if they pick it up
+
+
+def _small_prop_holder(q: dict, sc: dict, props: list[dict], any_hand: bool = True) -> str | None:
+    ref = q.get("ref")
+    cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True) and not c.get("in_vehicle")]
+    taken = {str(p.get("held_by") or "") for p in props if p.get("held_by") and p is not q}
+    picker = next((e.get("target") for e in sc.get("animation_events", []) or []
+                   if e.get("action") in ("pick_up", "reach") and _moves_prop(e, ref)), None)
+    order = [c for c in cast if c.get("ref") == picker]
+    if any_hand:
+        order += [c for c in cast if c.get("ref") != picker and _hands_free(c)]
+    for c in order:
+        for limb in ("f", "b"):
+            if f"{c['ref']}.{limb}" not in taken:
+                return f"{c['ref']}.{limb}"
+    return None
+
+
 def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
     """Parking-meter Short 2026-12-13: coffee cups, a pizza slice, a ticket and a calculator lay about on pavements and
     office floors. A hand-sized thing belongs in a hand: when no hand is free it stays out of the picture, unless it is
@@ -926,8 +964,9 @@ def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
     for sc in scenes:
         props = sc.get("props", []) or []
         evs = sc.get("animation_events", []) or []
+        # a reach alone doesn't move a thing (Tip Short: a seated woman "reached for the menu" lying on the floor)
         moved = {str(e.get("target") or "") for e in evs if e.get("action") not in PROP_LOOKS} | \
-                {str((e.get("params") or {}).get(k) or "") for e in evs if e.get("action") in FLOOR_MOVES
+                {str((e.get("params") or {}).get(k) or "") for e in evs if e.get("action") in FLOOR_MOVES - {"reach"}
                  for k in ("prop", "at", "object", "target_ref")}
         cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True) and not c.get("in_vehicle")]
         gone = set()
@@ -937,9 +976,19 @@ def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
                     and q.get("layer", "main") == "main" and not str(q.get("ref", "")).startswith("named_"):
                 if q.get("prop_id") in FLOAT_LABELS and ground_y is not None:
                     q["y"] = round(ground_y - FLOAT_LABEL_LIFT, 3)
-                elif q.get("prop_id") in NO_FLOOR_SMALL and q.get("ref") not in moved:
-                    gone.add(q.get("ref"))
-                    notes.append(f"{sc.get('scene_id')}: {q['prop_id']} left off the floor")
+                elif q.get("prop_id") in NO_FLOOR_SMALL and not _lifted(q.get("ref"), evs):
+                    holder = _small_prop_holder(q, sc, props, any_hand=q.get("prop_id") not in NOT_HANDED)
+                    if holder is None:
+                        gone.add(q.get("ref"))
+                        notes.append(f"{sc.get('scene_id')}: {q['prop_id']} left off the floor")
+                    else:
+                        ref = q.get("ref")
+                        q.update(held_by=holder, x=next((float(c.get("x", 0.5)) for c in cast
+                                                         if c.get("ref") == holder.split(".")[0]), q.get("x", 0.5)),
+                                 scale=round(min(float(q.get("scale", 1.0) or 1.0), NAMED_HELD_SCALE,
+                                                 HELD_SMALL_U / max(pd.size)), 3))
+                        sc["animation_events"] = evs = [e for e in evs if not _moves_prop(e, ref)]
+                        notes.append(f"{sc.get('scene_id')}: {q['prop_id']} into {holder}")
                 continue
             if pd is None or not pd.handheld or max(pd.size) > 32 or q.get("held_by") or q.get("y") is not None \
                     or q.get("layer", "main") != "main" or q.get("prop_id") in FLOOR_OK or q.get("ref") in moved:
@@ -951,6 +1000,7 @@ def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
             if free is not None:
                 q.update(held_by=f"{free['ref']}.f", x=float(free.get("x", 0.5)),
                          scale=min(float(q.get("scale", 1.0) or 1.0), NAMED_HELD_SCALE))
+                sc["animation_events"] = evs = [e for e in evs if not (e.get("action") == "reach" and _moves_prop(e, q.get("ref")))]
                 if free.get("pose") in ("stand", "idle"):
                     free["pose"] = "hold"
                 notes.append(f"{sc.get('scene_id')}: {q['prop_id']} into {free['ref']}'s hand")
@@ -960,7 +1010,8 @@ def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
         if gone:
             sc["props"] = [q for q in props if q.get("ref") not in gone]
             sc["animation_events"] = [e for e in evs if e.get("target") not in gone and not
-                                      (e.get("action") == "point" and (e.get("params") or {}).get("target_ref") in gone)]
+                                      (e.get("action") == "point" and (e.get("params") or {}).get("target_ref") in gone)
+                                      and not any(_moves_prop(e, r) for r in gone)]
     return notes
 
 
