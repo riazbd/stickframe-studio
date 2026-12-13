@@ -118,6 +118,32 @@ def _pseudo_stereo(x: np.ndarray, delay: float = 0.011) -> np.ndarray:
     return np.stack([x * 0.98 + r * 0.02, r * 0.98 + x * 0.02], axis=1)
 
 
+# The owner, 2026-12-11: background music "not too loud and not too low". Measured while the narrator speaks, the
+# voice sits this far above the music and ambience together. Under the lower bound words get lost; above the upper
+# one the music is gone. The bed is moved into the window before the mix is mastered, not only reported after.
+VOICE_OVER_BED = (15.0, 22.0)
+BED_MOVE_MAX = 12.0  # dB the bed may be moved either way
+
+
+def balance_bed(voice: np.ndarray, mus: np.ndarray, amb: np.ndarray, duck: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """(music, ambience, dB moved). Moves music and ambience together so the voice sits VOICE_OVER_BED above them."""
+    speaking = duck < 0.97
+    if not np.any(speaking) or not np.any(mus) and not np.any(amb):
+        return mus, amb, 0.0
+    v = audio_io.rms_db(voice[speaking])
+    b = audio_io.rms_db((mus + amb)[speaking])
+    if not (np.isfinite(v) and np.isfinite(b)):
+        return mus, amb, 0.0
+    gap = v - b
+    lo, hi = VOICE_OVER_BED
+    move = (gap - lo) if gap < lo else (gap - hi) if gap > hi else 0.0  # negative: the bed comes down
+    move = max(-BED_MOVE_MAX, min(BED_MOVE_MAX, move))
+    if abs(move) < 0.1:
+        return mus, amb, 0.0
+    g = _gain(move)
+    return mus * g, amb * g, move
+
+
 def render_mix(plan: dict, out_path: Path, stems_dir: Path | None = None, cache_dir: Path | None = None) -> dict:
     dur = float(plan["duration"])
     n = int(math.ceil(dur * SR))
@@ -181,6 +207,7 @@ def render_mix(plan: dict, out_path: Path, stems_dir: Path | None = None, cache_
             src = synth.fade(src[: int(float(c["duration"]) * SR)], 0.002, 0.05).astype(np.float32)
         synth.place(fx, src * _gain(float(c.get("volume_db", -18))), int(float(c["at"]) * SR))
 
+    mus, amb, bed_adjust = balance_bed(voice, mus, amb, duck)
     mix = np.stack([voice, voice], axis=1) + _pseudo_stereo(mus) + _pseudo_stereo(amb, 0.017) + np.stack([fx, fx], axis=1)
 
     # loudness normalization: measure, gain, limit, verify
@@ -223,7 +250,7 @@ def render_mix(plan: dict, out_path: Path, stems_dir: Path | None = None, cache_
     report = {
         "path": str(out_path), "duration": n / SR, "sample_rate": SR, "channels": 2,
         "integrated_lufs": final.get("integrated_lufs"), "true_peak_dbtp": final.get("true_peak_dbtp"), "lra": final.get("lra"),
-        "target_lufs": target, "applied_gain_db": round(gain_db, 2), "limiter_max_reduction_db": round(gr, 2),
+        "target_lufs": target, "applied_gain_db": round(gain_db, 2), "bed_adjust_db": round(bed_adjust, 1), "limiter_max_reduction_db": round(gr, 2),
         "clipping_ratio": audio_io.clipping_ratio(mix),
         "narration_rms_db": round(v_rms, 1), "bed_rms_db_under_voice": round(bed_rms, 1),
         "voice_to_bed_db": round(v_rms - bed_rms, 1) if np.isfinite(bed_rms) else None,
