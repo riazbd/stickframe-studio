@@ -1679,6 +1679,7 @@ SHORTS_ZOOM = 1.4
 SHORTS_GROUND_ON_SCREEN = 0.80
 SHORTS_MAX_TEXT_WORDS = 4
 SHORTS_TEXT_MIN_Y = 0.3
+SHORTS_FACE_BAND_END = 0.62  # a Short's heads and bodies stand between the text line and here
 SHORTS_OPENING_MIN_Y = 0.1   # opening titles sit at the top, clear of the app's own buttons
 SHORTS_TEXT_GAP = 0.07       # two texts on screen at the same time keep this much height between their centres
 SHORTS_PROP_CLEAR = 0.12   # a prop this close to a figure's x overlaps the body
@@ -1816,6 +1817,7 @@ def fit_group(shot: dict, scene: dict, ground_y: float) -> None:
 def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev_pose: str | None = None,
                   text_top: float = SHORTS_TEXT_MIN_Y, fixed_camera: bool = False) -> dict:
     keep = []
+    people = any(c.get("visible", True) for c in scene.get("characters", []) or [])
     for t in scene.get("texts", []) or []:
         if len(str(t.get("text", "")).split()) > SHORTS_MAX_TEXT_WORDS:
             continue
@@ -1824,6 +1826,8 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
         top = SHORTS_OPENING_MIN_Y if str(t.get("ref", "")).startswith("open_") else text_top
         if float(t.get("y", 0.5)) < top:
             t["y"] = top
+        elif top == text_top and people and top < float(t.get("y", 0.5)) < SHORTS_FACE_BAND_END:
+            t["y"] = top  # "3:02 AM" sat across the narrator's face (farm Short): words go above the heads
         keep.append(t)
     unstack_texts(keep)
     scene["texts"] = keep

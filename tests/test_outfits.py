@@ -25,3 +25,11 @@ def test_the_stranger_in_pajamas_loses_the_wide_brim_hat_but_keeps_it_in_a_coat(
     assert look_for("stranger", "s", "plaid pajamas").hair_style != "hat"
     assert look_for("stranger", "s", "long grey coat").hair_style == "hat"
     assert look_for("stranger", "s", "pajamas and a hat").hair_style == "hat"
+
+
+def test_a_number_on_screen_goes_above_the_heads_not_across_a_face():
+    from backend.storyboard.builder import shorts_layout, SHORTS_TEXT_MIN_Y
+    sc = {"scene_id": "s", "duration": 3.0, "characters": [{"ref": "a", "character_id": "rowan", "x": 0.5}],
+          "texts": [{"ref": "t", "text": "3:02 AM", "y": 0.45}], "props": [], "animation_events": []}
+    shorts_layout(sc, 0.7)
+    assert sc["texts"][0]["y"] == SHORTS_TEXT_MIN_Y
