@@ -1968,6 +1968,27 @@ POSE_FAMILIES = [
 ]
 
 
+# The Doom-Pile Detour 2026-12-13, judge: "the transition between frames is jarring due to the lack of camera
+# movement"; in The Open Tab Trail 8 of 12 scenes held a locked-off camera. A Short's scene with no camera move of its
+# own slowly pushes in, a few percent, so every picture is alive; one person alone only, so nobody is pushed out.
+GENTLE_PUSH = 0.04
+
+
+def gentle_push(scenes: list[dict]) -> int:
+    n = 0
+    for sc in scenes:
+        cam = sc.setdefault("camera", {})
+        if str(cam.get("move") or "static") != "static":
+            continue
+        if any(e.get("target") == "camera" for e in sc.get("animation_events", []) or []):
+            continue
+        if sum(1 for c in sc.get("characters", []) or [] if c.get("visible", True)) > 1:
+            continue
+        cam["move"], cam["intensity"] = "push_in", GENTLE_PUSH
+        n += 1
+    return n
+
+
 # The Open Tab Trail 2026-12-13, judge: "the character remains in the exact same pose on the same chair throughout the
 # entire video". A lead who sits in two scenes stands up for the rest, unless a line sits them down again.
 SIT_FAMILY = ("sit", "think", "talk", "stand", "idle")
@@ -2418,6 +2439,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     if fmt == "short":
         vary_gestures(scenes)
     vary_base_poses(scenes)
+    if fmt == "short":
+        gentle_push(scenes)
     if poses is None or "talk" in poses:
         populate_places(scenes, narration)  # after spacing and seating: the crowd stands clear of the cast
     st.finish_film(scenes, fmt)

@@ -56,3 +56,15 @@ def test_a_lead_does_not_sit_on_the_same_chair_all_video():
     for sc in scenes:
         sitting = sc["characters"][0]["pose"] == "sit"
         assert bool(sc["props"]) == sitting and bool(sc["animation_events"]) == sitting
+
+
+def test_a_locked_off_scene_with_one_person_pushes_in_gently():
+    from backend.storyboard.builder import GENTLE_PUSH, gentle_push
+    one = {"camera": {"move": "static"}, "characters": [{"ref": "a", "visible": True}], "animation_events": []}
+    two = {"camera": {"move": "static"}, "characters": [{"ref": "a"}, {"ref": "b"}], "animation_events": []}
+    shaken = {"camera": {"move": "static"}, "characters": [{"ref": "a"}],
+              "animation_events": [{"target": "camera", "action": "camera_shake"}]}
+    panned = {"camera": {"move": "pan_left", "intensity": 0.1}, "characters": [{"ref": "a"}], "animation_events": []}
+    assert gentle_push([one, two, shaken, panned]) == 1
+    assert one["camera"] == {"move": "push_in", "intensity": GENTLE_PUSH}
+    assert two["camera"]["move"] == shaken["camera"]["move"] == "static" and panned["camera"]["move"] == "pan_left"

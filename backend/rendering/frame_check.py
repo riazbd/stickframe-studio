@@ -146,8 +146,12 @@ def _repair(scene: dict, issues: list[dict], fmt: str) -> list[str]:
             p = e.get("params") or {}
             if e.get("target") == c.get("ref") and e.get("action") in ("walk_to", "run_to") and isinstance(p.get("x"), (int, float)):
                 p["x"] = round(min(hi, max(lo, float(p["x"]))), 3)
-        x = float(c["x"])
+        walks = sorted((float(e.get("start", 0) or 0), float(e["params"]["x"])) for e in scene.get("animation_events") or []
+                       if e.get("target") == c.get("ref") and e.get("action") in ("walk_to", "run_to")
+                       and isinstance((e.get("params") or {}).get("x"), (int, float)))
         for sh in scene.get("shots") or []:
+            # where she stands when the shot starts: her mark, or where her last walk before it took her
+            x = next((wx for ws, wx in reversed(walks) if ws <= float(sh.get("start", 0) or 0) + 0.3), float(c["x"]))
             # a close shot aimed elsewhere (an insert of the cat, the judge's "frame with nobody in it") turns to take
             # her in: halfway when the two are close, on her when they are not
             if not isinstance(sh.get("focus_x"), (int, float)):
