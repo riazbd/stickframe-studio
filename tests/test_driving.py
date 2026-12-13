@@ -45,3 +45,22 @@ def test_the_runtime_seats_the_driver_with_the_car():
     car = rt.props["drive_car"].state(1.0)
     hero = rt.chars["hero"].state(1.0)
     assert abs(hero.x - car.x) < 0.05 * 1080 and hero.y < car.y
+
+
+def test_every_scene_of_a_drive_keeps_the_driver_in_the_car():
+    # the Ohio Short read again 2026-12-13: only the "driving through" line got the car; the rest showed a chair on the road
+    nar = {"a": "You are driving through rural Ohio at midnight.", "b": "You keep your foot heavy on the gas pedal.",
+           "c": "Then you see it again. Mile marker sixty six.", "d": "You get out and walk toward the trees."}
+    scenes = []
+    for sid, (tpl, pose) in zip("abcd", [("road", "stand"), ("road", "sit"), ("forest", "sit"), ("forest", "stand")]):
+        sc = _scene(tpl)
+        sc["narration_segment_ids"] = [sid]
+        sc["characters"][0]["pose"] = pose
+        sc["props"] = [{"ref": "c1", "prop_id": "chair", "x": 0.3}, {"ref": "s1", "prop_id": "sign", "x": 0.5}]
+        scenes.append(sc)
+    for sc in scenes:
+        seat_drivers([sc], nar, "short", 0.7)
+    assert [sc["characters"][0].get("in_vehicle") for sc in scenes] == ["drive_car", "drive_car", "drive_car", None]
+    props = {q["prop_id"]: q for q in scenes[2]["props"]}
+    assert "chair" not in props and props["sign"]["x"] == 0.86 and "car_side" in props
+    assert {q["prop_id"] for q in scenes[3]["props"]} == {"chair", "sign"}

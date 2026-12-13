@@ -1167,6 +1167,20 @@ DRIVING = re.compile(
 DRIVE_PLACES = {"road", "street", "city", "parking", "field", "forest", "beach", "alley"}
 CAR_SCALE = {"short": 0.74, "long": 0.95}
 ROAD_DROP = 0.08
+# 2026-12-13, the same Ohio Short read again: only the one line that said "driving through" got the car; the other 15
+# scenes ("foot heavy on the gas pedal", "the car rolls through the shadows", "the passenger side glass") showed the
+# driver sitting on a kitchen chair in the middle of the road. In a story about a drive, a scene on the road whose line
+# or planned action is about the car, or whose lead sits, is in the car too, unless the line has them get out.
+CAR_WORDS = re.compile(
+    r"\b(?:steering wheel|wheel|windshield|windscreen|dashboard|gas pedal|accelerator|brakes?|headlights?|high beams|"
+    r"tail ?lights|tires|tyres|bumper|passenger (?:side|seat|door|window)|driver'?s? (?:side|seat|door|window)|"
+    r"rear-?view|side mirror|ignition|engine|seat ?belt|cabin|car|truck|van|steer(?:s|ed|ing)?|speed(?:ometer)?|"
+    r"mile marker|lane)\b", re.I)
+OUT_OF_CAR = re.compile(r"\b(?:get|gets|got|getting|step|steps|stepped|climb|climbs|climbed|jump|jumps|jumped) "
+                        r"(?:out|outside)\b|\bon foot\b|\bwalk(?:s|ed|ing)? (?:away|back|over|toward|towards|to)\b|"
+                        r"\b(?:bus|bench|train|subway|tram|bicycle|bike)\b", re.I)
+ROADSIDE = {"sign", "streetlight", "tree", "mailbox", "hydrant", "cone", "phone_booth"}
+CAR_FURNITURE = {"chair", "stool", "bench", "sofa", "couch", "bed", "table", "desk"}
 CAR_STILL = {"walk_to", "run_to", "enter", "exit", "jump", "fall", "sit", "stand", "crouch", "step_back", "pick_up",
              "drop", "give", "push", "pull", "embrace", "dance", "hide"}
 
@@ -1175,13 +1189,20 @@ def seat_drivers(scenes: list[dict], narration: dict[str, str] | None, fmt: str,
     narration = narration or {}
     notes = []
     parks = any(PARKING.search(t or "") for t in narration.values())  # "feed the meter" in a story about parking
+    story = " ".join(str(t or "") for t in narration.values())
+    story_drives = bool(DRIVING.search(story))
     for sc in scenes:
         text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        plan = " ".join(str(sc.get(k) or "") for k in ("main_action", "summary"))
         bg = sc.get("background") or {}
-        if not DRIVING.search(text) or bg.get("template") not in DRIVE_PLACES:
+        if bg.get("template") not in DRIVE_PLACES:
             continue
         cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
         if not cast:
+            continue
+        seated = cast[0].get("pose") in ("sit", "drive")
+        if not DRIVING.search(text) and not (story_drives and not OUT_OF_CAR.search(text)
+                                             and (CAR_WORDS.search(text) or CAR_WORDS.search(plan) or seated)):
             continue
         s = CAR_SCALE.get(fmt, 0.8)
         lead = cast[0]
@@ -1193,13 +1214,19 @@ def seat_drivers(scenes: list[dict], narration: dict[str, str] | None, fmt: str,
         for c in cast[2:]:
             c["visible"] = False
         refs = {c.get("ref") for c in riders}
-        gone = {q.get("ref") for q in sc.get("props", []) or []}
+        # a seat or a table has no place on the road; a sign or a shape by the road stays (the mile marker is the plot)
+        keep = [q for q in sc.get("props", []) or [] if q.get("prop_id") not in CAR_FURNITURE and q.get("prop_id") != "car_side"
+                and not str(q.get("held_by") or "").partition(".")[0] in refs and q.get("ref") != "drive_car"]
+        gone = {q.get("ref") for q in sc.get("props", []) or []} - {q.get("ref") for q in keep}
+        for q in keep:  # a roadside sign behind the car stood on the driver's head: it moves to the roadside ahead
+            if q.get("prop_id") in ROADSIDE and isinstance(q.get("x"), (int, float)) and abs(float(q["x"]) - 0.5) < 0.3:
+                q["x"] = 0.14 if flip else 0.86
         parked = bool(re.search(r"\b(?:park(?:ed|s|ing)?|pulled over|stopped|idl(?:e|ing))\b", text, re.I))
         # on the near lane, in front of the pavement the people stand on (it sat on the kerb at the ground line)
         y = round(min(0.95, ground_y + ROAD_DROP), 3) if ground_y is not None else None
         sc["props"] = [{"ref": "drive_car", "prop_id": "car_side", "x": 0.5, "y": y, "scale": s, "layer": "foreground",
                         "visible": True, "flip": flip, "state": {"lights": 1 if bg.get("time_of_day") in ("night", "dusk") else 0,
-                                                                 "moving": 0 if parked else 1}}]
+                                                                 "moving": 0 if parked else 1}}] + keep
         loc = str(bg.get("location") or "").strip()
         if "across the picture" not in loc:
             # the car is side-on, so the road has to run across the frame, not away into the distance
