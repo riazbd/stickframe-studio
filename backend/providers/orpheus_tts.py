@@ -87,18 +87,26 @@ def cost(texts: list[str]) -> tuple[int, int]:
     return len(pieces), sum(tokens_for(p) for p in pieces)
 
 
+TERMS_RETRY_S = 3600  # after a terms refusal, try again an hour later (the owner may have accepted them meanwhile)
+
+
 def refused_today() -> bool:
-    """Groq refused the model today for a reason that won't pass by itself (terms not accepted, model gone)."""
+    """Groq refused the model for a reason that won't pass by itself (terms not accepted, model gone), and nothing
+    has worked since. 2026-12-13: the owner accepted the terms 40 minutes after the refusal, and a day-long skip
+    would have kept their voice off until tomorrow, so a refusal holds for an hour, and any success ends it."""
+    from datetime import datetime, timedelta
+
     from sqlalchemy import select
 
     from ..database.db import session_scope
     from ..database.models import ProviderUsage
     with session_scope() as s:
-        n = s.execute(select(ProviderUsage.id).where(ProviderUsage.provider_id == PROVIDER,
-                                                     ProviderUsage.ts >= quota.day_start(PROVIDER),
-                                                     ProviderUsage.ok.is_(False),
-                                                     ProviderUsage.error.like(f"%{TERMS_MARK}%")).limit(1)).first()
-    return n is not None
+        last = s.execute(select(ProviderUsage.ok, ProviderUsage.error, ProviderUsage.ts)
+                         .where(ProviderUsage.provider_id == PROVIDER, ProviderUsage.ts >= quota.day_start(PROVIDER))
+                         .order_by(ProviderUsage.ts.desc()).limit(1)).first()
+    if last is None or last.ok or TERMS_MARK not in str(last.error or ""):
+        return False
+    return datetime.utcnow() - last.ts < timedelta(seconds=TERMS_RETRY_S)
 
 
 def fits(texts: list[str]) -> bool:

@@ -81,6 +81,15 @@ def test_terms_refusal_stops_orpheus_for_the_day(client, groq_key):  # noqa: F81
     finally:
         http.set_transport(None)
     assert orpheus_tts.refused_today() and not orpheus_tts.fits(["Hello."])
+    # an hour later it is tried again: the owner may have accepted the terms meanwhile
+    from datetime import timedelta
+
+    from backend.database.db import session_scope
+    from backend.database.models import ProviderUsage
+    with session_scope() as s:
+        for row in s.query(ProviderUsage).filter(ProviderUsage.provider_id == orpheus_tts.PROVIDER):
+            row.ts = row.ts - timedelta(seconds=orpheus_tts.TERMS_RETRY_S + 5)
+    assert not orpheus_tts.refused_today()
 
 
 def test_a_long_video_that_does_not_fit_the_day_is_not_started(groq_key, monkeypatch):
