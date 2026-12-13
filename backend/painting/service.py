@@ -368,6 +368,13 @@ def _cloudflare(pid, style_id, remaining, painted, notes, stats, progress, allow
         try:
             img, neurons = cloudflare_painter.paint(j["prompt"], j["seed"])
         except Exception as e:  # noqa: BLE001 - quota or provider error: stop using Cloudflare for this batch
+            if "nsfw" in str(e).lower():
+                # parking-meter Short 2026-12-13: one ordinary street prompt tripped Cloudflare's filter and the whole
+                # batch stopped. A refused prompt is about that picture only: the others still go to Cloudflare.
+                log.info("cloudflare refused one prompt as unsafe: %s", j["prompt"][:240])
+                notes.append(f"Cloudflare refused the {j['group']['key']} prompt (filter); the next painter takes it")
+                left.append(j)
+                continue
             notes.append(f"Cloudflare painting stopped: {str(e)[:200]}")
             left += remaining[i:]
             break
