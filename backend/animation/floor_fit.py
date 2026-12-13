@@ -20,6 +20,16 @@ HORIZON_MIN, HORIZON_MAX = 0.30, 0.62
 FOCUS_MIN, FOCUS_MAX = 0.30, 0.75
 
 
+LANE_MIN = 0.22      # an open-floor reading narrower than this is not trusted (the reader guessed)
+BODY_HALF = 0.06     # half a standing person's width, as a fraction of the frame width
+GAP = 0.14           # two people's centres at least this far apart (staging.PEOPLE_GAP)
+FOLLOW_SHOT = 0.1    # a shot centred this close to a person's old place follows them to the new one
+MARGIN = 0.02        # feet at least this far below the base of furniture: in front of it, not on it
+K_FORWARD = 1.2      # a person may step forward until drawn this much larger than at the front feet line
+SIDE_REACH = 0.3     # how far sideways a person may move to find open floor
+PROP_HALF = 0.04
+
+
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
@@ -56,12 +66,22 @@ def fit_scene(scene: dict, ground: float, horizon: float, char_h: float) -> tupl
     pnt = bg.get("painting") if isinstance(bg.get("painting"), dict) else {}
     fl = pnt.get("floor")
     p = plan(fl, ground, horizon, char_h) if isinstance(fl, dict) else None
+    top = _profile(pnt.get("floor_top"))
     if p is None:
-        return scene, None
+        if not top:
+            return scene, None
+        sc = copy.deepcopy(scene)
+        keep_off_furniture(sc, top, ground, horizon)
+        return sc, None
     g1, h1, fit = p["ground"], p["horizon"], p["fit"]
-    if abs(g1 - ground) < 0.005 and abs(fit - 1.0) < 0.01 and abs(h1 - horizon) < 0.005:
+    lane = clear_lane(fl)
+    if lane:
+        p["lane"] = lane
+    if abs(g1 - ground) < 0.005 and abs(fit - 1.0) < 0.01 and abs(h1 - horizon) < 0.005 and not lane and not top:
         return scene, p
     sc = copy.deepcopy(scene)
+    if lane:
+        keep_on_open_floor(sc, lane)
     movers = set()
     for key in ("characters", "props"):
         for spec in sc.get(key) or []:
@@ -83,4 +103,178 @@ def fit_scene(scene: dict, ground: float, horizon: float, char_h: float) -> tupl
     cam = sc.get("camera")
     if isinstance(cam, dict) and isinstance(cam.get("focus_y"), (int, float)):
         cam["focus_y"] = round(_clamp(float(cam["focus_y"]) + (g1 - ground), FOCUS_MIN, FOCUS_MAX), 4)
+    if top:
+        keep_off_furniture(sc, top, g1, h1)
     return sc, p
+
+
+def clear_lane(floor: dict) -> tuple[float, float] | None:
+    """Where across the picture the open floor is, (left, right) as fractions of the frame width, from the floor
+    reading, or None when the reading has no usable range."""
+    try:
+        lo, hi = float(floor["clear_left"]), float(floor["clear_right"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    lo, hi = max(0.0, lo), min(1.0, hi)
+    if hi - lo < LANE_MIN or (lo <= 0.02 and hi >= 0.98):
+        return None  # too narrow to trust, or the whole width: nothing to keep people off
+    return round(lo, 4), round(hi, 4)
+
+
+def keep_on_open_floor(sc: dict, lane: tuple[float, float]) -> None:
+    """2026-12-13, owner's screenshots of "The Supermarket Floor Rule": a man stood on a painted shelf and on the
+    checkout counter, because every x across the picture was taken as floor. People, the spots they walk to and things
+    standing on the floor stay inside the open floor the reading found; shots aimed at a moved person follow them."""
+    lo, hi = lane[0] + BODY_HALF, lane[1] - BODY_HALF
+    if hi <= lo:
+        lo = hi = (lane[0] + lane[1]) / 2
+    moved: dict[str, tuple[float, float]] = {}
+    for c in sc.get("characters") or []:
+        if c.get("in_vehicle") or not isinstance(c.get("x"), (int, float)) or isinstance(c.get("y"), (int, float)):
+            continue
+        x0 = float(c["x"])
+        x1 = round(_clamp(x0, lo, hi), 4)
+        if x1 != x0:
+            c["x"] = x1
+            moved[c.get("ref")] = (x0, x1)
+    people = sorted((c for c in sc.get("characters") or [] if c.get("ref") in moved or c.get("visible", True))
+                    , key=lambda c: float(c.get("x", 0.5)))
+    people = [c for c in people if not c.get("in_vehicle") and isinstance(c.get("x"), (int, float))
+              and not isinstance(c.get("y"), (int, float)) and float(c.get("depth") or 0) < 0.5]
+    if moved and len(people) > 1 and any(float(b["x"]) - float(a["x"]) < GAP for a, b in zip(people, people[1:])):
+        span = GAP * (len(people) - 1)
+        mid = _clamp((lo + hi) / 2, BODY_HALF + span / 2, 1 - BODY_HALF - span / 2)
+        for k, c in enumerate(people):
+            x0 = moved.get(c.get("ref"), (float(c["x"]), 0))[0]
+            c["x"] = round(mid - span / 2 + k * GAP, 4)
+            moved[c.get("ref")] = (x0, c["x"])
+    for q in sc.get("props") or []:
+        if q.get("held_by") or isinstance(q.get("y"), (int, float)) or q.get("layer", "main") != "main" \
+                or not isinstance(q.get("x"), (int, float)):
+            continue
+        q["x"] = round(_clamp(float(q["x"]), lane[0] + 0.03, lane[1] - 0.03), 4)
+    for ev in sc.get("animation_events") or []:
+        prm = ev.get("params")
+        if ev.get("action") in ("walk_to", "run_to") and isinstance(prm, dict) and isinstance(prm.get("x"), (int, float)):
+            prm["x"] = round(_clamp(float(prm["x"]), lo, hi), 4)
+    shots = list(sc.get("shots") or [])
+    cam = sc.get("camera")
+    if isinstance(cam, dict):
+        shots.append(cam)
+    for sh in shots:
+        fx = sh.get("focus_x")
+        if not isinstance(fx, (int, float)):
+            continue
+        for x0, x1 in moved.values():
+            if abs(float(fx) - x0) <= FOLLOW_SHOT:
+                sh["focus_x"] = round(_clamp(float(fx) + (x1 - x0), 0.1, 0.9), 4)
+                break
+
+
+def _profile(v) -> list[float] | None:
+    if not isinstance(v, list) or len(v) < 8:
+        return None
+    try:
+        out = [float(x) for x in v]
+    except (TypeError, ValueError):
+        return None
+    return out if all(0.0 <= x <= 1.0 for x in out) else None
+
+
+def _need(top: list[float], x: float, half: float) -> float:
+    """How low feet at `x` must be to stand in front of everything the body covers (fraction of frame height)."""
+    n = len(top)
+    a = max(0, int((x - half) * n))
+    b = min(n, int((x + half) * n) + 1)
+    return max(top[a:b] or [0.0]) + MARGIN
+
+
+def _depth_k(depth) -> float:
+    try:
+        d = float(depth or 0.0)
+    except (TypeError, ValueError):
+        d = 0.0
+    return max(0.4, 1.0 - 0.6 * max(0.0, min(0.9, d)))  # scene_runtime.depth_place
+
+
+def _side_spot(top: list[float], x: float, y: float, half: float, taken: list[float]) -> float | None:
+    """The nearest x where feet at `y` are on open floor and nobody else stands, or None."""
+    for step in range(1, int(SIDE_REACH / 0.01) + 1):
+        for x1 in (x + step * 0.01, x - step * 0.01):
+            if 0.1 <= x1 <= 0.9 and _need(top, x1, half) <= y and all(abs(x1 - t) >= GAP for t in taken):
+                return round(x1, 4)
+    return None
+
+
+def keep_off_furniture(sc: dict, top: list[float], ground: float, horizon: float) -> None:
+    """2026-12-13, owner's screenshots of "The Supermarket Floor Rule": a man stood on a painted shelf and on the
+    checkout counter. A figure placed further back (depth) has its feet higher in the frame; when the painted
+    furniture's base is lower than those feet, the figure reads as standing on it. Such a person steps forward until
+    their feet are in front of it (drawn a little larger, as anyone nearer the camera is), or, when that would take
+    too big a step, moves sideways to open floor. `top` is floor_mask.floor_profile of the picture as framed."""
+    span = max(1e-3, ground - horizon)
+    moved: dict[str, tuple[float, float]] = {}
+    chars = [c for c in sc.get("characters") or [] if not c.get("in_vehicle") and isinstance(c.get("x"), (int, float))
+             and not isinstance(c.get("y"), (int, float))]
+    for c in chars:
+        x = float(c["x"])
+        k = _depth_k(c.get("depth"))
+        y = horizon + span * k
+        need = _need(top, x, BODY_HALF)
+        if y >= need:
+            continue
+        k_need = (need - horizon) / span
+        if k_need <= 1.0:
+            c["depth"] = round((1.0 - k_need) / 0.6, 4)
+            if c["depth"] <= 0.001:
+                c.pop("depth")
+        elif k_need <= K_FORWARD:
+            c.pop("depth", None)
+            c["y"] = round(need, 4)
+            c["scale"] = round(float(c.get("scale", 1.0) or 1.0) * k_need / k, 4)
+        else:
+            taken = [float(o["x"]) for o in chars if o is not c]
+            x1 = _side_spot(top, x, y, BODY_HALF, taken)
+            if x1 is not None:
+                c["x"] = x1
+                moved[c.get("ref")] = (x, x1)
+    feet = {c.get("ref"): (float(c["y"]) if isinstance(c.get("y"), (int, float)) else horizon + span * _depth_k(c.get("depth")))
+            for c in sc.get("characters") or [] if isinstance(c.get("x"), (int, float))}
+    for ev in sc.get("animation_events") or []:
+        prm = ev.get("params")
+        if ev.get("action") not in ("walk_to", "run_to") or not isinstance(prm, dict) \
+                or not isinstance(prm.get("x"), (int, float)) or ev.get("target") not in feet:
+            continue
+        x = float(prm["x"])
+        k = _depth_k(prm["depth"]) if "depth" in prm else None
+        y = horizon + span * k if k is not None else feet[ev.get("target")]
+        need = _need(top, x, BODY_HALF)
+        if y >= need:
+            continue
+        if k is not None and (need - horizon) / span <= 1.0:
+            prm["depth"] = round((1.0 - (need - horizon) / span) / 0.6, 4)
+            continue
+        x1 = _side_spot(top, x, y, BODY_HALF, [])
+        if x1 is not None:
+            prm["x"] = x1
+    for q in sc.get("props") or []:
+        if q.get("held_by") or isinstance(q.get("y"), (int, float)) or q.get("layer", "main") != "main" \
+                or not isinstance(q.get("x"), (int, float)):
+            continue
+        x = float(q["x"])
+        if _need(top, x, PROP_HALF) > ground:
+            x1 = _side_spot(top, x, ground, PROP_HALF, [])
+            if x1 is not None:
+                q["x"] = x1
+    if moved:
+        shots = list(sc.get("shots") or [])
+        if isinstance(sc.get("camera"), dict):
+            shots.append(sc["camera"])
+        for sh in shots:
+            fx = sh.get("focus_x")
+            if not isinstance(fx, (int, float)):
+                continue
+            for x0, x1 in moved.values():
+                if abs(float(fx) - x0) <= FOLLOW_SHOT:
+                    sh["focus_x"] = round(_clamp(float(fx) + (x1 - x0), 0.1, 0.9), 4)
+                    break

@@ -63,3 +63,61 @@ def test_floors_are_read_once_per_picture_and_shape(monkeypatch, tmp_path):
     assert service.measure_floors(pid, "short") == 0
     out = service.attach(pid, [{"background": {"template": "room", "time_of_day": "day"}}], "CARTOON", "short")
     assert out[0]["background"]["painting"]["floor"]["feet_y"] == 0.9
+
+
+def test_people_stay_on_the_open_floor_the_reading_found():
+    # owner's screenshots 2026-12-13: a man stood on a painted shelf and on the checkout counter
+    from backend.animation.floor_fit import BODY_HALF, clear_lane
+    floor = {"feet_y": 0.72, "person_h": 0.5, "horizon": 0.45, "clear_left": 0.35, "clear_right": 0.85}
+    sc = {"background": {"painting": {"floor": floor}},
+          "characters": [{"ref": "a", "x": 0.2, "scale": 1.0}, {"ref": "b", "x": 0.45, "scale": 1.0},
+                         {"ref": "car", "x": 0.1, "in_vehicle": "c"}],
+          "props": [{"ref": "box", "prop_id": "box", "x": 0.05}, {"ref": "cup", "prop_id": "cup", "x": 0.05, "held_by": "a.f"}],
+          "animation_events": [{"action": "walk_to", "target": "b", "params": {"x": 0.97}}],
+          "shots": [{"start": 0, "focus_x": 0.22, "zoom": 1.6}], "camera": {"focus_x": 0.5}}
+    out, p = fit_scene(sc, 0.70, 0.45, 0.5)
+    xs = {c["ref"]: c["x"] for c in out["characters"]}
+    assert 0.35 + BODY_HALF - 1e-6 <= xs["a"] < xs["b"] <= 0.85 - BODY_HALF + 1e-6 and xs["b"] - xs["a"] >= 0.14 - 1e-6
+    assert xs["car"] == 0.1 and out["props"][1]["x"] == 0.05 and out["props"][0]["x"] >= 0.35
+    assert out["animation_events"][0]["params"]["x"] <= 0.85 - BODY_HALF + 1e-6
+    assert abs(out["shots"][0]["focus_x"] - (0.22 + xs["a"] - 0.2)) < 1e-3
+    assert clear_lane({"clear_left": 0.0, "clear_right": 1.0}) is None and clear_lane({"clear_left": 0.4, "clear_right": 0.5}) is None
+
+
+# the aisle of "The Supermarket Floor Rule" as floor_mask reads it: a counter's base at 0.65 across the middle
+AISLE = [0.559, 0.559, 0.559, 0.662, 0.681, 0.681, 0.644, 0.644, 0.641, 0.641, 0.647] + [0.65] * 16 + \
+        [0.534, 0.534, 0.0, 0.0, 0.0, 0.659, 0.662, 0.678, 0.694]
+
+
+def test_people_set_back_in_the_room_step_in_front_of_painted_furniture():
+    # owner's screenshots 2026-12-13: depth 0.4 put the man's feet at 0.642, above the counter's base - he stood on it
+    from backend.animation.floor_fit import MARGIN, _depth_k
+    sc = {"background": {"painting": {"floor_top": AISLE}},
+          "characters": [{"ref": "a", "x": 0.5, "depth": 0.4, "scale": 1.0}, {"ref": "b", "x": 0.85, "scale": 1.0},
+                         {"ref": "s", "x": 0.3, "y": 0.6, "scale": 1.0}],
+          "animation_events": [{"action": "walk_to", "target": "a", "params": {"x": 0.4, "depth": 0.6}}]}
+    out, p = fit_scene(sc, 0.70, 0.46, 0.5)
+    assert p is None  # no vision reading: the style's feet line stays
+    a, b, s = out["characters"]
+    assert 0.46 + 0.24 * _depth_k(a["depth"]) >= 0.65 + MARGIN - 1e-3 and a["depth"] > 0.1 and a["x"] == 0.5
+    assert b == {"ref": "b", "x": 0.85, "scale": 1.0} and s["y"] == 0.6  # already in front; set on something on purpose
+    prm = out["animation_events"][0]["params"]
+    assert 0.46 + 0.24 * _depth_k(prm["depth"]) >= 0.65 + MARGIN - 1e-3
+
+
+def test_a_person_too_far_behind_furniture_moves_sideways_to_open_floor():
+    from backend.animation.floor_fit import BODY_HALF, _need
+    top = [0.2] * 12 + [0.9] * 12 + [0.2] * 12  # a big counter in front, across the middle third
+    sc = {"background": {"painting": {"floor_top": top}},
+          "characters": [{"ref": "a", "x": 0.5, "scale": 1.0}], "props": [{"ref": "cart", "prop_id": "cart", "x": 0.55}],
+          "shots": [{"start": 0, "focus_x": 0.5}]}
+    out, _ = fit_scene(sc, 0.70, 0.46, 0.5)
+    x = out["characters"][0]["x"]
+    assert _need(top, x, BODY_HALF) <= 0.70 and abs(x - 0.5) < 0.3
+    assert _need(top, out["props"][0]["x"], 0.04) <= 0.70
+    assert abs(out["shots"][0]["focus_x"] - x) < 1e-6
+
+
+def test_a_bad_floor_profile_is_ignored():
+    sc = {"background": {"painting": {"floor_top": [2.0] * 36}}, "characters": [{"ref": "a", "x": 0.5}]}
+    assert fit_scene(sc, 0.70, 0.46, 0.5)[0] is sc
