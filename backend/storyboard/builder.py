@@ -2403,6 +2403,34 @@ def calm_threats(scenes: list[dict]) -> list[str]:
     return notes
 
 
+MOVES = re.compile(r"\b(walk\w*|run\w*|ran|driv\w*|drove|head(?:s|ed|ing)? (?:to|for|home|out|back)|go(?:es|ing)? (?:to|home|out|back)|"
+                   r"went|arriv\w*|leav\w*|left|enter\w*|step(?:s|ped)? (?:out|outside|inside|in)|back home|get(?:s)? home|"
+                   r"later|next (?:day|morning|week|night)|that (?:night|evening)|tomorrow|morning|meanwhile|across town)\b", re.I)
+
+
+def stay_unless_moved(scenes: list[dict], narration: dict[str, str] | None, templates: list[str]) -> list[str]:
+    """Swing Set Short 2026-12-13: the lines never left the swing set, but the model moved the story to "the edge of
+    the forest" and then "the road beside the field", and she stood in the middle of a road. In a Short the story
+    stays where it is unless the line names a new place or says someone goes somewhere or time moves on."""
+    narration = narration or {}
+    notes = []
+    for i in range(1, len(scenes)):
+        prev, bg = scenes[i - 1].get("background") or {}, scenes[i].setdefault("background", {})
+        if bg.get("template") == prev.get("template"):
+            continue  # another view of the same kind of place (the bed, the window) is variety, not a jump
+        text = " ".join(narration.get(sid, "") for sid in scenes[i].get("narration_segment_ids") or [])
+        if not text or narration_place(text, templates) or MOVES.search(text):
+            continue
+        old = bg.get("location")
+        for k in ("template", "location", "view", "time_of_day", "weather"):
+            if k in prev:
+                bg[k] = prev[k]
+            else:
+                bg.pop(k, None)
+        notes.append(f"{scenes[i].get('scene_id')}: stays at '{bg.get('location')}' (the line goes nowhere; was '{old}')")
+    return notes
+
+
 def fold_stray_places(scenes: list[dict], max_places: int = SHORT_MAX_PLACES) -> list[str]:
     """A Short stays in a few places. Judge 2026-12-12 on "The Rooftop Water Tank Rule": the story jumped from a
     balcony to a hallway, a lobby, back to the balcony and out to a street, eight places in twelve scenes, and
@@ -2459,6 +2487,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         fill_void_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
         follow_unnamed_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
         if fmt == "short":
+            stay_unless_moved(scenes, narration, [t for t in st.background_templates() if t != "blank"])
             fold_stray_places(scenes)
         tense = bool(narration) and story_tone(narration) == "tense"
         if not tense:

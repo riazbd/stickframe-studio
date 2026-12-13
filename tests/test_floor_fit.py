@@ -242,3 +242,17 @@ def test_a_swing_set_story_draws_the_swing_set_behind_the_people_and_keeps_it_ru
     assert p1["prop_id"] == "swing_set" and p1["layer"] == "background" and p1["x"] > 0.5 and p2["x"] < 0.5
     assert p1["state"]["rust"] == 1 and p2["state"]["rust"] == 1 and p2["state"]["lean"] > 0
     assert scenes[2]["props"] == []
+
+
+def test_a_short_stays_where_it_is_unless_the_line_moves_it():
+    from backend.storyboard.builder import stay_unless_moved
+    park = {"template": "field", "location": "park swing set"}
+    scenes = [{"scene_id": "s1", "background": dict(park), "narration_segment_ids": ["a"]},
+              {"scene_id": "s2", "background": {"template": "forest", "location": "the edge of the forest"}, "narration_segment_ids": ["b"]},
+              {"scene_id": "s3", "background": {"template": "road", "location": "the road"}, "narration_segment_ids": ["c"]},
+              {"scene_id": "s4", "background": {"template": "room", "location": "your kitchen"}, "narration_segment_ids": ["d"]}]
+    nar = {"a": "Forty hours on this swing.", "b": "A kid on a bike stops.", "c": "You walk away down the road.",
+           "d": "That night you count the hours."}
+    stay_unless_moved(scenes, nar, ["field", "forest", "road", "room", "kitchen"])
+    assert scenes[1]["background"]["location"] == "park swing set"
+    assert scenes[2]["background"]["template"] == "road" and scenes[3]["background"]["location"] == "your kitchen"
