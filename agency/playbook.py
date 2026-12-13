@@ -55,7 +55,8 @@ def shorts_rules(length: dict | None = None) -> str:
 # twice in a row. `niches` limits a form to the niches it suits (None = any): every form suits the ADHD series.
 STORY_FORMS = [
     {"id": "pov", "niches": None, "text": "Second-person POV: the viewer ('you') lives the moment step by step, in one real place."},
-    {"id": "mystery", "niches": None, "text": "A small mystery: open on a strange event, drop two clues, reveal the cause at the end."},
+    {"id": "mystery", "niches": None, "text": "A small everyday mystery: something is missing or strange, two real clues, and the "
+     "cause turns out to be an ordinary moment at home or work (the keys were in the fridge)."},
     {"id": "two_people", "niches": None, "text": "Two people talk it out: one of them gets it wrong, the other "
      "shows why, and the narrator carries the story around them."},
     {"id": "myth_truth", "niches": None, "text": "Myth vs truth: start with what most people believe, show it "
@@ -75,12 +76,14 @@ STORY_FORMS = [
 # More places (plan phase 6): a suggested main setting per video, rotated, so the channel doesn't live in one living
 # room. The idea can overrule it when the story needs another place.
 SETTINGS = [
-    "a city street in the rain at night", "a snowy cabin in the woods", "a beach at sunset", "a forest trail in autumn",
-    "a busy diner", "a school hallway", "a supermarket aisle", "a subway train", "a park on a sunny afternoon",
-    "a quiet desert road", "a farm at dawn", "a small apartment kitchen", "an office late in the evening",
-    "a gas station at night", "a mountain lake", "a library", "a backyard in summer", "a bus stop in the snow",
-    "a hospital waiting room", "a camping site by a campfire", "a rooftop at night", "a coffee shop", "a laundromat",
-    "a train station platform",
+    # ADHD Riot 2026-12-13: "The Doom-Pile Detour" was sent to "a supermarket aisle" and invented a hidden room behind
+    # a shelf; "The Open Tab Trail" to a campsite. ADHD moments happen where people live, work and study, so the
+    # suggested places are those, each one a place the painter and the scene plan know.
+    "a messy bedroom late at night", "a home desk covered in sticky notes", "a small apartment kitchen",
+    "a living room on a lazy Sunday", "an open-plan office", "an office meeting room", "a school classroom",
+    "a school hallway between classes", "a supermarket aisle", "a city street in the morning rush",
+    "a bus stop in the morning", "an apartment hallway by the front door", "a parking garage",
+    "a bedroom at 3 AM", "a kitchen on a busy weekday morning", "an office late in the evening",
 ]
 
 
@@ -128,7 +131,8 @@ ADHD_CARE = ("Respectful and on the viewer's side: laugh with ADHD, never at it.
              "the moment ('anyone else do this?') and never tell a viewer they have ADHD: no diagnosis or self-test, "
              "no medication, dose or treatment advice, no cure claims, no invented statistics. A brain fact only when "
              "it is well established, said simply and without overclaiming. Owner: the channel also comforts real "
-             "people with ADHD, so every video leaves them feeling understood, not broken or lazy.")
+             "people with ADHD, so every video leaves them feeling understood, not broken or lazy. Real everyday moments "
+             "people recognise, told plainly: no fantasy worlds, hidden rooms, magic or mystery quests.")
 
 NICHES = [
     {"id": "adhd_life", "name": "ADHD moments", "style": ENGINE, "pillar": "ADHD everyday life",
