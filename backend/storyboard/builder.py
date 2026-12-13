@@ -1824,6 +1824,84 @@ LONG_MID_MIN_DUR = 5.0
 LONG_GROUP_MARGIN = 0.1
 
 
+WALK_STOP_GAP = 0.1  # a walk "to" a thing stops about this far short of it (the runtime's stand-off, roughly)
+
+
+def lead_x_at(scene: dict, ref: str, t: float) -> float | None:
+    """Where a figure stands at time t after the walks, runs, entrances and steps back before t (stage x)."""
+    c = next((c for c in scene.get("characters", []) or [] if c.get("ref") == ref), None)
+    if c is None:
+        return None
+    x = float(c.get("x", 0.5) or 0.5)
+    right = c.get("facing", "right") != "left"
+    where = {str(o.get("ref")): float(o.get("x", 0.5) or 0.5)
+             for o in (scene.get("props", []) or []) + (scene.get("characters", []) or []) if o.get("x") is not None}
+    for e in sorted(scene.get("animation_events", []) or [], key=lambda e: float(e.get("start", 0) or 0)):
+        t0 = float(e.get("start", 0) or 0)
+        if e.get("target") != ref or t0 >= t:
+            continue
+        a, p = e.get("action"), e.get("params") or {}
+        if a in ("walk_to", "run_to", "enter"):
+            x0 = x
+            if a != "enter" and p.get("to") in where:
+                tx = where[p["to"]]
+                x = tx - WALK_STOP_GAP * (1 if tx > x0 else -1)
+            elif isinstance(p.get("x"), (int, float)):
+                x = float(p["x"])
+            if x != x0:
+                right = x > x0
+        elif a == "step_back":
+            x -= float(p.get("distance", 0.045)) * (1 if right else -1)
+        elif a == "turn" and p.get("facing") in ("left", "right"):
+            right = p["facing"] == "right"
+    return x
+
+
+def camera_zoom_at(scene: dict, t: float) -> float:
+    """The extra zoom the scene's camera move adds at time t (see SceneRuntime._compile_camera)."""
+    cam = scene.get("camera") or {}
+    mv, k = cam.get("move", "static"), float(cam.get("intensity", 0.06) or 0.06)
+    u = min(1.0, max(0.0, t / max(1e-6, float(scene.get("duration", 1) or 1))))
+    if mv == "push_in":
+        return 1.0 + k * u
+    if mv == "pull_out":
+        return 1.0 + k * (1 - u)
+    if mv in ("pan_left", "pan_right", "tilt_up", "tilt_down"):
+        return 1.0 + k
+    if mv == "drift":
+        return 1.0 + k * 0.5
+    return 1.03 if mv == "shake" else 1.0
+
+
+def follow_walks(scene: dict) -> None:
+    """2026-12-13 parking meter Short: a close shot framed where the woman stood when the scene began, after she had
+    walked across the shop, so she was cut in half at the frame edge. Every closer shot is checked against where the
+    lead is when it starts and when it ends: the face stays in, and an insert leaves the lead wholly in or out."""
+    from ..styles.cartoon.camera_rules import keep_head_in_width, no_half_face
+    lead = next((c for c in scene.get("characters", []) or [] if c.get("visible", True) and not c.get("in_vehicle")), None)
+    shots = scene.get("shots") or []
+    if lead is None or not shots:
+        return
+    dur = float(scene.get("duration", 0) or 0)
+    for k, sh in enumerate(shots):
+        if float(sh.get("zoom", 1.0) or 1.0) <= 1.05:
+            continue
+        t0 = float(sh.get("start", 0) or 0)
+        t1 = float(shots[k + 1].get("start", dur)) if k + 1 < len(shots) else dur
+        for t in (t0 + 0.05, max(t0 + 0.05, t1 - 0.05)):
+            x = lead_x_at(scene, lead["ref"], t)
+            if x is None:
+                continue
+            # the scene's own camera move zooms about the frame centre on top of the shot: check at the zoom seen
+            z, kc = float(sh.get("zoom", 1.0) or 1.0), camera_zoom_at(scene, t)
+            probe = dict(sh, zoom=z * kc)
+            (no_half_face if sh.get("label") == "insert" else keep_head_in_width)(probe, x)
+            half = 0.5 / z
+            sh["focus_x"] = round(min(1 - half, max(half, float(probe["focus_x"]))), 3)
+            if float(probe["zoom"]) < z * kc - 1e-6:  # it had to widen to fit
+                sh["zoom"] = round(max(1.0, float(probe["zoom"]) / kc), 3)
+
+
 def long_layout(scene: dict, ground_y: float, index: int = 0) -> dict:
     """Frame a long (16:9) scene that has no shots of its own: a wide shot that fits everyone and every prop in it,
     and, on alternate scenes long enough to hold it, a cut to a medium shot of the lead."""
@@ -2015,6 +2093,9 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         if not getattr(st.traits, "canvas_continuation", False) and (poses is None or "drive" in poses):
             seat_drivers([sc], narration, fmt, st.ground_y(fmt))  # last of the layout rules: the car and its seat win
         st.ensure_motion_density(sc, fmt)
+        if fmt == "short" and not getattr(st.traits, "fixed_camera", False) \
+                and not getattr(st.traits, "canvas_continuation", False):
+            follow_walks(sc)
     st.finish_film(scenes, fmt)
     if fmt == "long" and not getattr(st.traits, "fixed_camera", False) \
             and not getattr(st.traits, "canvas_continuation", False):
