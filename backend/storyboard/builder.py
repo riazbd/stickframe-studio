@@ -602,6 +602,11 @@ FEELINGS = (  # strongest first: the first feeling a sentence names is the face 
     ("smug", r"clever|outsmart\w*|knew it|told you so|trick(?:ed)?"),
     ("confused", r"confus\w*|puzzl\w*|strange|weird|doesn.?t make sense|baffl\w*"),
     ("curious", r"curious|wonder\w*|secret\w*|discover\w*|what if|mystery|interesting"),
+    # parking-meter Short 2026-12-13, judge: "expression remains neutral despite losing money and facing a $40 fine".
+    # Lines that name no feeling still carry one when they say what happens to the viewer's money or plans.
+    ("worried", r"fined?|fines|penalt\w*|ticket(?:ed)?|lost|los(?:e|es|ing)|wast(?:e|es|ed|ing)|gone|overpa\w*|adds? up|"
+                r"debt\w*|broke|late fees?|mistake\w*|trap\w*|scam\w*|drain\w*|bleed\w*"),
+    ("happy", r"sav(?:e|es|ed|ing)|bargain|win(?:s|ning)?|earn\w*|profit\w*|bonus|paid off|pays off"),
 )
 FEELING_RX = [(k, re.compile(r"\b(?:" + rx + r")\b", re.I)) for k, rx in FEELINGS]
 SENTENCE_RX = re.compile(r"[^.!?]+[.!?]*")
