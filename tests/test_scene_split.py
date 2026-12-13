@@ -235,3 +235,12 @@ def test_a_part_that_fails_twice_fails_the_storyboard(monkeypatch):
     import pytest as _pt
     with _pt.raises(builder.GenerationFailed, match="failed twice"):
         builder.generate_ai({"title": "L", "hook": "L", "segments": segs}, "B1", "long")
+
+
+def test_everyday_time_words_are_read_as_one_of_the_three_looks():
+    # 2026-12-13: a whole storyboard was refused because one scene's time of day was "evening"
+    from backend.storyboard.schema import BackgroundSpec
+    assert BackgroundSpec(time_of_day="Evening").time_of_day == "dusk"
+    assert BackgroundSpec(time_of_day="morning").time_of_day == "day"
+    assert BackgroundSpec(time_of_day="midnight").time_of_day == "night"
+    assert BackgroundSpec(time_of_day="night").time_of_day == "night"

@@ -161,6 +161,12 @@ class LightSpec(_M):
         return safe_color(v, "#ffd28a")
 
 
+# 2026-12-13: a whole storyboard was refused because one scene said "evening"; everyday words map to the three looks
+TIME_WORDS = {"morning": "day", "noon": "day", "midday": "day", "afternoon": "day", "daytime": "day",
+              "dawn": "dusk", "sunrise": "dusk", "evening": "dusk", "sunset": "dusk", "twilight": "dusk",
+              "golden hour": "dusk", "midnight": "night", "late night": "night", "nighttime": "night"}
+
+
 class BackgroundSpec(_M):
     template: str = "blank"
     time_of_day: Literal["day", "dusk", "night"] = "day"
@@ -170,6 +176,14 @@ class BackgroundSpec(_M):
     location: str = Field("", max_length=120)  # place description for the painter; scenes at one place share a painting
     paint: bool = True  # False keeps the style's hand-built background for this scene
     painting: dict | None = None  # attached at render time by backend.painting.service.attach (never stored)
+
+    @field_validator("time_of_day", mode="before")
+    @classmethod
+    def _everyday_time(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            w = v.strip().lower()
+            return TIME_WORDS.get(w, w)
+        return v
 
 
 class AnimationEvent(_M):
