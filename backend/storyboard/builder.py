@@ -888,6 +888,42 @@ def _named_in_plan(pid: str, sc: dict) -> bool:
     return pid in named_props(plan) or pid.replace("_", " ") in plan
 
 
+_GARMENT = re.compile(r"\b(raincoat|trench|overcoat|parka|coat|cloak|poncho|jacket|windbreaker|bomber|hoodie|sweatshirt|"
+                      r"suit|blazer|tuxedo|sweater|jumper|cardigan|uniform|scrubs|overalls|pajamas|pyjamas|pjs|"
+                      r"nightgown|nightshirt|robe|bathrobe|flannel|t-shirt|tshirt|shirt|blouse|dress|jeans|shorts|"
+                      r"skirt|hat|fedora|beanie|cap|scarf|glasses)\b", re.I)
+
+
+def own_outfits(scenes: list[dict], narration: dict[str, str] | None) -> list[str]:
+    """Farm-silo Short 2026-12-13: the lines put the neighbour in plaid pajamas and the model gave the same pajamas to
+    the narrator too, so two people wore one outfit. An outfit shared by several people stays only on those whose own
+    scenes (plan or spoken line) name the garment; with nobody named, it stays on whoever wore it first."""
+    narration = narration or {}
+    by_wear: dict[str, list[str]] = {}
+    text: dict[str, str] = {}
+    for sc in scenes:
+        said = " ".join([str(sc.get("summary") or ""), str(sc.get("main_action") or "")]
+                        + [str(narration.get(i) or "") for i in sc.get("narration_segment_ids") or []]).lower()
+        for c in sc.get("characters", []) or []:
+            cid, w = str(c.get("character_id") or ""), str(c.get("wears") or "").strip().lower()
+            text[cid] = text.get(cid, "") + " " + said
+            if w and cid not in by_wear.setdefault(w, []):
+                by_wear[w].append(cid)
+    fixes = []
+    for w, cids in by_wear.items():
+        if len(cids) < 2:
+            continue
+        garments = {g.lower() for g in _GARMENT.findall(w)}
+        named = [c for c in cids if any(re.search(rf"\b{re.escape(g)}\b", text.get(c, "")) for g in garments)]
+        keep = set(named or cids[:1])
+        for sc in scenes:
+            for c in sc.get("characters", []) or []:
+                if str(c.get("wears") or "").strip().lower() == w and str(c.get("character_id") or "") not in keep:
+                    c["wears"] = ""
+        fixes += [f"{c}: not in {w}" for c in cids if c not in keep]
+    return fixes
+
+
 def cap_repeated_props(scenes: list[dict], narration: dict[str, str] | None) -> list[str]:
     """Parking-meter Short 2026-12-13: the model put the same warning sign in 7 of 14 scenes, a calculator in 3 more.
     A thing the line doesn't name, lying in the picture rather than held, shows in a few scenes, not in every one."""
@@ -2269,6 +2305,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         no_clones(scenes, tense)
         people_in_every_scene(scenes, tense)
         cap_repeated_props(scenes, narration)
+        own_outfits(scenes, narration)
         hand_loose_props(scenes)  # the model's own props first: they get the free hand
         show_named_props(scenes, narration, st.ground_y(fmt))
         no_litter(scenes, st.ground_y(fmt))

@@ -1,0 +1,27 @@
+from backend.storyboard.builder import own_outfits
+from backend.styles.cartoon.character_system import look_for
+
+
+def _sc(cid, wears, summary, seg=None):
+    return {"summary": summary, "main_action": "", "narration_segment_ids": [seg] if seg else [],
+            "characters": [{"ref": "a", "character_id": cid, "wears": wears}]}
+
+
+def test_one_outfit_stays_on_the_person_the_lines_dress_in_it():
+    scenes = [_sc("rowan", "plaid pajamas", "Rowan stares through a window", "s1"),
+              _sc("stranger", "plaid pajamas", "The neighbor steps out wearing plaid pajamas", "s2"),
+              _sc("rowan", "plaid pajamas", "Rowan holds a breath")]
+    own_outfits(scenes, {"s1": "Your neighbor knows better.", "s2": "He steps out in plaid pajamas."})
+    assert [s["characters"][0]["wears"] for s in scenes] == ["", "plaid pajamas", ""]
+
+
+def test_an_outfit_only_one_person_wears_is_left_alone():
+    scenes = [_sc("rowan", "yellow raincoat", "Rowan walks"), _sc("mara", "", "Mara waves")]
+    own_outfits(scenes, {})
+    assert scenes[0]["characters"][0]["wears"] == "yellow raincoat"
+
+
+def test_the_stranger_in_pajamas_loses_the_wide_brim_hat_but_keeps_it_in_a_coat():
+    assert look_for("stranger", "s", "plaid pajamas").hair_style != "hat"
+    assert look_for("stranger", "s", "long grey coat").hair_style == "hat"
+    assert look_for("stranger", "s", "pajamas and a hat").hair_style == "hat"

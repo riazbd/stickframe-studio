@@ -145,6 +145,9 @@ def _apply_wears(look: toon.Look, wears: str) -> toon.Look:
             if colour:
                 ch["accent"] = colour
             colour = None
+    if ch.get("top_style") not in (None, "coat", "blazer", "uniform") and "hair_style" not in ch \
+            and look.hair_style in ("hat", "cap"):
+        ch["hair_style"] = "short"  # a neighbour in pajamas keeps no wide-brim hat from the coat-and-hat wardrobe
     if colour and "top" not in ch and "bottom" not in ch:
         ch["top"] = colour  # "the girl in red": a colour alone is the colour of what they wear on top
     if ch.get("top") and ch["top"] == look.bottom and "bottom" not in ch:
