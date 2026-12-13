@@ -158,7 +158,8 @@ class Weather:
             rr = rad * h
             dr.ellipse((gx - rr, gy - rr, gx + rr, gy + rr), fill=c)
         ghost = ghost.filter(ImageFilter.GaussianBlur(max(1.0, 3 * self.k)))
-        out += np.asarray(ghost).astype(np.float32) / 255.0 * (0.5 if not dusk else 0.6)
+        # faint: at full strength the ghosts read as floating orbs over faces and knees (Swing Set Short 2026-12-13)
+        out += np.asarray(ghost).astype(np.float32) / 255.0 * (0.22 if not dusk else 0.3)
         return out * (0.95 if dusk else 0.8)
 
     def _moon_layer(self) -> np.ndarray:

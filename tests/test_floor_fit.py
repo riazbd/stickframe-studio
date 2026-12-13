@@ -256,3 +256,31 @@ def test_a_short_stays_where_it_is_unless_the_line_moves_it():
     stay_unless_moved(scenes, nar, ["field", "forest", "road", "room", "kitchen"])
     assert scenes[1]["background"]["location"] == "park swing set"
     assert scenes[2]["background"]["template"] == "road" and scenes[3]["background"]["location"] == "your kitchen"
+
+
+def test_the_same_words_on_the_picture_show_once():
+    from backend.storyboard.builder import texts_once
+    scenes = [{"texts": [{"ref": "t1", "text": "40 HR"}]}, {"texts": []}, {"texts": [{"ref": "t2", "text": "40 hr"}]},
+              {"texts": [{"ref": "t3", "text": "41 HR"}]}]
+    assert texts_once(scenes) == ["40 hr"]
+    assert [len(s["texts"]) for s in scenes] == [1, 0, 0, 1]
+
+
+def test_a_wrench_in_the_line_is_a_wrench_in_the_hand():
+    from backend.assets.prop_geometry import PROPS
+    from backend.storyboard.builder import named_props, swap_stand_ins
+    assert "wrench" in PROPS and PROPS["wrench"].handheld
+    assert named_props("Rusted A-frame. Wrench slipping.") == ["wrench"]
+    sc = {"props": [{"ref": "p1", "prop_id": "hammer", "x": 0.55, "y": None}], "animation_events": []}
+    swap_stand_ins(sc, {"wrench"})
+    assert sc["props"][0]["prop_id"] == "wrench"
+
+
+def test_a_tool_on_the_ground_lies_down_unless_someone_picks_it_up():
+    from backend.storyboard.builder import FLAT_ROTATION, lay_tools_down
+    scenes = [{"props": [{"ref": "p1", "prop_id": "wrench", "x": 0.5}, {"ref": "p2", "prop_id": "hammer", "x": 0.6},
+                         {"ref": "p3", "prop_id": "pen", "held_by": "a.f"}],
+               "animation_events": [{"action": "pick_up", "target": "a", "params": {"prop": "p2"}}]}]
+    lay_tools_down(scenes)
+    p1, p2, p3 = scenes[0]["props"]
+    assert p1["rotation"] == FLAT_ROTATION and "rotation" not in p2 and "rotation" not in p3

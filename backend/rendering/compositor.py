@@ -176,6 +176,27 @@ class SceneRenderer:
         for f in fs.fx:
             f.x, f.y, sc = move(f.x, f.y, surf_d(f.x, f.y))
             f.size *= sc
+        fs.camera = self._frame_follows_move(fs.camera, shifts, fs.characters, move, surf_d)
+
+    def _frame_follows_move(self, camera, shifts, characters, move, surf_d):
+        """A framed shot (close, medium) was aimed at where its subject stood before the move through the room. The
+        move carries the subject outward and makes it bigger, so the frame moves with it and keeps the size the
+        shot planned; otherwise a push plus a close shot frames empty scenery with the person cut off at the edge."""
+        cx, cy, z, ox, oy = camera
+        if z < 1.05:
+            return camera
+        seen = [c for c in characters if getattr(c, "opacity", 1.0) > 0.5 and c.ref in shifts]
+        if seen:
+            subj = min(seen, key=lambda c: abs(shifts[c.ref][1] - cx))
+            d = shifts[subj.ref][0]
+        else:
+            d = surf_d(cx, cy)
+        nx, ny, s = move(cx, cy, d)
+        z2 = max(1.0, z / max(1.0, s))
+        hw, hh = self.design_w / (2 * z2), self.design_h / (2 * z2)
+        nx = min(max(nx, hw), self.design_w - hw)
+        ny = min(max(ny, hh), self.design_h - hh)
+        return (nx, ny, z2, ox, oy)
 
     def _fit_painting(self, spec: dict) -> None:
         from ..painting import scene_fit

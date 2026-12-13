@@ -938,6 +938,14 @@ def hammer(p):
             P([(-6, -9), (-9, -10.5), (-9, -2.5), (-6, -4)], "metal")]
 
 
+def wrench(p):
+    """An open-end spanner: a flat handle and a U-shaped jaw."""
+    jaw = [(-4.5, -3), (-4.5, -9), (-2.2, -11.8), (-1.3, -11.8), (-1.3, -7.2), (1.3, -7.2), (1.3, -11.8), (2.2, -11.8),
+           (4.5, -9), (4.5, -3)]
+    return [P(round_rect_pts(-1.5, -4, 3, 20, 1.2), "metal"), P(jaw, "metal"),
+            E(0, 13.5, 0.9, 0.9, "dark", stroke=False)]
+
+
 def cake(p):
     lit = _f(p, "lit", 1)
     out = [P(rect_pts(-15, -2, 30, 2), "metal"), P(rect_pts(-13, -12, 26, 10), "light"), P(rect_pts(-11, -20, 22, 8), "light"),
@@ -1007,6 +1015,7 @@ _reg("shopping_bag", "Shopping bag", "grip", (20, 24), shopping_bag, {}, {}, (0,
 _reg("suitcase", "Suitcase", "grip", (30, 28), suitcase, {}, {}, (0, 0), True, ("travel",))
 _reg("toolbox", "Toolbox", "bottom", (30, 21), toolbox, {}, {}, (0, -21), True, ("tools",))
 _reg("hammer", "Hammer", "grip", (15, 18), hammer, {}, {}, (0, 6), True, ("tools",))
+_reg("wrench", "Wrench", "grip", (10, 28), wrench, {}, {}, (0, 8), True, ("tools",))
 _reg("cake", "Birthday cake", "bottom", (30, 31), cake, {"lit": 1}, {"lit": "0/1 candles"}, tags=("party", "food"), light="lit")
 _reg("presentation_board", "Presentation board", "bottom", (44, 72), presentation_board, {"growth": 1}, {"growth": "0..1 bars"}, tags=("office", "diagram"))
 _reg("dog", "Dog", "bottom", (36, 27), dog, {"wag": 1}, {"wag": "0..1 tail"}, tags=("animal",))

@@ -734,7 +734,7 @@ NAMED_PROPS = {
     "resume": "document", "r\u00e9sum\u00e9": "document", "cv": "document", "contract": "document", "document": "document",
     "report": "document", "paperwork": "document", "campfire": "campfire", "bonfire": "campfire", "alarm": "alarm_clock",
     "alarm clock": "alarm_clock", "shopping bag": "shopping_bag", "suitcase": "suitcase", "luggage": "suitcase",
-    "toolbox": "toolbox", "hammer": "hammer", "cake": "cake", "presentation": "presentation_board", "whiteboard": "presentation_board",
+    "toolbox": "toolbox", "hammer": "hammer", "wrench": "wrench", "spanner": "wrench", "cake": "cake", "presentation": "presentation_board", "whiteboard": "presentation_board",
     "slides": "presentation_board", "dog": "dog", "puppy": "dog", "cat": "cat", "kitten": "cat",
     "gym": "dumbbell", "workout": "dumbbell", "movie": "popcorn", "cinema": "popcorn", "soda": "cup",
     "phone": "phone", "smartphone": "phone", "laptop": "laptop", "computer": "laptop", "textbook": "book", "notebook": "book",
@@ -1064,9 +1064,32 @@ def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
     return notes
 
 
+# Long hand tools stand on end only in a hand. On the ground they lie down, the way a dropped one lands (prop_fall
+# settles at 80 degrees): the Swing Set Short stood a hammer upright by her foot (2026-12-13).
+LIE_FLAT = {"hammer", "wrench", "pen", "flashlight", "umbrella", "scissors", "key"}
+FLAT_ROTATION = 80.0
+
+
+def lay_tools_down(scenes: list[dict]) -> int:
+    n = 0
+    for sc in scenes:
+        # one picked up is held upright: it keeps its rotation
+        taken = {str(v) for e in sc.get("animation_events", []) or [] if e.get("action") in ("pick_up", "hold", "give")
+                 for v in [e.get("target"), *(e.get("params") or {}).values()] if isinstance(v, str)}
+        for q in sc.get("props", []) or []:
+            if q.get("prop_id") in LIE_FLAT and not q.get("held_by") and q.get("layer", "main") == "main" \
+                    and q.get("ref") not in taken and not float(q.get("rotation") or 0.0):
+                q["rotation"] = FLAT_ROTATION
+                n += 1
+    return n
+
+
 # Things the storyboard model draws with the nearest prop it knows; when the line names the real thing, the stand-in
 # becomes it, keeping its place and its events (2026-12-13: a parking meter drawn as a red warning sign).
-STAND_INS = {"parking_meter": {"sign"}, "washing_machine": {"box"}}
+STAND_INS = {"parking_meter": {"sign"}, "washing_machine": {"box"}, "wrench": {"hammer"}}
+# A tool the story names once is the tool in every scene: the Swing Set Short said "wrench" in one line and the
+# model drew a hammer in the scenes around it (2026-12-13).
+STORY_WIDE_STAND_INS = {"wrench"}
 PARKING = re.compile(r"\b(park|parked|parking)\b", re.I)
 METER = re.compile(r"\bmeters?\b", re.I)
 
@@ -1112,6 +1135,7 @@ def show_named_props(scenes: list[dict], narration: dict[str, str] | None, groun
     narration = narration or {}
     notes = []
     parks = any(PARKING.search(t or "") for t in narration.values())  # "feed the meter" in a story about parking
+    story_said = {pid for t in narration.values() for pid in named_props(t or "")} & STORY_WIDE_STAND_INS
     for sc in scenes:
         text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
         if not text:
@@ -1121,7 +1145,7 @@ def show_named_props(scenes: list[dict], narration: dict[str, str] | None, groun
         if parks and METER.search(text) and "parking_meter" not in names:
             names = ["parking_meter"] + names
         fix_misread_props(sc, text)
-        swap_stand_ins(sc, set(names))
+        swap_stand_ins(sc, set(names) | story_said)
         have = {q.get("prop_id") for q in props}
         want = [pid for pid in names if pid not in have and pid not in NAMED_SKIP][:NAMED_PROPS_MAX]
         cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
@@ -2011,6 +2035,25 @@ def keep_figure_texts(scene: dict) -> list[str]:
     return [str(t.get("text", "")) for t in dropped]
 
 
+def texts_once(scenes: list[dict]) -> list[str]:
+    """The same words on the picture again in a later scene say nothing new: the Swing Set Short put "40 HR" over
+    three of its first four scenes and the reviewer called it redundant (2026-12-13). A figure keeps its first
+    showing. Returns the dropped texts."""
+    seen: set[str] = set()
+    dropped: list[str] = []
+    for sc in scenes:
+        keep = []
+        for t in sc.get("texts", []) or []:
+            key = re.sub(r"\W+", " ", str(t.get("text", "")).lower()).strip()
+            if key and key in seen and not str(t.get("ref", "")).startswith("open_"):
+                dropped.append(str(t.get("text", "")))
+                continue
+            seen.add(key)
+            keep.append(t)
+        sc["texts"] = keep
+    return dropped
+
+
 def hook_on_first_frame(scene: dict, style) -> None:
     """A Short's first frame is its preview in the feed (and the judge's first look): the opening question is already
     there, whole, instead of the first stroke of a pen. The answer line still writes on, so the opening still moves."""
@@ -2484,6 +2527,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     if not getattr(st.traits, "canvas_continuation", False):
         for sc in scenes:
             keep_figure_texts(sc)
+        texts_once(scenes)
         fill_void_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
         follow_unnamed_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
         if fmt == "short":
@@ -2501,6 +2545,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         show_named_props(scenes, narration, st.ground_y(fmt))
         place_landmarks(scenes, narration, st.ground_y(fmt))
         no_litter(scenes, st.ground_y(fmt))
+        lay_tools_down(scenes)
     cap_prop_sizes(scenes)
     hang_wall_props(scenes, st.ground_y(fmt))
     st.link_scenes(scenes, fmt)

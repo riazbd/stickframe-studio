@@ -85,3 +85,30 @@ def test_flat_painting_keeps_the_2d_move(monkeypatch):
     r = SceneRenderer(scene, get_style("B4"), "short", out_w=270, fps=10)
     r.render(0.0, 0)
     assert r._room is None and r.rt.max_zoom() > 1.05
+
+
+def test_a_close_shot_keeps_its_person_in_frame_through_a_push(monkeypatch):
+    """The Swing Set Short: a push through the painted place carried the person to the bottom left and made her
+    bigger, while the close shot stayed aimed where she had stood, so the frame showed empty trees."""
+    import backend.painting.service as ps
+    from backend.rendering.compositor import SceneRenderer
+    from backend.styles.registry import get_style
+    src = _corridor()
+    monkeypatch.setattr(ps, "load_for_render", lambda pid, w, h: src.resize((w, h)))
+    scene = {"scene_id": "d27", "duration": 4.0, "background": {"template": "hallway", "painting": "p1"},
+             "camera": {"move": "push_in", "intensity": 0.15},
+             "shots": [{"start": 0.0, "focus_x": 0.3, "focus_y": 0.494, "zoom": 1.0, "label": "wide"},
+                       {"start": 1.96, "focus_x": 0.3, "focus_y": 0.494, "zoom": 1.9, "label": "close"}],
+             "characters": [{"ref": "a", "character_id": "rowan", "x": 0.3, "y": None, "scale": 1.0,
+                             "facing": "right", "pose": "stand", "visible": True}],
+             "props": [], "texts": [], "animation_events": []}
+    r = SceneRenderer(scene, get_style("B4"), "short", out_w=270, fps=10)
+    r.render(3.9, 39)
+    assert r._room is not None
+    fs = r.rt.frame(3.9, 39)
+    r._depth_frame(fs, 3.9)
+    cx, cy, z, _, _ = fs.camera
+    a = fs.characters[0]
+    half_w = r.design_w / (2 * z)
+    assert abs(a.x - cx) < half_w * 0.6          # the person is inside the frame, not cut off at its edge
+    assert z < 1.9                               # and the push's growth is not stacked on top of the close shot
