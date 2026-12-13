@@ -20,6 +20,10 @@ from ..core.logging_setup import get_logger
 log = get_logger("stickframe.painter")
 
 MODELS = ["gemini-3.1-flash-lite", "gemini-3.5-flash"]
+
+
+def _config(types, model: str, max_tokens: int):
+    return types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json", max_output_tokens=max_tokens)
 PROMPT = ("This picture must be an empty background set for an animation. Look carefully, including small, distant, "
           "partly hidden or reflected figures, silhouettes, posters and screens. Answer only with JSON: "
           '{"person": true or false (any human, humanoid figure, face, hand, mannequin or animal), '
@@ -90,45 +94,65 @@ GROQ_TRIES = 3
 GROQ_BACKOFF = 15.0
 GROQ_MAX_WAIT = 30.0
 _GROQ_LOCK = threading.Lock()
+OPENROUTER_VISION = "nvidia/nemotron-3.5-super-vl:free"  # free, reads pictures; thinks first, so it needs room
+EXHAUSTED_PAUSE_S = 1800
+_EXHAUSTED: dict[str, float] = {}
 _GROQ_LAST = [0.0]
 
 
 def _groq_ask(img: Image.Image, prompt: str, max_tokens: int) -> str | None:
+    """Groq first, then OpenRouter's free picture model. 2026-12-13: Gemini's and Groq's free picture limits were both
+    used up by midnight and every painting went through unchecked (three rooms stacked in one picture, a boy
+    floating between them)."""
+    for pid, model, toks, timeout in (("groq", GROQ_VISION, max_tokens, 60), ("openrouter", OPENROUTER_VISION, 2500, 90)):
+        txt = _ask(pid, model, img, prompt, toks, timeout)
+        if txt:
+            return txt
+    return None
+
+
+def _ask(provider_id: str, model: str, img: Image.Image, prompt: str, max_tokens: int, timeout: float) -> str | None:
     if _testing():
         return None  # tests never call a real model
+    if _EXHAUSTED.get(provider_id, 0) > time.time():
+        return None  # its free allowance ran out a little while ago: don't spend a call finding that out again
     import base64
     from ..providers import http
-    from ..providers.text_providers import GROQ_BASE, PROVIDERS
-    p = PROVIDERS.get("groq")
+    from ..providers.text_providers import GROQ_BASE, OPENROUTER_BASE, PROVIDERS
+    p = PROVIDERS.get(provider_id)
     try:
-        if p is None or not p._key("GROQ_API_KEY"):
+        if p is None or not p._key("GROQ_API_KEY" if provider_id == "groq" else "OPENROUTER_API_KEY"):
             return None
     except Exception:  # noqa: BLE001 - no key set
         return None
+    base = GROQ_BASE if provider_id == "groq" else OPENROUTER_BASE
     im = img.convert("RGB")
     im.thumbnail((512, 512))
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=85)
     url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
-    body = {"model": GROQ_VISION, "temperature": 0, "max_tokens": max_tokens,
+    body = {"model": model, "temperature": 0, "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": [{"type": "text", "text": prompt},
                                                       {"type": "image_url", "image_url": {"url": url}}]}]}
-    # Groq's free tier counts tokens per minute, and a picture is a lot of
-    # tokens, so the painter's bursts of checks ran into the limit every time.
-    # One call at a time, spaced out, and a wait-and-retry when it still says
-    # "too many".
+    # Groq's free tier counts tokens per minute, and a picture is a lot of tokens, so the painter's bursts of
+    # checks ran into the limit every time. One call at a time, spaced out, and a wait-and-retry when it still
+    # says "too many".
     with _GROQ_LOCK:
         for attempt in range(GROQ_TRIES):
             gap = GROQ_SPACING - (time.monotonic() - _GROQ_LAST[0])
             if gap > 0:
                 time.sleep(gap)
             try:
-                data, _, _ = http.request_json("POST", f"{GROQ_BASE}/chat/completions", p._headers(),
-                                               "groq", GROQ_VISION, body, 60)
+                data, _, _ = http.request_json("POST", f"{base}/chat/completions", p._headers(),
+                                               provider_id, model, body, timeout)
                 return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
             except Exception as e:  # noqa: BLE001 - quota, network
-                log.info("groq picture reading failed: %s", type(e).__name__)
-                if "RateLimit" not in type(e).__name__ or attempt == GROQ_TRIES - 1:
+                name = type(e).__name__
+                log.info("%s picture reading failed: %s", provider_id, name)
+                if "Quota" in name:
+                    _EXHAUSTED[provider_id] = time.time() + EXHAUSTED_PAUSE_S
+                    return None
+                if "RateLimit" not in name or attempt == GROQ_TRIES - 1:
                     return None
                 wait = getattr(e, "retry_after", None) or GROQ_BACKOFF * (attempt + 1)
                 time.sleep(min(float(wait), GROQ_MAX_WAIT))
@@ -152,8 +176,7 @@ def check(img: Image.Image) -> dict | None:
         try:
             r = client.models.generate_content(
                 model=model, contents=[types.Part.from_bytes(data=data, mime_type="image/jpeg"), PROMPT],
-                config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json",
-                                                   max_output_tokens=200))
+                config=_config(types, model, 200))
             d = _parse(getattr(r, "text", "") or "")
             if d:
                 return {**d, "model": model}
@@ -228,8 +251,7 @@ def floor(img: Image.Image) -> dict | None:
         try:
             r = client.models.generate_content(
                 model=model, contents=[types.Part.from_bytes(data=data, mime_type="image/jpeg"), FLOOR_PROMPT],
-                config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json",
-                                                   max_output_tokens=300))
+                config=_config(types, model, 300))
             d = _floor_parse(getattr(r, "text", "") or "")
             if d:
                 return {**d, "model": model}
