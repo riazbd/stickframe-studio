@@ -653,12 +653,43 @@ def draw_head(cv: Canvas, c: Pt, r: float, f: float, look: Look, fc: FaceState, 
     cv.polygon(outer + inner, fill=shade(look.skin, look.shade + 0.08), opacity=op * 0.8)
     _face(cv, hx, hy, r, f, look, fc, talking, H, op, lw, mouth_shape)
     _hair_front(cv, hx, hy, r, f, look, op, lw)
+    _brows(cv, hx, hy, r, f, look, fc, op, lw)
     if ears and side > 0.45 and hs not in ("cap", "hat"):  # turned: the near ear sits on the head, over the hairline
         ex, ey = _ear_pos(hx, hy, r, f)
         _ear(cv, ex, ey, r, d, look, op, lw)
     elif ears and side > 0.45:
         ex, ey = _ear_pos(hx, hy, r, f)
         _ear(cv, ex, ey + r * 0.04, r, d, look, op, lw)
+
+
+def _brows(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, op, lw) -> None:
+    """Brows, drawn over the fringe. Three-Trip Short 2026-12-13, judge: "the character's expression never changes".
+    The brows sat under a bob's or long hair's fringe, which is drawn after the face, so the angry or worried angle
+    never showed; in a light hair colour they were also nearly the colour of the skin. They now go on top, darker."""
+    side = abs(f)
+    d = 1.0 if f >= 0 else -1.0
+    cx = hx + f * r * 0.42
+    sp = r * 0.62 * (1 - 0.42 * side)
+    ey = hy - r * 0.02
+    eyes = [(cx - sp / 2, -1), (cx + sp / 2, 1)]
+    if side > 0.72:
+        eyes = [(cx + d * sp * 0.15, d)]
+    open_ = max(0.0, fc.eye_open) * (1 - 0.6 * fc.happy_eyes)
+    eh = r * 0.22 * fc.eye_scale * min(1.4, max(open_, 0.6))
+    # angle = + inner end down (angry), - (worried); kept just under the fringe line so a raised brow still shows
+    by = min(ey - eh - r * 0.12 - fc.brow_y * r * 0.09, hy - r * 0.27)
+    by = max(by, hy - r * 0.5)
+    bl = r * 0.17
+    col = shade(look.hair, 0.5)
+    for (ex, s), ang in zip(eyes, (fc.brow_l, fc.brow_r) if len(eyes) > 1 else ((fc.brow_r if d > 0 else fc.brow_l),)):
+        # inner end is toward the nose: between the eyes, or in profile toward the way the face looks (it pointed at
+        # the ear, so an angry brow read as a puzzled one)
+        inner = d if len(eyes) == 1 else (1 if s < 0 else -1)
+        a = math.radians(max(-30.0, min(30.0, ang * 1.4)))
+        p_in = (ex + inner * bl * 0.9, by + math.sin(a) * bl * 0.75)
+        p_out = (ex - inner * bl * 0.9, by - math.sin(a) * bl * 0.35 - r * 0.02)
+        cv.ink([p_out, ((p_in[0] + p_out[0]) / 2, min(p_in[1], p_out[1]) - r * 0.035), p_in], col,
+               lw * 2.4, opacity=op, taper=0.45)
 
 
 def _face(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, talking: float, H, op, lw, mouth_shape: str = "") -> None:
@@ -692,16 +723,6 @@ def _face(cv: Canvas, hx, hy, r, f, look: Look, fc: FaceState, talking: float, H
         lid = sketch.arc(ex, ey, w_ * 1.08, eh * 1.02, 195, 345, 10)
         cv.ink(lid, line, lw * 1.05, opacity=op, taper=0.35)
         cv.ellipse(ex, ey, w_, eh, stroke=line, width=lw * 0.45, opacity=op * 0.6)
-    # brows (hair colour): angle = + inner end down (angry), - (worried)
-    by = ey - eh - r * 0.12 - fc.brow_y * r * 0.09
-    bl = r * 0.16
-    for (ex, s), ang in zip(eyes, (fc.brow_l, fc.brow_r) if len(eyes) > 1 else ((fc.brow_r if d > 0 else fc.brow_l),)):
-        inner = 1 if s < 0 else -1  # inner end is toward the nose
-        a = math.radians(ang)
-        p_in = (ex + inner * bl * 0.9, by + math.sin(a) * bl * 0.6)
-        p_out = (ex - inner * bl * 0.9, by - math.sin(a) * bl * 0.3 - r * 0.02)
-        cv.ink([p_out, ((p_in[0] + p_out[0]) / 2, min(p_in[1], p_out[1]) - r * 0.035), p_in], shade(look.hair, 0.8),
-               lw * 2.1, opacity=op, taper=0.5)
     # nose: a small rounded button with a soft shadow; in profile the head outline already carries the nose
     nx = cx + d * r * 0.1 * side
     ny = hy + r * 0.2
