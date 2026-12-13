@@ -94,11 +94,33 @@ def pieces(text: str) -> list[str]:
     return chunks(clean_text(text or ""), MAX_CHUNK)
 
 
+REF_LINE = ("Here is the part nobody tells you. The price was never about the thing itself, "
+            "it was about how many people wanted it at the same moment.")
+
+
+def _ref_wav(x: np.ndarray) -> bytes | None:
+    nz = np.flatnonzero(np.abs(x) > 0.01)
+    if len(nz) < REF_MIN_S * REF_SR:
+        return None
+    x = x[nz[0]:nz[-1] + 1][: int(REF_MAX_S * REF_SR)]
+    if len(x) < REF_MIN_S * REF_SR:
+        return None
+    x = x / max(1e-6, float(np.max(np.abs(x)))) * 0.9
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(REF_SR)
+        w.writeframes((x * 32767).astype("<i2").tobytes())
+    return buf.getvalue()
+
+
 def reference_clip(gemini_voice: str | None) -> bytes | None:
-    """A few seconds of the channel's own voice (an Orpheus clip of the same project voice) from narration the studio
-    already made, as a 16 kHz mono WAV, or None when there is none."""
+    """A few seconds of the channel's own voice as a 16 kHz mono WAV: an Orpheus clip of the same project voice from
+    narration the studio already made, else one kept from before, else one line asked of Orpheus now and kept. None
+    when there is none (Orpheus's free day may be spent)."""
     from ..audio import audio_io
-    from ..core.paths import from_root
+    from ..core.paths import CACHE_DIR, from_root, safe_filename
     from ..database.db import session_scope
     from ..database.models import AudioSegment
     voice = (gemini_voice or "").strip()
@@ -109,24 +131,29 @@ def reference_clip(gemini_voice: str | None) -> bytes | None:
                 .order_by(AudioSegment.updated_at.desc()).limit(12).all())
     for path, _dur in rows:
         try:
-            x = audio_io.load_any(from_root(path), REF_SR)
+            ref = _ref_wav(audio_io.load_any(from_root(path), REF_SR))
         except Exception:  # noqa: BLE001 - a missing or unreadable file: try the next clip
             continue
-        nz = np.flatnonzero(np.abs(x) > 0.01)
-        if len(nz) < REF_MIN_S * REF_SR:
-            continue
-        x = x[nz[0]:nz[-1] + 1][: int(REF_MAX_S * REF_SR)]
-        if len(x) < REF_MIN_S * REF_SR:
-            continue
-        x = x / max(1e-6, float(np.max(np.abs(x)))) * 0.9
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(REF_SR)
-            w.writeframes((x * 32767).astype("<i2").tobytes())
-        return buf.getvalue()
-    return None
+        if ref:
+            return ref
+    kept = CACHE_DIR / "voice_refs" / f"orpheus_{safe_filename(voice or 'default')}.wav"
+    if kept.exists():
+        return kept.read_bytes()
+    try:
+        from .orpheus_tts import OrpheusTTS, enabled as orpheus_on
+        if not orpheus_on():
+            return None
+        res = OrpheusTTS().synthesize(REF_LINE, voice)
+        x = _read(res["wav"])
+        x = np.interp(np.linspace(0, len(x) - 1, int(len(x) * REF_SR / SR)), np.arange(len(x)), x).astype(np.float32)
+        ref = _ref_wav(x)
+    except Exception as e:  # noqa: BLE001 - Orpheus refused (its day is spent): no clip to follow
+        log.info("no Orpheus reference clip: %s", str(e)[:200])
+        return None
+    if ref:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(ref)
+    return ref
 
 
 def build_source(all_pieces: list[str], ref: bytes | None) -> str:

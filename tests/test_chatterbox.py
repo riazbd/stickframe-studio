@@ -67,3 +67,20 @@ def test_the_kaggle_script_carries_the_lines_and_the_voice_to_follow():
     assert "@@" not in src and "audio_prompt_path=prompt" in src and "torchvision==0.21.0" in src
     long = "A sentence that keeps going on. " * 20
     assert all(len(p) <= chatterbox_tts.MAX_CHUNK for p in chatterbox_tts.pieces(long))
+
+
+def test_the_voice_to_follow_is_asked_of_orpheus_once_and_kept(client, monkeypatch):  # noqa: F811
+    import numpy as np
+    calls = {"n": 0}
+
+    def orp(self, text, gemini_voice=None, timeout=60.0):
+        calls["n"] += 1
+        t = np.arange(int(6 * 24000)) / 24000
+        x = (0.3 * np.sin(2 * np.pi * 180 * t) * 32767).astype("<i2")
+        return {"wav": chatterbox_tts._wav(x.astype(np.float32) / 32767), "model": orpheus_tts.MODEL_ID, "voice": "daniel"}
+
+    monkeypatch.setattr(orpheus_tts, "enabled", lambda: True)
+    monkeypatch.setattr(orpheus_tts.OrpheusTTS, "synthesize", orp)
+    a = chatterbox_tts.reference_clip("Fenrir")
+    b = chatterbox_tts.reference_clip("Fenrir")
+    assert a and a == b and calls["n"] == 1
