@@ -84,7 +84,47 @@ def fit_scene(scene: dict, ground: float, horizon: float, char_h: float,
         if crowded(sc, gap, unit):
             sc = copy.deepcopy(sc) if sc is scene else sc
             keep_apart(sc, gap, p.get("lane") if p else None, unit)
+    if sc is not scene:
+        keep_seats_under_sitters(scene, sc)
     return sc, p
+
+
+SEATS = ("chair", "stool", "bench", "sofa", "couch")  # staging.SEAT_PROPS
+SEAT_NEAR = 0.1  # a seat this close across the frame to a sitter is that sitter's seat
+
+
+def _sitters(sc: dict) -> list[dict]:
+    sit_ev = {e.get("target") for e in sc.get("animation_events") or [] if e.get("action") == "sit"}
+    return [c for c in sc.get("characters") or [] if isinstance(c.get("x"), (int, float)) and not c.get("in_vehicle")
+            and (c.get("pose") == "sit" or c.get("ref") in sit_ev)]
+
+
+def keep_seats_under_sitters(before: dict, after: dict) -> None:
+    """2026-12-13, "The Open Tab Trail": a woman sat beside her chair or in front of it in every scene. Staging puts
+    the chair under the hips, then the fitting above moves people onto the painted open floor, apart from each other
+    and off the furniture, and moved the chair by its own rules (the probe: her at 551 px, the chair at 518). A seat
+    now moves with the person sitting on it: the same shift, the same height, the same size."""
+    old = {c.get("ref"): c for c in _sitters(before)}
+    seats0 = {q.get("ref"): q for q in before.get("props") or []
+              if q.get("prop_id") in SEATS and not q.get("held_by") and isinstance(q.get("x"), (int, float))}
+    seats1 = {q.get("ref"): q for q in after.get("props") or [] if q.get("ref") in seats0}
+    used: set = set()
+    for c1 in _sitters(after):
+        c0 = old.get(c1.get("ref"))
+        if c0 is None:
+            continue
+        x0 = float(c0["x"])
+        best = min((r for r in seats0 if r not in used and r in seats1), default=None,
+                   key=lambda r: abs(float(seats0[r]["x"]) - x0))
+        if best is None or abs(float(seats0[best]["x"]) - x0) > SEAT_NEAR:
+            continue
+        used.add(best)
+        q0, q1 = seats0[best], seats1[best]
+        s0, s1 = float(c0.get("scale", 1.0) or 1.0), float(c1.get("scale", 1.0) or 1.0)
+        k = s1 / s0 if s0 > 0 else 1.0
+        q1["x"] = round(float(c1["x"]) + (float(q0["x"]) - x0) * k, 4)
+        q1["y"] = c1.get("y") if isinstance(c1.get("y"), (int, float)) else None
+        q1["scale"] = round(float(q0.get("scale", 1.0) or 1.0) * k, 4)
 
 
 def _close_scene(sc: dict) -> bool:

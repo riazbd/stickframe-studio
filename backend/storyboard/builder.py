@@ -2144,19 +2144,31 @@ INDOOR_TEMPLATES = {"blank", "room", "bedroom", "kitchen", "office", "classroom"
                     "elevator", "stairwell", "parking", "cafe", "restaurant", "gym", "hospital", "library"}
 
 
+# things that only stand outdoors; a garage keeps its cars and meters
+OUTSIDE_ONLY = {"campfire", "tree", "streetlight", "swing_set", "seesaw", "house", "phone_booth", "car", "car_side",
+                "parking_meter"}
+GARAGE_KEEPS = {"car", "car_side", "parking_meter"}
+
+
 def indoor_things_inside(scenes: list[dict]) -> list[str]:
     """Sandcastle Short 2026-12-13: "follow for more money basics" stood a television on the grass. Things that only
-    live indoors (a TV, a bed, a washing machine) are dropped from outdoor places."""
+    live indoors (a TV, a bed, a washing machine) are dropped from outdoor places. "The Open Tab Trail" the same day:
+    the line "the campfire chorus" lit a campfire on a bedroom floor, so things that only stand outdoors (a campfire,
+    a tree, a streetlight) are dropped from rooms the same way."""
     notes = []
     for sc in scenes:
         tmpl = str((sc.get("background") or {}).get("template") or "")
-        if not tmpl or tmpl in INDOOR_TEMPLATES:
+        if not tmpl:
             continue
-        gone = {p.get("ref") for p in sc.get("props", []) or [] if p.get("prop_id") in HOUSE_ONLY and not p.get("held_by")}
+        if tmpl in INDOOR_TEMPLATES:
+            wrong, word = OUTSIDE_ONLY - (GARAGE_KEEPS if tmpl == "parking" else set()), "outdoor"
+        else:
+            wrong, word = HOUSE_ONLY, "indoor"
+        gone = {p.get("ref") for p in sc.get("props", []) or [] if p.get("prop_id") in wrong and not p.get("held_by")}
         if gone:
             sc["props"] = [p for p in sc["props"] if p.get("ref") not in gone]
             sc["animation_events"] = [e for e in sc.get("animation_events", []) or [] if e.get("target") not in gone]
-            notes.append(f"{sc.get('scene_id')}: indoor thing dropped from {tmpl}")
+            notes.append(f"{sc.get('scene_id')}: {word} thing dropped from {tmpl}")
     return notes
 
 
@@ -2266,7 +2278,6 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     tense = bool(narration) and story_tone(narration) == "tense"
     if not tense:
         calm_threats(scenes)
-    indoor_things_inside(scenes)
     no_clones(scenes, tense)
     people_in_every_scene(scenes, tense)
     cap_repeated_props(scenes, narration)
@@ -2274,6 +2285,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     hand_loose_props(scenes)  # the model's own props first: they get the free hand
     show_named_props(scenes, narration, st.ground_y(fmt))
     place_landmarks(scenes, narration, st.ground_y(fmt))
+    indoor_things_inside(scenes)  # after the line's own things: "the campfire chorus" lit a fire in a bedroom
     no_litter(scenes, st.ground_y(fmt))
     lay_tools_down(scenes)
     cap_prop_sizes(scenes)

@@ -284,3 +284,29 @@ def test_a_tool_on_the_ground_lies_down_unless_someone_picks_it_up():
     lay_tools_down(scenes)
     p1, p2, p3 = scenes[0]["props"]
     assert p1["rotation"] == FLAT_ROTATION and "rotation" not in p2 and "rotation" not in p3
+
+
+def test_outdoor_things_stay_out_of_rooms():
+    """The Open Tab Trail 2026-12-13: "the campfire chorus" lit a campfire on a bedroom floor."""
+    from backend.storyboard.builder import indoor_things_inside
+    room = {"scene_id": "r", "background": {"template": "bedroom"},
+            "props": [{"ref": "named_campfire", "prop_id": "campfire"}, {"ref": "p1", "prop_id": "book"}],
+            "animation_events": [{"target": "named_campfire", "action": "prop_reveal"}]}
+    indoor_things_inside([room])
+    assert [p["prop_id"] for p in room["props"]] == ["book"] and not room["animation_events"]
+    garage = {"scene_id": "g", "background": {"template": "parking"}, "props": [{"ref": "c", "prop_id": "car"}]}
+    indoor_things_inside([garage])
+    assert garage["props"]
+
+
+def test_a_chair_moves_with_the_person_sitting_on_it():
+    """The Open Tab Trail 2026-12-13: fitted onto the painted open floor, the woman moved and her chair did not."""
+    from backend.animation.floor_fit import fit_scene
+    sc = {"background": {"painting": {"floor": {"feet_y": 0.8, "person_h": 0.3, "horizon": 0.45,
+                                               "clear_left": 0.45, "clear_right": 0.9}}},
+          "characters": [{"ref": "a", "x": 0.34, "pose": "sit", "facing": "right"}],
+          "props": [{"ref": "seat_a", "prop_id": "chair", "x": 0.3278, "scale": 1.0}, {"ref": "p1", "prop_id": "book", "x": 0.3}]}
+    out, _ = fit_scene(sc, 0.7, 0.45, 0.34, 9 / 16)
+    a, seat = out["characters"][0], out["props"][0]
+    assert a["x"] > 0.45
+    assert abs(seat["x"] - (a["x"] - 0.0122 * a["scale"])) < 1e-3 and seat["scale"] == a["scale"] and seat.get("y") is None
