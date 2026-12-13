@@ -936,9 +936,11 @@ def cap_repeated_props(scenes: list[dict], narration: dict[str, str] | None) -> 
         keep = []
         for q in sc.get("props", []) or []:
             pid = str(q.get("prop_id") or "")
-            loose = not q.get("held_by") and pid not in SHORTS_PROP_FIXTURES and pid not in named \
+            ours = pid not in SHORTS_PROP_FIXTURES and pid not in named \
                 and not str(q.get("ref", "")).startswith(("named_", "drive_", "seat_"))
-            if loose and pid in ONLY_WHEN_NAMED and not _named_in_plan(pid, sc):
+            loose = ours and not q.get("held_by")
+            # held or not: an echo is no reason to hand someone a camera (farm-silo Short, scene 6)
+            if ours and pid in ONLY_WHEN_NAMED and not _named_in_plan(pid, sc):
                 notes.append(f"{sc.get('scene_id')}: {pid} left out (nothing in the scene is one)")
                 continue
             if loose:

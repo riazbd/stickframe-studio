@@ -75,3 +75,12 @@ def test_a_rocket_is_not_a_silo():
            [{"ref": "p3", "prop_id": "battery", "x": 0.3}], "animation_events": []}
     cap_repeated_props([sc, sc2], {"a": "Down at the edge of your property, the cylinder sits.", "b": "Swap it."})
     assert sc["props"] == [] and sc["animation_events"] == [] and [q["prop_id"] for q in sc2["props"]] == ["battery"]
+
+
+def test_nobody_is_handed_a_camera_for_an_echo():
+    from backend.storyboard.builder import cap_repeated_props
+    sc = {"scene_id": "s6", "narration_segment_ids": ["a"], "summary": "Rowan holds breath as a dull echo rolls",
+          "props": [{"ref": "p1", "prop_id": "camera", "held_by": "a.f"}],
+          "animation_events": [{"action": "react", "target": "a"}]}
+    cap_repeated_props([sc], {"a": "You hold your breath as a dull echo rolls across the damp grass."})
+    assert sc["props"] == [] and sc["animation_events"] == [{"action": "react", "target": "a"}]
