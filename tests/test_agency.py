@@ -487,3 +487,13 @@ def test_upload_times_follow_the_numbers(agency):
     times = {time.strftime("%H:%M", time.gmtime(t)) for t in runner._slots(day)}
     assert times == set(new)
     assert strategist._tune_slots(perf[:4]) and strategist.publish_slots() == new   # too little data: no change
+
+
+def test_videos_the_owner_took_off_the_schedule_dont_use_up_attempts(agency):
+    db, _, _, runner = agency
+    t = time.time()
+    db.execute("INSERT INTO videos (id,niche,status,error,created_at) VALUES (?,?,?,?,?)",
+               ("h1", "money", "rejected", "held back by the owner on 2026-12-12: taken off the schedule", t))
+    db.execute("INSERT INTO videos (id,niche,status,error,created_at) VALUES (?,?,?,?,?)",
+               ("r1", "money", "rejected", "judge: weak hook", t))
+    assert runner.attempts_today()["n"] == 1

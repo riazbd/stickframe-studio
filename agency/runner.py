@@ -144,10 +144,12 @@ def watch_url(v: dict) -> str:
 
 def attempts_today() -> dict:
     """Attempts and good videos in the last 24 h. A video cut off by a restart or deploy is the server's fault,
-    not the idea's, so it doesn't use up one of the day's attempts. Shorts only: long videos have their own daily
+    not the idea's, so it doesn't use up one of the day's attempts; nor does a video the owner took off the schedule
+    (2026-12-13: three owner hold-backs kept the agency idle at the cap for hours). Shorts only: long videos have their own daily
     attempts (playbook.LONG), and two long tries used to stop the day's Shorts."""
     return db.rows("SELECT COUNT(*) n, SUM(status NOT IN ('failed','rejected')) good FROM videos WHERE created_at > ? "
-                   "AND COALESCE(fmt,'short')='short' AND NOT (status='failed' AND COALESCE(error,'') LIKE 'interrupted%')",
+                   "AND COALESCE(fmt,'short')='short' AND NOT (status='failed' AND COALESCE(error,'') LIKE 'interrupted%') "
+                   "AND COALESCE(error,'') NOT LIKE 'held back by the owner%'",
                    (max(time.time() - 86400, playbook.CAP_COUNTS_FROM, getattr(playbook, "LIMITS_RESET_AT", 0)),))[0]
 
 
