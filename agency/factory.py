@@ -17,7 +17,7 @@ import httpx
 
 from backend.core.paths import resolve_inside
 
-from . import playbook, story_check
+from . import db, playbook, story_check
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = Path(os.environ.get("STICKFRAME_WORKDIR") or ROOT)  # where StickFrame writes renders (relative paths resolve here)
@@ -140,6 +140,21 @@ class Factory:
 
     def post(self, path, body=None):
         return self._ok(self.c.post(path, json=body if body is not None else {}))
+
+    def drop_jobs(self, pid: str) -> int:
+        """Cancel the studio jobs still queued or running for a video that was cut off. 2026-12-13: after a deploy the
+        cut-off $5 Habit Short's second storyboard try was still queued, ran for 15 minutes on the one free AI lane,
+        and the next Short waited behind it for its idea."""
+        n = 0
+        try:
+            for j in self.get("/jobs", params={"project_id": pid, "state": "QUEUED,RUNNING,PAUSED"}):
+                self.post(f"/jobs/{j['id']}/cancel")
+                n += 1
+        except Exception as e:  # noqa: BLE001 - a job that finished meanwhile is fine
+            db.log("tick", f"could not cancel the jobs of {pid}: {str(e)[:160]}")
+        if n:
+            db.log("tick", f"cancelled {n} leftover job(s) of {pid}")
+        return n
 
     def _repair_stage(self, pid: str, cand: dict, log) -> dict | None:
         """Rewrites only the lines that describe the screen; the original wording becomes that segment's visual cue."""

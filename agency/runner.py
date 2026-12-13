@@ -302,9 +302,13 @@ def tick(produce: bool = True) -> None:
     try:
         strategist.ensure_niches()
         # The tick holds the lock, so a row still marked "producing" was cut off (restart, deploy): close it.
+        cut = [r["project_id"] for r in db.rows("SELECT project_id FROM videos WHERE status='producing' "
+                                                 "AND project_id IS NOT NULL")]
         db.execute("UPDATE videos SET status='failed', error='interrupted (server restart)' WHERE status='producing'")
         f = Factory()
         f.ensure_up()
+        for pid in cut:
+            f.drop_jobs(pid)
         try:
             research.run_daily(strategist.niches())
         except Exception as e:

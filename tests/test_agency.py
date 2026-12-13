@@ -628,3 +628,23 @@ def test_a_failed_ai_storyboard_is_asked_again_and_never_falls_back_to_the_rule_
     with pytest.raises(FactoryError, match="before painting"):
         f._storyboard("prj_x", "short", logs.append)
     assert "rule" not in [m for _, m in f.posted] and not any("approve" in p for p, _ in f.posted)
+
+
+def test_a_cut_off_videos_leftover_studio_jobs_are_cancelled(agency):
+    # 2026-12-13: after a deploy the cut-off video's queued storyboard ran 15 minutes and the next Short waited on it
+    db, _, _, _ = agency
+    from agency import factory
+    importlib.reload(factory)
+    f = factory.Factory.__new__(factory.Factory)
+    seen = {"get": None, "cancel": []}
+
+    def get(path, **kw):
+        seen["get"] = (path, kw.get("params"))
+        return [{"id": "job1"}, {"id": "job2"}]
+
+    f.get = get
+    f.post = lambda path, body=None: seen["cancel"].append(path)
+    assert f.drop_jobs("prj_x") == 2
+    assert seen["get"] == ("/jobs", {"project_id": "prj_x", "state": "QUEUED,RUNNING,PAUSED"})
+    assert seen["cancel"] == ["/jobs/job1/cancel", "/jobs/job2/cancel"]
+    assert any("cancelled 2 leftover" in r["text"] for r in db.rows("SELECT text FROM log"))
