@@ -34,3 +34,12 @@ def test_the_visual_judge_fails_a_floating_figure_even_when_the_rest_is_fine():
     assert judge._score({**good, "story": 5}, "m")["verdict"] == "fail"
     # the vent video's own scores (hook 5, match 6, variety 6, clarity 4, overall 5) no longer pass
     assert judge._score({"hook": 5, "match": 6, "variety": 6, "clarity": 4, "overall": 5}, "m")["verdict"] == "fail"
+
+
+def test_rewrite_notes_keep_the_channel_brief_and_only_the_latest_rejection():
+    brief = "CHANNEL BRIEF: money explained with one everyday story. " + "x" * 3000
+    v1 = {"problems": ["first problem"], "fixes": ["first fix"]}
+    v2 = {"problems": ["second problem"], "fixes": ["second fix"]}
+    n = story_check.notes_for_rewrite(story_check.notes_for_rewrite(brief, v1), v2)
+    assert n.startswith("CHANNEL BRIEF") and "second problem" in n and "first problem" not in n
+    assert len(n) <= story_check.NOTES_MAX

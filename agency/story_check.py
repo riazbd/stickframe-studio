@@ -72,11 +72,20 @@ def review(ask_json, doc: dict, topic: str, fmt: str = "short") -> dict:
     return s
 
 
+REJECT_MARK = "\n\nA HEAD WRITER REJECTED THE LAST DRAFT OF THIS EPISODE."
+NOTES_MAX = 4000
+
+
 def notes_for_rewrite(prev_notes: str, verdict: dict) -> str:
-    """The next draft hears why the last one failed (in our words around the model's list, which stays data)."""
+    """The next draft hears why the last one failed (in our words around the model's list, which stays data).
+    2026-12-13: each failure was appended and the notes cut to their last 4000 characters, so by the third draft
+    the channel's own brief at the top was gone and three old rejections disagreed with each other; two long videos
+    and three Shorts failed all four drafts that day. Now the brief stays whole and only the latest rejection
+    follows it."""
     probs = "; ".join(verdict.get("problems") or [])[:900]
     fixes = "; ".join(verdict.get("fixes") or [])[:900]
-    add = ("\n\nA HEAD WRITER REJECTED THE LAST DRAFT OF THIS EPISODE. Write a new one in plain spoken words, one clear "
+    add = (REJECT_MARK + " Write a new one in plain spoken words, one clear "
            "story in one tone, every line following from the one before, real facts only, an ending that pays off "
            f"the opening. Their notes on the old draft: {probs}. Their suggestions: {fixes}.")
-    return (str(prev_notes or "") + add)[-4000:]
+    base = str(prev_notes or "").split(REJECT_MARK)[0]
+    return base[: max(0, NOTES_MAX - len(add))] + add
