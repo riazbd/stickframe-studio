@@ -280,42 +280,60 @@ def _modal_rounds(pid, style_id, remaining, model, cl, w, h, painted, notes, sta
     return remaining
 
 
+# Kaggle paints each place twice, with two seeds, in the same batch: the model is already loaded, a second picture
+# costs a few GPU seconds, and when the inspector rejects the first the second usually passes. Before this
+# (2026-12-13, parking meter Short) the inspector turned down 6 of 8 Kaggle pictures and the paid-credit painter
+# redrew 5 of them.
+KAGGLE_TAKES = 2
+KAGGLE_SEED_STEP = 1_000_003
+
+
 def _kaggle_rounds(pid, style_id, remaining, w, h, painted, notes, stats, progress):
-    """Paint on Kaggle in batches of up to MAX_JOBS (one model load per batch). Pictures the inspector rejects, and
-    whatever Kaggle could not paint, go to the next painter. Words only: Kaggle gets no reference picture."""
+    """Paint on Kaggle in batches of up to MAX_JOBS pictures (one model load per batch), KAGGLE_TAKES takes per place.
+    The first take the inspector accepts is kept; places with no accepted take go to the next painter. Words only:
+    Kaggle gets no reference picture."""
     left = []
-    for b0 in range(0, len(remaining), kaggle_painter.MAX_JOBS):
-        chunk = remaining[b0:b0 + kaggle_painter.MAX_JOBS]
+    per = max(1, kaggle_painter.MAX_JOBS // KAGGLE_TAKES)
+    for b0 in range(0, len(remaining), per):
+        chunk = remaining[b0:b0 + per]
         if progress:
             progress(0.1 + 0.4 * b0 / max(1, len(remaining)), f"Painting {len(chunk)} view(s) on Kaggle")
+        batch = [{"prompt": j["prompt"], "width": w, "height": h, "seed": int(j["seed"]) + t * KAGGLE_SEED_STEP}
+                 for j in chunk for t in range(KAGGLE_TAKES)]
         try:
-            res = kaggle_painter.paint([{"prompt": j["prompt"], "width": w, "height": h, "seed": j["seed"]}
-                                        for j in chunk])
+            res = kaggle_painter.paint(batch)
         except Exception as e:  # noqa: BLE001 - quota, queue, network or API error: the next painter takes the rest
             notes.append(f"Kaggle: {str(e)[:200]}")
             log.info("Kaggle painter failed: %s", e)
             return left + remaining[b0:]
+        images = list(res["images"]) + [None] * (len(batch) - len(res["images"]))
         n_ok = 0
-        for j, im in zip(chunk, res["images"] + [None] * (len(chunk) - len(res["images"]))):
-            if not im:
+        for k, j in enumerate(chunk):
+            kept = False
+            for t in range(KAGGLE_TAKES):
+                im = images[k * KAGGLE_TAKES + t]
+                if not im:
+                    continue
+                img = Image.open(io.BytesIO(im["png"])).convert("RGB")
+                if img.size != (w, h):
+                    img = img.resize((w, h), Image.LANCZOS)
+                ok, why = picture_check.acceptable(img)
+                if not ok:
+                    stats["rejected"] += 1
+                    log.info("painting of %s take %d rejected (%s)", j["group"]["key"], t + 1, why)
+                    continue
+                n_ok += 1
+                painted.append(_save(pid, style_id, j["group"], img, "kaggle",
+                                     {"model": res.get("model"), "gpu": res.get("gpu"),
+                                      "seed": batch[k * KAGGLE_TAKES + t]["seed"],
+                                      "prompt": kaggle_painter.condense(j["prompt"]), "seconds": im.get("seconds"),
+                                      "check": why, "take": t + 1}))
+                kept = True
+                break
+            if not kept:
                 left.append(j)
-                continue
-            img = Image.open(io.BytesIO(im["png"])).convert("RGB")
-            if img.size != (w, h):
-                img = img.resize((w, h), Image.LANCZOS)
-            ok, why = picture_check.acceptable(img)
-            if not ok:
-                stats["rejected"] += 1
-                log.info("painting of %s rejected (%s)", j["group"]["key"], why)
-                left.append(j)
-                continue
-            n_ok += 1
-            painted.append(_save(pid, style_id, j["group"], img, "kaggle",
-                                 {"model": res.get("model"), "gpu": res.get("gpu"), "seed": j["seed"],
-                                  "prompt": kaggle_painter.condense(j["prompt"]), "seconds": im.get("seconds"),
-                                  "check": why}))
-        notes.append(f"Kaggle painted {n_ok} of {len(chunk)} in {res['wall_s']:.0f} s (free GPU, model load "
-                     f"{res.get('load_s') or 0:.0f} s).")
+        notes.append(f"Kaggle painted {n_ok} of {len(chunk)} places ({len(batch)} pictures) in {res['wall_s']:.0f} s "
+                     f"(free GPU, model load {res.get('load_s') or 0:.0f} s).")
     return left
 
 

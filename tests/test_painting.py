@@ -365,7 +365,7 @@ def test_kaggle_paints_first_and_hands_the_rest_on(project, monkeypatch):
         seen.append(jobs)
         assert all(set(j) == {"prompt", "width", "height", "seed"} for j in jobs)  # words only, no reference
         imgs = [{"png": _png((20, 90, 200)), "seconds": 5.0}] * len(jobs)
-        imgs[0] = None  # Kaggle could not paint the first one
+        imgs[0] = imgs[1] = None  # Kaggle could not paint either take of the first place
         return {"images": imgs, "model": "sdxl", "gpu": "Kaggle T4", "wall_s": 190.0, "load_s": 128.0}
     monkeypatch.setattr(kaggle_painter, "available", lambda: True)
     monkeypatch.setattr(kaggle_painter, "paint", fake_kaggle)
