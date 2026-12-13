@@ -10,7 +10,7 @@ def test_a_short_stays_in_a_few_places():
     scenes = [_sc(i, l) for i, l in enumerate(locs)]
     notes = fold_stray_places(scenes)
     out = [s["background"]["location"] for s in scenes]
-    assert len(set(out)) <= 4 and notes
+    assert len(set(out)) <= 3 and notes
     assert out[2] == "balcony"  # the one-scene hallway became the balcony before it
     assert out[5] == out[6] == "stairwell"  # a place seen twice stays
 

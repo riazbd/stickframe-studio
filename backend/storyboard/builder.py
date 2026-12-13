@@ -2128,7 +2128,9 @@ def split_long_scenes(scenes: list[dict], narration: dict[str, str]) -> list[str
     return notes
 
 
-SHORT_MAX_PLACES = 4
+# Judge notes on 57 rejected videos (2026-12-08..13): place jumps were the second most common fault (61 of 256),
+# "shifts between a laundromat, an office, and a classroom without logic". A Short holds three places at most.
+SHORT_MAX_PLACES = 3
 
 
 def follow_unnamed_places(scenes: list[dict], narration: dict[str, str] | None, templates: list[str]) -> list[str]:
