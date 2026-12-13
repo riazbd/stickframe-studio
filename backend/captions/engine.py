@@ -106,7 +106,10 @@ _LEANS_FORWARD = {"a", "an", "the", "my", "your", "his", "her", "its", "our", "t
                   "and", "but", "or", "nor", "so", "if", "than", "as", "is", "are", "was", "were", "be", "not", "no",
                   "very", "just", "i", "you", "we", "they", "he", "she", "it", "who", "which", "when", "where", "what",
                   "don't", "do", "does", "did", "can", "can't", "will", "won't", "would", "should", "could", "has", "have", "had",
-                  "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "second", "third", "every", "each"}
+                  "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "second", "third", "every", "each",
+                  # inflation Short 2026-12-13: "is to think a single / ..." left the noun on the next card
+                  "single", "little", "big", "small", "few", "such", "whole", "another", "same", "really", "never",
+                  "always", "between", "against", "without"}
 # A cue may well start on one of these: they open a new phrase ("across the pillow seam", "then inhales").
 _OPENS_PHRASE = {"of", "to", "in", "on", "at", "by", "for", "from", "with", "into", "onto", "across", "over", "under", "through",
                  "behind", "like", "and", "but", "or", "so", "then", "when", "while", "until", "before", "after", "because",
@@ -190,14 +193,17 @@ def limits_for(fmt: str) -> tuple[int, int]:
     return (30, 6) if fmt == "short" else (48, 9)
 
 
-_PUNCT = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-",
+_PUNCT = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": ", ", "\u2015": ", ",
                         "\u2212": "-", "\u00a0": " ", "\u202f": " ", "\u2009": " ", "\u200b": "", "\u2018": "'",
                         "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2026": "..."})
 
 
 def plain_punctuation(text: str) -> str:
     """Model-written scripts carry typographic dashes/spaces that caption fonts may lack (QC fails on a missing glyph)."""
-    return str(text or "").translate(_PUNCT)
+    # "it expands\u2014just like" became "expands-just" on screen: a long dash between words is a pause, a comma
+    out = str(text or "").translate(_PUNCT)
+    out = re.sub(r"(?<=\w)\s*--\s*(?=\w)", ", ", out)
+    return re.sub(r" {2,}", " ", re.sub(r"\s+,", ",", re.sub(r",\s*,", ",", out)))
 
 
 def build_captions(placements, segments: dict[str, dict], fmt: str, disabled_ranges: list[tuple[float, float]] | None = None) -> list[Cue]:
