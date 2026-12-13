@@ -26,7 +26,9 @@ Score each 1-10, strictly. 10 = a story people retell to friends. 5 = forgettabl
   makes the viewer follow arithmetic (fractions of a cent, per-second rates, running totals) scores 5 at most.
 - one_story: does it stay one story in one tone? A science lecture or fact dump dropped into a story, or a jump to an
   unrelated place or idea, scores low.
-- payoff: does the ending land: a clear result, lesson or twist that pays off the opening?
+- payoff: does the ending land: a clear result, lesson or twist that pays off the opening? When the ending gives
+  advice, the advice must really fix the problem the story showed: a tip that only notices a cost ("spot the fee"
+  when the fee is still paid) does not save anything, so payoff is 4 at most and it is named as a problem.
 - hook: would the first line make someone stop scrolling?
 - believable: are the facts and rules real and fairly stated? Made-up science, fake numbers or claims dressed up as
   fact score low. A story that is openly fiction is fine if it does not pretend to be science. Check every price,
