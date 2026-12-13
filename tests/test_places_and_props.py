@@ -205,3 +205,10 @@ def test_loose_props_are_held_or_left_out_and_one_prop_is_not_in_every_scene():
     # no pointing or waving at empty air
     bare = scene(2, [])
     assert fitting_poses(bare, bare["characters"][0], ["point", "wave", "talk"]) == ["talk"]
+
+
+def test_a_thing_named_after_a_place_is_not_that_place():
+    """Doom-Pile Detour 2026-12-13: "The library book from March" moved a closet story to a classroom."""
+    assert narration_place("Forgotten headphones. A single sock. The library book from March.", T) is None
+    assert narration_place("You grab your office badge and run.", T) is None
+    assert narration_place("You walk into the office.", T)[0] == "office"

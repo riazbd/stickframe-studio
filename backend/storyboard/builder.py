@@ -391,6 +391,12 @@ def place_phrase(text: str, noun: str) -> str:
     return re.sub(r"\s+", " ", phrase).strip()[:60].strip()
 
 
+# A place word used for a thing carried away from it: the line names the thing, not the place.
+CARRIED_AFTER = re.compile(r"(?:'s)?\s+(?:books?|cards?|bags?|bus(?:es)?|uniforms?|lunch(?:es)?|tickets?|badges?|pass(?:es)?|"
+                           r"mugs?|hoodies?|receipts?|fines?|fees?|apps?|accounts?|emails?|reports?|projects?|homework|"
+                           r"friends?|crush(?:es)?|photos?|keys?|clothes|shoes|jacket|notes?|forms?|essays?)\b")
+
+
 def narration_place(text: str, templates: list[str]) -> tuple[str, str] | None:
     """(template, location) when the narration names a place this style can show, else None."""
     low = strip_tags(text or "").lower()
@@ -401,6 +407,8 @@ def narration_place(text: str, templates: list[str]) -> tuple[str, str] | None:
         if key not in templates:
             continue
         m = _word_re(w).search(low)
+        if m and CARRIED_AFTER.match(low[m.end():]):
+            m = None  # "the library book from March" names a book, not a library (Doom-Pile Detour 2026-12-13)
         if m and w in AMBIGUOUS and not re.search(r"\b(?:the|a|an|at|in|into|to|on|this|that|your|my|our)\s+(?:[a-z'-]+\s+)?$", low[:m.start()]):
             m = None
         if m and (best is None or m.start() < best[0] or (m.start() == best[0] and len(w) > len(best[2]))):
