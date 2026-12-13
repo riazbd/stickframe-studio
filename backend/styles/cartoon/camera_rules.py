@@ -206,6 +206,8 @@ def plan_shots(scene: dict, fmt: str = "short") -> dict:
             label = "wide" if label == "insert" else label
         if label == "insert" and upcoming and not any(p["ref"] == upcoming[0]["target"] for p in scene.get("props", [])):
             label = "close"
+        if upcoming and upcoming[0]["target"] in moving_props(scene):
+            focus, label = (0.5, 0.5), "wide"
         z = FRAMINGS[label]
         tgt = upcoming[0]["target"] if upcoming else None
         lead = scene.get("characters", [None])[0] if scene.get("characters") else None
@@ -346,10 +348,18 @@ INSERT_HOLD = 1.6         # how long the insert stays before the scene cuts back
 INSERT_SKIP = {"bed"}     # furniture the lead lies on: the close shot already frames it
 
 
+def moving_props(scene: dict) -> set:
+    """Sandcastle Short 2026-12-13: a crab scuttled from 0.7 to 0.1 and the insert stayed framed on 0.7, so the
+    frame held an empty patch of beach. A shot is framed once, so a prop that moves is never its subject."""
+    return {e.get("target") for e in scene.get("animation_events", []) or [] if e.get("action") == "prop_move"}
+
+
 def _insert_subject(scene: dict) -> tuple[dict, float | None] | None:
     """The thing the scene is about: a prop the story reveals first, else the first prop standing in the scene."""
+    moving = moving_props(scene)
     props = [p for p in scene.get("props", []) or []
-             if not p.get("held_by") and p.get("layer") != "background" and p.get("prop_id") not in INSERT_SKIP]
+             if not p.get("held_by") and p.get("layer") != "background" and p.get("prop_id") not in INSERT_SKIP
+             and p.get("ref") not in moving]
     reveals = {e.get("target"): float(e.get("start", 0)) for e in scene.get("animation_events", []) or []
                if e.get("action") == "prop_reveal"}
     for p in props:

@@ -196,3 +196,33 @@ def test_a_wall_clock_given_a_height_hangs_behind_people_and_a_card_stays_card_s
     assert clock["layer"] == "background" and clock["y"] <= 0.44
     assert held["scale"] <= 0.55 and loose["scale"] == 1.0
     assert hang_wall_props([sc], 0.70) == 0  # settled: a second pass changes nothing
+
+
+def test_unnamed_places_stay_where_the_story_is_and_calm_stories_lose_threat_figures():
+    """Sandcastle Short 2026-12-13: ten unnamed scenes jumped to rooms, a classroom and a shop; a gull's shadow became
+    a dark figure; a TV stood on the grass."""
+    from backend.storyboard.builder import follow_unnamed_places, calm_threats, indoor_things_inside
+    beach = {"template": "beach", "location": "the sunset beach", "time_of_day": "evening"}
+    scenes = [{"scene_id": "s1", "background": dict(beach), "narration_segment_ids": ["a"]},
+              {"scene_id": "s2", "background": {"template": "classroom", "location": ""}, "narration_segment_ids": ["b"]},
+              {"scene_id": "s3", "background": {"template": "store"}, "narration_segment_ids": ["c"]}]
+    nar = {"a": "One grain each sunset.", "b": "Ninety days. You can't see the top.", "c": "Then you walk into the kitchen."}
+    follow_unnamed_places(scenes, nar, ["room", "kitchen", "beach", "classroom", "store"])
+    assert scenes[1]["background"]["template"] == "beach" and scenes[1]["background"]["location"] == "the sunset beach"
+    assert scenes[1]["background"]["time_of_day"] == "evening"
+    assert scenes[2]["background"]["template"] == "kitchen"
+    sc = {"scene_id": "s", "background": {"template": "field"},
+          "props": [{"ref": "p1", "prop_id": "shadow_figure"}, {"ref": "p2", "prop_id": "tv"}, {"ref": "p3", "prop_id": "ball"}],
+          "animation_events": [{"target": "p1", "action": "prop_reveal"}, {"target": "a", "action": "look"}]}
+    calm_threats([sc]); indoor_things_inside([sc])
+    assert [p["prop_id"] for p in sc["props"]] == ["ball"] and [e["target"] for e in sc["animation_events"]] == ["a"]
+    room = {"scene_id": "r", "background": {"template": "room"}, "props": [{"ref": "p1", "prop_id": "tv"}]}
+    indoor_things_inside([room])
+    assert room["props"]
+
+
+def test_a_moving_prop_never_gets_the_close_up():
+    from backend.styles.cartoon.camera_rules import _insert_subject
+    sc = {"props": [{"ref": "p1", "prop_id": "dog", "x": 0.7}, {"ref": "p2", "prop_id": "bricks", "x": 0.5}],
+          "animation_events": [{"action": "prop_move", "target": "p1", "start": 0.5, "params": {"x": 0.1}}]}
+    assert _insert_subject(sc)[0]["ref"] == "p2"

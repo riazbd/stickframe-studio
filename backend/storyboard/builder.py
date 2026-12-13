@@ -2297,6 +2297,76 @@ def split_long_scenes(scenes: list[dict], narration: dict[str, str]) -> list[str
 SHORT_MAX_PLACES = 4
 
 
+def follow_unnamed_places(scenes: list[dict], narration: dict[str, str] | None, templates: list[str]) -> list[str]:
+    """Sandcastle Short 2026-12-13: scenes 1-18 stayed on the beach, then the model left the place's name empty for
+    the last ten and picked a living room, a street, a classroom, a shop and a bedroom while the lines were still
+    about the castle on the sand. A scene whose place has no name is where the story already is, unless its own line
+    names a place."""
+    narration = narration or {}
+    notes = []
+    named = [bool(str((sc.get("background") or {}).get("location") or "").strip()) for sc in scenes]
+    if not any(named):
+        return notes
+    for i, sc in enumerate(scenes):
+        if named[i]:
+            continue
+        bg = sc.setdefault("background", {})
+        text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        hit = narration_place(text, templates)
+        if hit:
+            bg["template"], bg["location"] = hit
+            notes.append(f"{sc.get('scene_id')}: unnamed place -> the line's {hit[0]}")
+        else:
+            j = next((j for j in range(i - 1, -1, -1) if named[j]), None)
+            if j is None:
+                j = next(j for j in range(i + 1, len(scenes)) if named[j])
+            src = scenes[j].get("background") or {}
+            for k in ("template", "location", "view", "time_of_day", "weather"):
+                if k in src:
+                    bg[k] = src[k]
+            notes.append(f"{sc.get('scene_id')}: unnamed place -> stays at '{bg.get('location')}'")
+        named[i] = True
+    return notes
+
+
+HOUSE_ONLY = {"tv", "bed", "washing_machine", "printer", "presentation_board", "elevator_panel"}
+INDOOR_TEMPLATES = {"blank", "room", "bedroom", "kitchen", "office", "classroom", "hallway", "lab", "store", "basement",
+                    "elevator", "stairwell", "parking", "cafe", "restaurant", "gym", "hospital", "library"}
+
+
+def indoor_things_inside(scenes: list[dict]) -> list[str]:
+    """Sandcastle Short 2026-12-13: "follow for more money basics" stood a television on the grass. Things that only
+    live indoors (a TV, a bed, a washing machine) are dropped from outdoor places."""
+    notes = []
+    for sc in scenes:
+        tmpl = str((sc.get("background") or {}).get("template") or "")
+        if not tmpl or tmpl in INDOOR_TEMPLATES:
+            continue
+        gone = {p.get("ref") for p in sc.get("props", []) or [] if p.get("prop_id") in HOUSE_ONLY and not p.get("held_by")}
+        if gone:
+            sc["props"] = [p for p in sc["props"] if p.get("ref") not in gone]
+            sc["animation_events"] = [e for e in sc.get("animation_events", []) or [] if e.get("target") not in gone]
+            notes.append(f"{sc.get('scene_id')}: indoor thing dropped from {tmpl}")
+    return notes
+
+
+CALM_DROP = {"shadow_figure", "eye"}
+
+
+def calm_threats(scenes: list[dict]) -> list[str]:
+    """Sandcastle Short 2026-12-13: "a gull cries overhead, shadow crossing walls" put a tall dark figure next to the
+    girl in a money story. A thriller's lurking figure and watching eye belong only to tense stories."""
+    notes = []
+    for sc in scenes:
+        keep = [p for p in sc.get("props", []) or [] if p.get("prop_id") not in CALM_DROP]
+        if len(keep) != len(sc.get("props", []) or []):
+            gone = {p.get("ref") for p in sc["props"]} - {p.get("ref") for p in keep}
+            sc["props"] = keep
+            sc["animation_events"] = [e for e in sc.get("animation_events", []) or [] if e.get("target") not in gone]
+            notes.append(f"{sc.get('scene_id')}: threat figure dropped from a calm story")
+    return notes
+
+
 def fold_stray_places(scenes: list[dict], max_places: int = SHORT_MAX_PLACES) -> list[str]:
     """A Short stays in a few places. Judge 2026-12-12 on "The Rooftop Water Tank Rule": the story jumped from a
     balcony to a hallway, a lobby, back to the balcony and out to a street, eight places in twelve scenes, and
@@ -2351,9 +2421,13 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         for sc in scenes:
             keep_figure_texts(sc)
         fill_void_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
+        follow_unnamed_places(scenes, narration, [t for t in st.background_templates() if t != "blank"])
         if fmt == "short":
             fold_stray_places(scenes)
         tense = bool(narration) and story_tone(narration) == "tense"
+        if not tense:
+            calm_threats(scenes)
+        indoor_things_inside(scenes)
         no_clones(scenes, tense)
         people_in_every_scene(scenes, tense)
         cap_repeated_props(scenes, narration)
