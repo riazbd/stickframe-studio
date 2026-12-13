@@ -1,0 +1,77 @@
+"""Hard scenes the frame check must catch and repair: each one is a fault a real video showed (2026-12-12/13).
+They run on every change, so a fixed fault cannot quietly come back."""
+import pytest
+
+from backend.rendering.frame_check import check, repair
+from backend.styles.cartoon.staging import stage_sitting
+from backend.styles.registry import get_style
+
+W, H = 1080, 1920
+LANE = {"feet_y": 0.8, "person_h": 0.3, "horizon": 0.45, "clear_left": 0.45, "clear_right": 0.9}
+
+
+def _scene(chars, props, template="bedroom", floor=None, top=None, events=None):
+    pnt = {}
+    if floor:
+        pnt["floor"] = floor
+    if top:
+        pnt["floor_top"] = top
+    return {"scene_id": "s", "duration": 3.0, "background": {"template": template, "painting": pnt},
+            "camera": {"move": "static"}, "characters": chars, "props": props, "texts": [],
+            "animation_events": events or []}
+
+
+def _sitter(**kw):
+    c = {"ref": "a", "character_id": "juno", "x": 0.34, "facing": "right", "pose": "sit", "visible": True}
+    c.update(kw)
+    return c
+
+
+def _codes(sc):
+    return {i["code"] for i in check(sc, get_style("CARTOON"), "short", W, H)}
+
+
+HARD = {
+    # The Open Tab Trail: sat 0.3 back, the chair at the front line at full size
+    "sitter_set_back": _scene([_sitter(depth=0.3)], [{"ref": "seat_a", "prop_id": "chair", "x": 0.3278}]),
+    # fitted onto the painted open floor, the sitter moved and the chair stayed
+    "sitter_moved_to_open_floor": _scene([_sitter()], [{"ref": "seat_a", "prop_id": "chair", "x": 0.3278}], floor=LANE),
+    # a sitter with no chair at all
+    "sitter_without_chair": _scene([_sitter()], []),
+    # "the campfire chorus" lit a fire on a bedroom floor
+    "campfire_in_bedroom": _scene([_sitter(pose="stand")], [{"ref": "named_campfire", "prop_id": "campfire", "x": 0.7}]),
+    # Whispering into Bathroom Vent: a figure standing in the air
+    "person_in_the_air": _scene([_sitter(pose="stand", y=0.3)], []),
+    # a box drawn on the back wall
+    "box_in_the_air": _scene([_sitter(pose="stand")], [{"ref": "b", "prop_id": "box", "x": 0.7, "y": 0.25}]),
+    # a TV standing on the grass
+    "tv_outdoors": _scene([_sitter(pose="stand")], [{"ref": "t", "prop_id": "tv", "x": 0.7}], template="field"),
+}
+
+EXPECT = {"sitter_set_back": "off_the_seat", "sitter_moved_to_open_floor": None, "sitter_without_chair": "off_the_seat",
+          "campfire_in_bedroom": "wrong_place", "person_in_the_air": "person_in_air", "box_in_the_air": "thing_in_air",
+          "tv_outdoors": "wrong_place"}
+
+
+@pytest.mark.parametrize("name", sorted(HARD))
+def test_a_hard_scene_is_caught_and_repaired(name):
+    sc = HARD[name]
+    if EXPECT[name]:
+        assert EXPECT[name] in _codes(sc)
+    fixed, made, left = repair(sc, get_style("CARTOON"), "short", W, H)
+    assert left == [], left
+    assert not _codes(fixed)
+
+
+@pytest.mark.parametrize("depth", [0.0, 0.3, 0.6])
+@pytest.mark.parametrize("floor", [None, LANE])
+def test_staging_puts_the_chair_under_a_sitter_at_any_depth_and_floor(depth, floor):
+    sc = _scene([_sitter(depth=depth, facing="left", x=0.6)], [], floor=floor)
+    stage_sitting(sc, "short")
+    assert "off_the_seat" not in _codes(sc)
+
+
+def test_a_clean_scene_is_left_alone():
+    sc = _scene([_sitter(pose="stand", x=0.5)], [{"ref": "p", "prop_id": "book", "x": 0.6, "held_by": "a.f"}])
+    out, made, left = repair(sc, get_style("CARTOON"), "short", W, H)
+    assert out is sc and made == [] and left == []

@@ -104,7 +104,7 @@ def _render(ctx, params: dict, mode: str) -> dict:
     return {"output_id": out_id, "video": rel_to_root(video), "sha256": sha, "qc_passed": qc["passed"], "flags": res["flags"],
             "qc_failed": [f"{c['id']}: {c['detail']}"[:200] for c in qc["checks"] if not c["passed"] and c.get("level") == "error"],
             "duration": res["duration"], "elapsed_s": res["elapsed_s"], "realtime_factor": res["realtime_factor"],
-            "warnings": res["warnings"]}
+            "warnings": res["warnings"], "frame_check": res.get("frame_check")}
 
 
 @handler("render_preview", "render")

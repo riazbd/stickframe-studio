@@ -86,6 +86,7 @@ class PropPlacement(_M):
     x: float = Field(0.5, ge=-0.5, le=1.5)
     y: float | None = Field(None, ge=-0.5, le=1.5)  # None = style ground line
     scale: float = Field(1.0, gt=0.05, le=8.0)
+    depth: float = Field(0.0, ge=0.0, le=0.9)  # as a character's: a chair under someone further back goes back with them
     rotation: float = 0.0
     state: dict[str, Any] = Field(default_factory=dict)
     layer: Literal["background", "main", "foreground"] = "main"

@@ -125,6 +125,7 @@ def keep_seats_under_sitters(before: dict, after: dict) -> None:
         q1["x"] = round(float(c1["x"]) + (float(q0["x"]) - x0) * k, 4)
         q1["y"] = c1.get("y") if isinstance(c1.get("y"), (int, float)) else None
         q1["scale"] = round(float(q0.get("scale", 1.0) or 1.0) * k, 4)
+        q1["depth"] = float(c1.get("depth") or 0.0) if q1["y"] is None else 0.0
 
 
 def _close_scene(sc: dict) -> bool:

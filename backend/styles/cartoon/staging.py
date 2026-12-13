@@ -240,7 +240,9 @@ def stage_sitting(scene: dict, fmt: str) -> bool:
         if seat is None:
             seat = {"ref": f"seat_{c['ref']}", "prop_id": "chair", "visible": True, "layer": "main"}
             props.insert(0, seat)
-        seat.update(x=round(x + (-SEAT_SHIFT_U if left else SEAT_SHIFT_U) * ux * s, 4), y=c.get("y"), scale=s, flip=left, visible=True)
+        k = 1.0 - 0.6 * min(0.9, float(c.get("depth") or 0.0)) if c.get("y") is None else 1.0  # runtime depth_place
+        seat.update(x=round(x + (-SEAT_SHIFT_U if left else SEAT_SHIFT_U) * ux * s * k, 4), y=c.get("y"), scale=s,
+                    depth=float(c.get("depth") or 0.0) if c.get("y") is None else 0.0, flip=left, visible=True)
         used.add(seat["ref"])
         scene["animation_events"] = [e for e in scene.get("animation_events", []) or []
                                      if e.get("target") != seat["ref"] or e.get("action") in ("prop_shake",)]

@@ -398,7 +398,13 @@ class PropActor:
             else:
                 self.static_state[k] = v
         vis = spec.get("visible", True)
-        self.tr = TrackSet({"x": spec.get("x", 0.5) * rt.W, "y": (spec["y"] if spec.get("y") is not None else rt.ground) * rt.H, "scale": spec.get("scale", 1.0),
+        y0, s0 = (spec["y"] if spec.get("y") is not None else rt.ground) * rt.H, spec.get("scale", 1.0)
+        if spec.get("depth") and spec.get("y") is None:
+            # The Open Tab Trail 2026-12-13: she sat 0.3 back (drawn higher and smaller) and her chair stayed at the
+            # front line at full size, so she hovered over and in front of it. A thing set back is placed as a person is.
+            y0, k = rt.depth_place(float(spec["depth"]))
+            s0 *= k
+        self.tr = TrackSet({"x": spec.get("x", 0.5) * rt.W, "y": y0, "scale": s0,
                             "rotation": spec.get("rotation", 0.0), "opacity": 1.0 if vis else 0.0, "progress": 1.0 if vis else 0.0,
                             "dx": 0.0, "dy": 0.0})
         self.layer = spec.get("layer", "main")

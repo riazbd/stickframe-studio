@@ -398,6 +398,11 @@ class Factory:
 
         j = self.wait(self.post(f"/projects/{pid}/render", {"mode": "final"}), "render", 10800 if fmt == "long" else 3600)
         r = j["result"]
+        fc = r.get("frame_check") or {}
+        if fc:
+            codes = sorted({i["code"] for sc_ in fc.get("scenes") or [] for i in sc_.get("left") or []})
+            log(f"frame check: {fc.get('repaired', 0)} repair(s) before drawing, {fc.get('left', 0)} fault(s) left"
+                + (f" ({', '.join(codes)})" if codes else ""))
         if not r.get("qc_passed"):
             raise FactoryError("final render failed QC: " + "; ".join(r.get("qc_failed") or ["see the quality report"]))
         if (r.get("flags") or {}).get("not_for_publishing"):

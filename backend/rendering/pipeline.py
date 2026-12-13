@@ -23,11 +23,11 @@ from ..config.settings import FORMATS
 from ..core.ids import sha256_file, sha256_json
 from ..core.logging_setup import get_logger
 from ..styles.registry import get_style
-from . import encoder, weather
+from . import encoder, frame_check, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.104"
+RENDERER_VERSION = "1.0.105"
 OPENING_SECONDS = 20.0
 
 
@@ -309,6 +309,7 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
     segments: list[Path] = []
     scene_stats = []
     scenes = tl.scenes
+    frame_report: list[dict] = []
     for idx, sc in enumerate(scenes):
         s0 = sc["_start"]
         if s0 >= end_time - 1e-6:
@@ -318,6 +319,12 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
         nfr = f1 - f0
         if nfr <= 0:
             continue
+        # every scene's layout is measured and repaired before its frames are drawn (frame_check, 2026-12-13)
+        sc, made, left = frame_check.repair(sc, style, req.fmt, spec.width, spec.height)
+        scenes[idx] = sc
+        if made or left:
+            frame_report.append({"scene_id": sc.get("scene_id"), "repaired": made,
+                                 "left": [{"code": i["code"], "message": i["message"]} for i in left]})
         cue_sig = [c.to_dict() for c in cues if c.end > s0 and c.start < s0 + sc["duration"]] if drawer else []
         clean = {k: v for k, v in sc.items() if not k.startswith("_")}
         h = sha256_json({"scene": clean, "style": [style.info.id, style.info.version, style.variant], "w": out_w, "fps": fps, "f0": f0, "n": nfr,
@@ -393,6 +400,8 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
         "flags": {"synthetic_narration": synthetic, "segments_without_audio": missing_audio,
                   "not_for_publishing": synthetic or bool(missing_audio)},
         "warnings": tl.warnings,
+        "frame_check": {"repaired": sum(len(r["repaired"]) for r in frame_report),
+                        "left": sum(len(r["left"]) for r in frame_report), "scenes": frame_report},
     }
     (out_dir / f"render_{req.mode}.json").write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
     hooks.progress("done", 1.0, f"{name} ready")
