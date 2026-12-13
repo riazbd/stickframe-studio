@@ -162,15 +162,6 @@ table.data tr.click:hover td { background: var(--slate-2); }
 .modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* ---------- style cards ---------- */
-.stylegroup + .stylegroup { margin-top: 14px; }
-.stylecards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 8px; }
-.stylecard { display: flex; gap: 10px; align-items: stretch; text-align: left; padding: 8px; border-radius: var(--r-md); border: 1px solid var(--rule); border-left-width: 4px; cursor: pointer; width: 100%; color: inherit; font: inherit; }
-.stylecard .stylethumb { width: 60px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--r-sm); flex: none; background: rgba(0, 0, 0, 0.15); }
-.stylecard .styletext { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.stylecard .name { font-weight: 800; font-size: 14.5px; line-height: 1.2; }
-.stylecard .tag { font-size: 12.5px; opacity: 0.78; }
-.stylecard.sel { outline: 3px solid var(--lamp); outline-offset: 2px; }
-.stylecard:hover { filter: brightness(1.04); }
 
 /* ---------- scene cards (storyboard) ---------- */
 .scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }

@@ -4,7 +4,8 @@ import pytest
 
 from backend.content.jsonfix import JSONRepairError, extract_json
 from backend.content.script_model import ScriptDoc, check_script
-from backend.storyboard.builder import build_rule_based, sanitize, validate
+from backend.storyboard.builder import sanitize, validate
+from tests.rule_storyboard import build_rule_based
 from backend.storyboard.schema import SceneSpec
 
 DOC = {"title": "Why your phone gets warm", "hook": "Your phone is warm right now. Here is why.", "segments": [

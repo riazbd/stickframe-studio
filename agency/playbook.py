@@ -120,7 +120,6 @@ PINNED_COMMENTS = {
 # follows the story (mood, time of day, weather). A niche chooses topics only; its old "style" field is kept for the
 # database and history but no longer decides anything.
 ENGINE = "CARTOON"
-RETIRED_STYLES = {"B9"}
 DEFAULT_STYLE = ENGINE
 
 # Starting niche portfolio. The review kills losers and boosts winners. `queries` drive the trend research (YouTube search for what is getting views right now).
@@ -137,9 +136,6 @@ NICHES = [
                   "Escalate fast, end on a twist that re-frames the rule. Spooky, not gory.",
      "keywords": ["rule", "rules", "horror", "scary", "creepy", "night", "ghost", "haunted", "knock", "monster", "story", "stories", "never", "don't", "midnight", "survive", "survival", "dark", "spooky"],
      "queries": ["scary rules story shorts", "horror rules animation", "creepy story shorts animated"]},
-    # Owner (2026-12-12): "why always whiteboard and a single canvas paper... is this video?" The whiteboard style
-    # showed a nearly empty page most of the time (a long video rejected 3.82 for it). Money now uses the drawn
-    # style with places, props and colour.
     {"id": "money", "name": "Money explained simply", "style": ENGINE, "pillar": "Money basics",
      "audience": "young adults starting out", "topic": "money and economics ideas explained with drawings",
      "direction": "Explain one money/economics idea (inflation, compound growth, opportunity cost, scarcity, "

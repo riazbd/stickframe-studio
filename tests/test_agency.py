@@ -1,4 +1,5 @@
 """Agency logic without the network: slots, scoring, niche exploration, notes."""
+from tests.rule_storyboard import build_rule_based
 import importlib
 import time
 
@@ -344,7 +345,8 @@ def test_second_acting_beat_changes_the_held_pose():
 @pytest.mark.parametrize("style", ["B1", "B4", "B9"])
 def test_opening_question_and_answer_never_share_a_line(style):
     # live judge: "doubled text" -- the Shorts rule pushed both opening lines to y=0.3, one over the other
-    from backend.storyboard.builder import SHORTS_TEXT_GAP, build_rule_based, finish
+    from backend.storyboard.builder import SHORTS_TEXT_GAP, finish
+    from tests.rule_storyboard import build_rule_based
     from tests.scripts import SCRIPTS
     sb = finish(build_rule_based(SCRIPTS["phone"], style, "short")["storyboard"], style, "short",
                 "Why phones die", "Heat kills batteries")["storyboard"]
@@ -367,14 +369,15 @@ def test_texts_on_screen_together_are_unstacked():
 @pytest.mark.parametrize("style", ["B1", "B4", "B9"])
 def test_hook_question_is_whole_on_the_first_frame(style):
     # live judge: "First frame visual is overly minimalist and fails to hook viewers" -- frame one held one pen stroke
-    from backend.storyboard.builder import build_rule_based, finish
+    from backend.storyboard.builder import finish
+    from tests.rule_storyboard import build_rule_based
     from tests.scripts import SCRIPTS
     sb = finish(build_rule_based(SCRIPTS["phone"], style, "short")["storyboard"], style, "short",
                 "Why phones get warm", "Heat is work")["storyboard"]
     hook = next(t for t in sb["scenes"][0]["texts"] if t["ref"] == "open_setup")
-    assert hook["start"] == 0.0 and (hook["predrawn"] or hook["reveal"] == "none")
+    assert hook["start"] == 0.0 and hook["reveal"] == "none"
     pay = next(t for t in sb["scenes"][0]["texts"] if t["ref"] == "open_payoff")
-    assert pay["reveal"] != "none" and not pay["predrawn"]  # the answer still writes on
+    assert pay["reveal"] != "none"  # the answer still writes on
 
 
 def test_each_niche_is_a_numbered_series(agency):
@@ -431,7 +434,7 @@ def test_every_series_has_one_recurring_host():
     assert len({h for h, _ in hosts.values()}) == len(hosts)
     for host, style in hosts.values():
         assert host in get_style(style).characters()
-    sb = builder.build_rule_based(SCRIPTS["phone"], "B4", "short")["storyboard"]
+    sb = build_rule_based(SCRIPTS["phone"], "B4", "short")["storyboard"]
     sb["scenes"][0]["characters"].append({"ref": "other", "character_id": "mara", "x": 0.8})
     lead = builder.cast_host(sb, "mara", "B4")
     ids = {c["ref"]: c["character_id"] for sc in sb["scenes"] for c in sc.get("characters", [])}
@@ -486,7 +489,7 @@ def test_playbook_changes_reach_the_live_ledger(agency):
     assert rows["money"]["style"] == want["style"] != "B9"
     assert rows["money"]["weight"] == 2.5 and rows["money"]["status"] == "winning"
     assert rows["ai1"]["style"] == playbook.DEFAULT_STYLE
-    assert not any(n["style"] in playbook.RETIRED_STYLES for n in strategist.niches(False))
+    assert all(n["style"] == playbook.ENGINE for n in strategist.niches(False))
 
 
 def test_shorts_vary_in_length_story_form_and_place(agency):

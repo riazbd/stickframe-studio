@@ -96,7 +96,7 @@ class Project(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     format: Mapped[str] = mapped_column(String(10))  # short/long
-    style_id: Mapped[str] = mapped_column(String(10))  # B1/B4
+    style_id: Mapped[str] = mapped_column(String(10))  # CARTOON (older rows may say B1, B4 or B9: the same engine)
     style_version: Mapped[str] = mapped_column(String(20))
     style_config: Mapped[dict] = mapped_column(JSON, default=dict)
     stage: Mapped[str] = mapped_column(String(30), default="created")

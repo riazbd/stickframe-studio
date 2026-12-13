@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextvars
 import json
 import re
-from pathlib import Path
 
 from pydantic import ValidationError
 

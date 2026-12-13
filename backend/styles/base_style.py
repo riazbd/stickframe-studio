@@ -72,8 +72,7 @@ class StyleInfo:
 @dataclass(frozen=True)
 class StyleTraits:
     """What the shared platform needs to know about a style, so nothing outside the style's package branches on its id.
-    Defaults describe a flat, daylight, explainer-type style."""
-    engine: str = "code"                                 # "code" (B engine) or "model" (A engine): UI grouping only
+    The cartoon engine sets them in styles/cartoon/visual_identity.py."""
     look: dict[str, str] = field(default_factory=lambda: {"paper": "#ebe7dc", "ink": "#24262a", "accent": "#d0613f"})
     char_height: tuple[float, float] = (600.0, 470.0)  # character height in design units for (short, long)
     lit: bool = False                                  # uses the ambient level and light map (night scenes get darker)
@@ -82,19 +81,12 @@ class StyleTraits:
     preview_lights: tuple[dict, ...] = ()              # lights added to previews (lit styles)
     prop_reveal: str = "pop"                           # "pop" (scale overshoot, draw_on draws the line) or "fade"
     opening_scrim: bool = False                        # darken behind the opening title until it ends
-    rule_profile: str = "explainer"                    # offline storyboard builder profile: "explainer", "thriller" or "whiteboard"
     content_keywords: tuple[str, ...] = ()             # topics that suit the style (idea scoring)
     publish_category: str = "Education"                # YouTube category suggestion
     variants: tuple[tuple[str, str], ...] = ()         # (id, label); the first is the default
     extra_actions: tuple[str, ...] = ()                # style-only storyboard actions it supports (schema.STYLE_ONLY_ACTIONS)
-    canvas_continuation: bool = False                  # scenes may keep the previous scene's finished drawing (pen styles)
-    fixed_camera: bool = False                         # the frame never moves (no Shorts framing or close-ups)
     depth_25d: bool = False                            # painted rooms: camera moves travel through the room's depth
-    weather: bool = True                               # rain, snow, sun glare... drawn over the frame (rendering/weather.py)
-                                                       # with parallax (rendering/depth.py), not a flat zoom or pan
     shorts_text_top: float = 0.3                       # Shorts: highest a scene text may sit (opening titles excepted)
-    drop_spoken_text: bool = False                     # Shorts: drop on-screen texts that repeat the narration under them
-                                                       # (the burned captions already show it; the judge reads it as a duplicate)
 
 
 class StyleDefinition(ABC):
@@ -130,10 +122,9 @@ class StyleDefinition(ABC):
         return {"id": i.id, "version": i.version, "name": i.name, "tagline": i.tagline,
                 "description": i.description, "suitable_for": i.suitable_for, "sound_direction": i.sound_direction,
                 "animation_summary": i.animation_summary, "example_topics": i.example_topics,
-                "narration_direction": i.narration_direction, "engine": self.traits.engine, "look": dict(self.traits.look),
+                "narration_direction": i.narration_direction, "look": dict(self.traits.look),
                 "variants": [{"id": v, "label": label} for v, label in self.traits.variants],
-                "default_time_of_day": self.traits.default_time_of_day, "paintable": self.paint_kit() is not None,
-                "canvas_continuation": self.traits.canvas_continuation}
+                "default_time_of_day": self.traits.default_time_of_day, "paintable": self.paint_kit() is not None}
 
     # ---- characters ---------------------------------------------------------------------
     @abstractmethod
@@ -233,12 +224,6 @@ class StyleDefinition(ABC):
 
     def action_sfx(self, action: str) -> str | None:
         return None
-
-    def rule_draft(self, scenes: list[dict], script: dict, fmt: str) -> None:
-        """Adjust an offline (rule-based) storyboard draft to the style's composition grammar. Default: unchanged."""
-
-    def link_scenes(self, scenes: list[dict], fmt: str) -> None:
-        """Film-level preparation before each scene's motion density pass (e.g. carry a canvas across scenes)."""
 
     def finish_film(self, scenes: list[dict], fmt: str) -> None:
         """Film-level checks/fixes after every scene is finished (e.g. a required operation somewhere in the film)."""

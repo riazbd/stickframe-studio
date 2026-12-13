@@ -11,8 +11,7 @@ from PIL import Image
 
 from ..audio.narration import strip_tags
 from ..config.settings import FORMATS
-from ..core.paths import EXPORTS_DIR, FONTS_DIR, project_dir, resolve_inside, safe_filename
-from ..rendering.canvas import rgb
+from ..core.paths import EXPORTS_DIR, FONTS_DIR, resolve_inside, safe_filename
 from ..rendering.compositor import SceneRenderer
 from ..rendering.text import FONT_LICENSES
 from ..styles.registry import get_style, style_for

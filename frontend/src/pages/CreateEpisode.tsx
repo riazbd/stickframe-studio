@@ -124,7 +124,7 @@ export default function CreateEpisode() {
   return (
     <>
       <div className="pagehead">
-        <div><h1>Create an episode</h1><p>Choose the look, the format and what the story is about.</p></div>
+        <div><h1>Create an episode</h1><p>Choose the format and what the story is about.</p></div>
         <div className="row">
           {presets.length > 0 && (
             <select aria-label="Load preset" value="" onChange={(e) => {
@@ -141,39 +141,11 @@ export default function CreateEpisode() {
       <div className="split">
         <div>
           <div className="panel">
-            <h2>Visual style</h2>
-            {([["code", "Code engine", "Drawn entirely by StickFrame: every frame is exact and repeatable."],
-               ["model", "Model engine", "Painted scenery from the scene painter, with StickFrame's own characters on top."]] as [string, string, string][]).map(([eng, label, note]) => {
-              const group = styleList.filter((s) => s.engine === eng);
-              if (!group.length) return null;
-              return (
-                <div key={eng} className="stylegroup">
-                  <div className="row between"><h3 style={{ margin: 0 }}>{label}</h3><span className="small muted">{note}</span></div>
-                  <div className="stylecards">
-                    {group.map((s) => {
-                      return (
-                        <button key={s.id} className={`stylecard ${styleId === s.id ? "sel" : ""}`} onClick={() => setF((x) => ({ ...x, style_id: s.id, style_variant: "" }))}
-                          aria-pressed={styleId === s.id} style={{ background: s.look?.paper, color: s.look?.ink, borderColor: s.look?.accent }}>
-                          <img className="stylethumb" loading="lazy" src={`/api/styles/${s.id}/thumb?w=120`} alt="" />
-                          <span className="styletext">
-                            <span className="name">{s.id} · {s.name}</span>
-                            <span className="tag">{s.tagline}</span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
+            <h2>Look</h2>
             {styleCard && (
-              <div className="stack" style={{ marginTop: 10, gap: 6 }}>
+              <div className="stack" style={{ gap: 6 }}>
                 <p className="small" style={{ margin: 0 }}>{styleCard.description}</p>
-                <p className="small muted" style={{ margin: 0 }}>Works well for: {(styleCard.suitable_for || []).join(", ")}. These are suggestions; any topic can use any style.</p>
-                {(styleCard.variants ?? []).length > 0 && (
-                  <Field label="Variant"><select value={f.style_variant || styleCard.variants[0].id} onChange={(e) => set("style_variant", e.target.value)}>
-                    {styleCard.variants.map((v: Any) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></Field>
-                )}
+                <p className="small muted" style={{ margin: 0 }}>One cartoon engine draws every episode; its light, colour and weather follow the story.</p>
               </div>
             )}
           </div>

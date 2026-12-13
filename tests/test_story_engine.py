@@ -1,5 +1,6 @@
 """B4 storytelling fixes from the 2026-12-11 judge: the painted place follows the narration, negated features are not
 painted, and on-screen text never repeats the spoken words that the captions already show."""
+from tests.rule_storyboard import PROP_KEYWORDS, _ranked, build_rule_based, narration_action
 import re
 
 import pytest
@@ -41,7 +42,7 @@ def test_negated_features_become_positive_paint_words():
 def test_b4_short_drops_text_that_repeats_the_narration():
     script = {"segments": [{"id": "s1", "text": "Never open the basement door after midnight."},
                            {"id": "s2", "text": "The lock turned by itself."}]}
-    sb = builder.build_rule_based(script, "B4", "short")["storyboard"]
+    sb = build_rule_based(script, "B4", "short")["storyboard"]
     sb["scenes"][1]["texts"] = [{"ref": "t1", "text": "Lock turned by itself", "role": "headline", "x": 0.5, "y": 0.4},
                                 {"ref": "t2", "text": "3:00 AM", "role": "number", "x": 0.5, "y": 0.45}]
     narration = {s["id"]: s["text"] for s in script["segments"]}
@@ -64,7 +65,8 @@ def test_opening_without_titles_has_no_scrim():
 
 def test_model_slips_no_longer_throw_away_the_ai_storyboard():
     """Live failures on 11 Dec: each of these sent a video to the plainer rule-based storyboard."""
-    from backend.storyboard.builder import build_rule_based, finish, nearest_transition, sanitize, spread_segments
+    from backend.storyboard.builder import finish, nearest_transition, sanitize, spread_segments
+    from tests.rule_storyboard import build_rule_based
     from tests.scripts import SCRIPTS
     assert nearest_transition("fade_to_black") == "dip_black" and nearest_transition("swirl") == "cut"
     sb = build_rule_based(SCRIPTS["phone"], "B1", "short")["storyboard"]
@@ -94,7 +96,8 @@ def test_model_slips_no_longer_throw_away_the_ai_storyboard():
 def test_second_beat_only_adds_real_actions(style):
     # live: second_beat picked "determined" (a pose, not an action) for angry/proud leads, so validate() failed and
     # every AI storyboard fell back to the rule-based template
-    from backend.storyboard.builder import BEAT_POSES, build_rule_based, finish
+    from backend.storyboard.builder import BEAT_POSES, finish
+    from tests.rule_storyboard import build_rule_based
     from backend.storyboard.schema import ACTIONS
     from tests.scripts import SCRIPTS
     sb = build_rule_based(SCRIPTS["phone"], style, "short")["storyboard"]
@@ -108,7 +111,8 @@ def test_second_beat_only_adds_real_actions(style):
 
 def test_scenes_do_not_all_open_on_the_same_framing():
     # judge 2026-12-12: "near-identical framing across scenes"
-    from backend.storyboard.builder import build_rule_based, finish
+    from backend.storyboard.builder import finish
+    from tests.rule_storyboard import build_rule_based
     from tests.scripts import SCRIPTS
     sb = finish(build_rule_based(SCRIPTS["phone"], "B4", "short")["storyboard"], "B4", "short", "", "")["storyboard"]
     firsts = [(sc["shots"][0]["label"], round(sc["shots"][0]["zoom"], 2)) for sc in sb["scenes"]]
@@ -154,7 +158,8 @@ PILLOW = {"title": "The Pillow Tag Rule", "hook": "Midnight. The pillow tag stic
 
 
 def _pillow_board():
-    from backend.storyboard.builder import build_rule_based, finish
+    from backend.storyboard.builder import finish
+    from tests.rule_storyboard import build_rule_based
     narr = {s["id"]: s["text"] for s in PILLOW["segments"]}
     return finish(build_rule_based(PILLOW, "B4", "short")["storyboard"], "B4", "short", PILLOW["hook"], "", narration=narr)["storyboard"]
 
@@ -195,7 +200,7 @@ def test_close_shots_keep_a_lying_face_in_frame():
 
 
 def test_narration_verbs_match_whole_words():
-    from backend.storyboard.builder import build_rule_based
+    from tests.rule_storyboard import build_rule_based
     doc = {"title": "t", "hook": "h", "language": "en", "segments": [
         {"id": "s1", "text": "A white-headed figure waits in the showers.", "beat": "hook"},
         {"id": "s2", "text": "Nothing moves.", "beat": "setup"}]}
@@ -210,7 +215,7 @@ def test_the_room_shakes_when_the_voice_says_so():
         {"id": "s1", "text": "At midnight the whole room shudders and the bulb flickers."},
         {"id": "s2", "text": "Then the mirror shatters behind you."},
         {"id": "s3", "text": "Your friend just shakes her head and walks to the door."}]}
-    sb = builder.build_rule_based(script, "B4", "short")["storyboard"]
+    sb = build_rule_based(script, "B4", "short")["storyboard"]
     narr = {s["id"]: s["text"] for s in script["segments"]}
     out = builder.finish(sb, "B4", "short", "", "", narration=narr)["storyboard"]
     by = {i: sc for sc in out["scenes"] for i in sc["narration_segment_ids"]}
@@ -263,10 +268,10 @@ def test_a_window_hangs_on_the_wall_and_an_insert_never_halves_a_face():
 
 
 def test_a_line_that_says_do_not_run_does_not_draw_a_sprint():
-    assert builder.narration_action("back away slowly and do not run") == "step_back"
-    assert builder.narration_action("do not look at the glass") == "turn"
-    assert builder.narration_action("never run. freeze where you are") == "freeze"
-    assert builder.narration_action("she runs to the door") == "run_to"
+    assert narration_action("back away slowly and do not run") == "step_back"
+    assert narration_action("do not look at the glass") == "turn"
+    assert narration_action("never run. freeze where you are") == "freeze"
+    assert narration_action("she runs to the door") == "run_to"
 
 
 def test_a_horror_lead_looks_worried_and_changes_pose():
@@ -275,7 +280,7 @@ def test_a_horror_lead_looks_worried_and_changes_pose():
         {"id": "s1", "text": "Rule one: keep the lamp on all night."},
         {"id": "s2", "text": "Rule two: if you hear a knock, stay quiet."},
         {"id": "s3", "text": "Rule three: if you feel afraid, do not scream."}]}
-    sb = builder.build_rule_based(script, "B4", "short")["storyboard"]
+    sb = build_rule_based(script, "B4", "short")["storyboard"]
     out = builder.finish(sb, "B4", "short", "", "", narration={s["id"]: s["text"] for s in script["segments"]})["storyboard"]
     leads = [sc["characters"][0] for sc in out["scenes"]]
     assert all(c["expression"] in ("worried", "afraid") for c in leads)
@@ -286,8 +291,8 @@ def test_a_horror_lead_looks_worried_and_changes_pose():
 
 def test_an_insert_keeps_a_lying_face_and_stage_words_draw_nothing():
     from backend.styles.cartoon import camera_rules as cr
-    assert "ruler" not in builder._ranked("fingers inches away", builder.PROP_KEYWORDS)
-    assert "phone" not in builder._ranked("text overlay: follow for more", builder.PROP_KEYWORDS)
+    assert "ruler" not in _ranked("fingers inches away", PROP_KEYWORDS)
+    assert "phone" not in _ranked("text overlay: follow for more", PROP_KEYWORDS)
     g = cr.GEOMETRY["short"]
     shot = {"start": 0, "focus_x": 0.85, "focus_y": 0.6, "zoom": 1.7, "label": "insert"}
     out = cr.keep_head_clear(dict(shot), 0.68, g, 0.2, lying=True)
@@ -303,7 +308,7 @@ def test_every_b4_cut_changes_shot_size():
 
     weak = total = 0
     for script in SCRIPTS.values():
-        sb = builder.build_rule_based(script, "B4", "short")["storyboard"]
+        sb = build_rule_based(script, "B4", "short")["storyboard"]
         out = builder.finish(sb, "B4", "short", "", "", narration={s["id"]: s["text"] for s in script["segments"]})["storyboard"]
         for sc in out["scenes"]:
             sh = sc["shots"]

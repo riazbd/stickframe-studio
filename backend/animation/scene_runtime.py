@@ -16,7 +16,7 @@ from . import easing
 from .easing import get_ease, lerp, smoothstep
 from .keyframes import Track, TrackSet
 from .params import clean_params
-from .rig import POSE_DEFAULTS, Pose, add_pose, blend_poses, solve_skeleton
+from .rig import Pose, add_pose, blend_poses, solve_skeleton
 from .state import CharacterState, FaceState, FrameState, FxState, LightState, PropState, TextState
 from ..assets.prop_geometry import PROPS
 from ..rendering.sketch import seed_of

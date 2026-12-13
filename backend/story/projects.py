@@ -6,7 +6,7 @@ import shutil
 from sqlalchemy import delete, func, select
 
 from ..config.settings import FORMATS
-from ..core.ids import iso, new_id, utcnow
+from ..core.ids import iso, new_id
 from ..core.paths import RENDERS_DIR, project_dir, resolve_inside
 from ..database.db import session_scope
 from ..database.models import (AudioSegment, AudioTrack, Caption, Episode, Project, ProjectVersion, PublishingPackage,

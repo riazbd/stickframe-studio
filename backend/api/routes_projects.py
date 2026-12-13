@@ -185,8 +185,7 @@ def get_storyboard(pid: str):
 def gen_storyboard(pid: str, body: dict | None = None):
     projects.require(pid)
     b = body or {}
-    method = "rule" if b.get("method") == "rule" else "ai"
-    return submit("ai_storyboard", pid, {"method": method, "opening_setup": b.get("opening_setup"),
+    return submit("ai_storyboard", pid, {"opening_setup": b.get("opening_setup"),
                                          "opening_payoff": b.get("opening_payoff")})
 
 

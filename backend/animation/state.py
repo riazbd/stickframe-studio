@@ -115,6 +115,6 @@ class FrameState:
     lights: list[LightState]
     fx: list[FxState]
     camera: tuple[float, float, float, float, float]  # cx, cy, zoom, ox, oy
-    ambient: float = 1.0  # global light level (B4)
+    ambient: float = 1.0  # global light level
     background_params: dict[str, Any] = field(default_factory=dict)
     scrim: float = 0.0  # opening half-shadow scrim amount

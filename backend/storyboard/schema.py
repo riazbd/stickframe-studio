@@ -67,7 +67,6 @@ class CharacterPlacement(_M):
     visible: bool = True
     layer: int = 0
     talking: bool = False
-    predrawn: bool = False  # already on the canvas when the scene starts (pen styles: ink kept from the previous scene)
     wears: str = Field("", max_length=80)  # what the story says this person wears ("a yellow raincoat"): sets their outfit
     in_vehicle: str | None = None  # ref of the car prop this person sits in (drawn in the seat, moves with it)
 
@@ -93,7 +92,6 @@ class PropPlacement(_M):
     visible: bool = True
     flip: bool = False
     held_by: str | None = None  # "<character_ref>.f" or ".b"
-    predrawn: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -168,8 +166,7 @@ class BackgroundSpec(_M):
     time_of_day: Literal["day", "dusk", "night"] = "day"
     variant: int = 0
     mood: str = "neutral"
-    continue_canvas: bool = False  # pen styles: keep the previous scene's finished ink and keep drawing on it
-    ambient: float = Field(1.0, ge=0.0, le=1.0)  # B4 base light level
+    ambient: float = Field(1.0, ge=0.0, le=1.0)  # base light level
     location: str = Field("", max_length=120)  # place description for the painter; scenes at one place share a painting
     paint: bool = True  # False keeps the style's hand-built background for this scene
     painting: dict | None = None  # attached at render time by backend.painting.service.attach (never stored)
@@ -183,7 +180,7 @@ class AnimationEvent(_M):
     duration: float = Field(0.6, ge=0.0, le=60)
     params: dict[str, Any] = Field(default_factory=dict)
     ease: str = "ease_in_out"
-    intent: str | None = None  # narrative purpose (B4 picture plan)
+    intent: str | None = None  # narrative purpose (picture plan)
     motion_kind: str | None = None
 
     @field_validator("params", mode="before")
@@ -229,7 +226,6 @@ class TextElement(_M):
     underline: bool = False
     group: int = 0
     color: str | None = None
-    predrawn: bool = False
 
     @field_validator("color", mode="before")
     @classmethod
@@ -288,7 +284,7 @@ class ShotSpec(_M):
 
 
 class OpeningSpec(_M):
-    """B4 hook / B1 headline opening composition for the first scene."""
+    """Opening composition (hook and payoff) for the first scene."""
     template: str
     setup: str = ""
     payoff: str = ""

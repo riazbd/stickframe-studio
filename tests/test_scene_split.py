@@ -1,7 +1,8 @@
 """A Shorts scene the model loads with many narration lines is cut in two, so one staging isn't held for 10+ s."""
 import copy
 
-from backend.storyboard.builder import build_rule_based, finish
+from backend.storyboard.builder import finish
+from tests.rule_storyboard import build_rule_based
 
 HORO = {
     "title": "Horoscopes", "hook": "That horoscope nailed you", "segments": [
@@ -115,8 +116,8 @@ def test_long_pictures_never_restate_the_caption():
 
 def test_long_storyboard_is_asked_in_parts_and_keeps_one_lead(monkeypatch):
     """A 50-line long script ran past the model's answer budget and the whole video fell back to the rule draft.
-    Parts are asked one at a time; ids like "7" are matched to "seg_007"; a failed part becomes a rule draft alone;
-    every part's lead is the same figure."""
+    Parts are asked one at a time; ids like "7" are matched to "seg_007"; a failed part is asked once more (a part
+    that fails twice fails the storyboard: there is no offline draft); every part's lead is the same figure."""
     import json as _json
     import re as _re
     import types
@@ -147,13 +148,13 @@ def test_long_storyboard_is_asked_in_parts_and_keeps_one_lead(monkeypatch):
     monkeypatch.setattr(builder, "_ask_json", fake)
     out = builder.generate_ai(script, "B1", "long")
     scenes = out["storyboard"]["scenes"]
-    assert calls["n"] == 5
+    assert calls["n"] == 6
     covered = [sid for sc in scenes for sid in sc["narration_segment_ids"]]
     assert sorted(covered) == [s["id"] for s in segs]
     assert [sc["scene_id"] for sc in scenes] == [f"scene_{k:03d}" for k in range(1, len(scenes) + 1)]
     leads = {(c["ref"], c["character_id"]) for sc in scenes for c in sc["characters"] if c["ref"] != "pal"}
     assert leads == {("lead1", "juno")}, leads
-    assert "4/5 parts" in out["source"] and any("part 3" in n for n in out["sanitized"])
+    assert "5 parts" in out["source"] and any("part 3: asked again" in n for n in out["sanitized"])
     assert all(e.get("target") in {c["ref"] for c in sc["characters"]} | {p["ref"] for p in sc.get("props", [])}
                | {t["ref"] for t in sc.get("texts", [])} | {"camera", "scene", ""} for sc in scenes for e in sc["animation_events"])
 
@@ -221,3 +222,16 @@ def test_scenes_whose_ids_name_no_line_get_the_lines_in_order(monkeypatch):
     covered = [sid for sc in out["storyboard"]["scenes"] for sid in sc["narration_segment_ids"]]
     assert covered == [s["id"] for s in segs]
     assert any("spread" in n for n in out["sanitized"])
+
+
+def test_a_part_that_fails_twice_fails_the_storyboard(monkeypatch):
+    from backend.storyboard import builder
+    segs = [{"id": f"seg_{i:03d}", "text": f"Line {i} of a long walk.", "beat": "build"} for i in range(1, 51)]
+
+    def fake(prompt, kind, max_tokens, validate=None, use_cache=False):
+        raise builder.GenerationFailed("cut off", attempts=[])
+
+    monkeypatch.setattr(builder, "_ask_json", fake)
+    import pytest as _pt
+    with _pt.raises(builder.GenerationFailed, match="failed twice"):
+        builder.generate_ai({"title": "L", "hook": "L", "segments": segs}, "B1", "long")

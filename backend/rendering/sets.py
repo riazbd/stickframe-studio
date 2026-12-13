@@ -7,7 +7,7 @@ Light comes from somewhere (a window, a lamp, the sun), objects throw contact sh
 the whole picture. The same place in one video always looks the same (its look is seeded from the place, not the
 scene); two different places, or the same kind of place in another video, get other colours and furniture.
 
-Shared by B1 (bright cartoon) and B4 (night thriller); each passes its own look.
+The cartoon engine passes the look its story's mood gives it.
 """
 from __future__ import annotations
 

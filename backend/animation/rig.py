@@ -1,7 +1,7 @@
 """2D character rig: forward kinematics, ground contact and two-bone IK.
 
 Shared engine only. Proportions, poses and drawing are defined independently by
-each style's character_system (B1 and B4 never share character geometry).
+the cartoon engine's character_system.
 
 Angle conventions (degrees), in the character's facing direction d (+1 right, -1 left):
   shoulder/hip angle: 0 = hanging straight down, +90 = pointing forward, 180 = up.
@@ -300,7 +300,7 @@ def hand_to_chin(sk: Skeleton, prop: RigProportions, weight: float) -> None:
 
 
 def bone_lengths_ok(sk: Skeleton, prop: RigProportions, tol: float = 0.02) -> bool:
-    """Continuity check: arm segments never stretch (B4 anatomy rule)."""
+    """Continuity check: arm segments never stretch (anatomy rule)."""
     if sk.sx != 1.0 or sk.sy != 1.0:
         return True  # squash/stretch intentionally deforms
     H = prop.height * sk.scale

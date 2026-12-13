@@ -388,8 +388,6 @@ def for_scene(scene: dict, style, fmt: str, w: int, h: int, ground: float | None
     outdoor = tpl in EXTERIORS and not indoor_words(str(spec.get("location") or ""))
     place = "|".join(str(spec.get(k, "")) for k in ("template", "location", "view")) + "|" + str(scene.get("cast_seed", ""))
     kind = spec.get("weather") or default_kind(spec, outdoor, place)
-    if not getattr(style.traits, "weather", True):
-        kind = "clear"
     if ground is None:
         gfn = getattr(style, "ground_y", None)
         ground = float(gfn(fmt)) if callable(gfn) else (0.68 if h > w else 0.84)

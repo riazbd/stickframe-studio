@@ -6,15 +6,13 @@ syncs narration segments: changed text invalidates that segment's audio unless i
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 from sqlalchemy import func, select
 
 from ..audio.narration import estimate_duration
 from ..core.ids import iso, new_id, utcnow
 from ..core.paths import from_root
 from ..database.db import session_scope
-from ..database.models import AudioSegment, Episode, Project, Scene, Script, Storyboard
+from ..database.models import AudioSegment, Episode, Scene, Script, Storyboard
 from ..database.repo import log_activity
 from ..storyboard import builder
 from ..storyboard.schema import SCHEMA_VERSION, SceneSpec, Storyboard as StoryboardModel

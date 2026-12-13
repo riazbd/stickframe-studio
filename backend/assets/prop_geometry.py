@@ -5,7 +5,7 @@ Units: a standing character is 100 units tall. Origin is the prop anchor:
   center  - wall-mounted or floating graphics
   grip    - where a hand holds a handheld prop
 Each prop returns primitives with *roles*; a style maps roles to its own colors and line
-treatment (B1 sketch + marker fill, B4 flat paint + cel shade + heavy contour).
+treatment (the cartoon engine's flat paint, cel shade and contour).
 """
 from __future__ import annotations
 

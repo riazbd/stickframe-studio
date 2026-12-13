@@ -11,7 +11,6 @@ only changed scenes are re-rendered.
 from __future__ import annotations
 
 import json
-import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -185,7 +184,6 @@ def episode_timeline(req: RenderRequest, style=None, spec=None):
     style = style or get_style(req.style_id, req.style_variant)
     spec = spec or FORMATS[req.fmt]
     tl = build_timeline(req.scenes, req.segments, spec)
-    style.link_scenes(tl.scenes, req.fmt)  # pen styles: canvases kept across scenes, measured on the real timings
     for sc in tl.scenes:
         style.ensure_motion_density(sc, req.fmt)
         fill_measured_gaps(sc, req.style_id, req.fmt)

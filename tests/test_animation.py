@@ -2,7 +2,7 @@
 import pytest
 
 from backend.animation.scene_runtime import SceneRuntime
-from backend.storyboard.builder import build_rule_based
+from tests.rule_storyboard import build_rule_based
 from backend.styles.registry import get_style
 from tests.test_content import DOC
 
@@ -41,7 +41,7 @@ def test_b4_shots_keep_face_above_captions(fmt):
 
 
 def test_storyboard_keywords_match_whole_words():
-    from backend.storyboard.builder import PROP_KEYWORDS, _pick
+    from tests.rule_storyboard import PROP_KEYWORDS, _pick
     assert _pick("Grab the flashlight, but do not turn it on.", PROP_KEYWORDS) == "flashlight"
     assert _pick("It happened three times.", PROP_KEYWORDS) is None
     assert _pick("The lights went out.", PROP_KEYWORDS) == "lamp"

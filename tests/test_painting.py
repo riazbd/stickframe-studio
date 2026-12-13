@@ -1,5 +1,6 @@
 """Scene painter: prompt kit, place planning, the money guard, Modal -> Cloudflare -> hand-built fallback, and the
 compositor using a painting. Modal and Cloudflare are replaced with fakes; nothing leaves the machine."""
+from tests.rule_storyboard import build_rule_based
 import io
 
 import pytest
@@ -29,7 +30,7 @@ def client():
 
 @pytest.fixture(scope="module")
 def project(client):
-    from backend.storyboard.builder import build_rule_based
+    from tests.rule_storyboard import build_rule_based
     from backend.story import workflow
     doc = SCRIPTS["ice"]
     pid = client.post("/api/projects", json={"name": "Paint test", "format": "short", "style_id": "B4", "settings": {}},
@@ -188,7 +189,7 @@ def test_painting_references_cannot_come_from_scene_data(project, tmp_path):
 
 
 def test_rule_builder_keeps_one_place_until_the_story_moves():
-    from backend.storyboard.builder import build_rule_based
+    from tests.rule_storyboard import build_rule_based
     lines = ["The hallway light flickered twice before going dark.", "You remember locking the front door earlier.",
              "Slow footsteps stop on the other side of your bedroom door.", "Do not move and do not answer."]
     sb = build_rule_based({"segments": [{"id": f"s{i}", "text": t} for i, t in enumerate(lines)]}, "B4", "short")["storyboard"]
@@ -389,7 +390,7 @@ def test_kaggle_paints_first_and_hands_the_rest_on(project, monkeypatch):
 
 def test_a_place_no_painter_can_paint_reuses_a_library_painting(client, monkeypatch):
     """Free quota spent: a place another project already has a good painting of reuses it, not the hand-built set."""
-    from backend.storyboard.builder import build_rule_based
+    from tests.rule_storyboard import build_rule_based
     from backend.story import workflow
     monkeypatch.setattr(service, "LIBRARY_SINCE", "2000-01-01")
     monkeypatch.setattr(modal_client, "configured", lambda: False)

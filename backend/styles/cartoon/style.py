@@ -9,7 +9,6 @@ from PIL import Image, ImageDraw
 
 from ...animation.rig import Pose, RigProportions
 from ...animation.state import CharacterState, FaceState, FrameState, LightState, PropState, TextState
-from ...rendering import sketch
 from ...rendering.canvas import Canvas, rgb
 from ...rendering.text import get_font, keep_inside, paste_scaled, render_text_block, wrap_text
 from ..base_style import CaptionStyle, RenderContext, StyleDefinition

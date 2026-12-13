@@ -1,5 +1,4 @@
-"""Painting prompt kit: what a style tells the painter. A style without a kit is never painted (it keeps its
-procedural backgrounds), e.g. B9, whose grammar is a whiteboard.
+"""Painting prompt kit: what the cartoon engine tells the painter.
 
 The painter paints scenery only. Characters, faces, hands and every prop a character touches are drawn by the
 style's code, so the kit always forbids people, text and logos in the picture.

@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, fmtTime, qs, TERMINAL, type Any } from "../api";
-import { Empty, Field, JobLine, NeedProject, useAction, useApp, useJob, useLoad, useStyles } from "../ui";
+import { Empty, Field, JobLine, NeedProject, useAction, useApp, useJob, useLoad } from "../ui";
 
 const TRANSITIONS = ["cut", "fade", "dip_black", "dip_white", "wipe"];
 const TIMES = ["day", "dusk", "night"];
 
 export default function Storyboard() {
   const { project, projectId, reloadProject, go } = useApp();
-  const styleCard = useStyles().find((x) => x.id === project?.style_id);
   const sb = useLoad<Any>(projectId ? `/projects/${projectId}/storyboard` : null);
   const segs = useLoad<Any[]>(projectId ? `/projects/${projectId}/segments` : null);
   const voc = useLoad<Any>(projectId ? `/projects/${projectId}/vocabulary` : null);
@@ -30,7 +29,7 @@ export default function Storyboard() {
   if (!projectId || !project) return <NeedProject what="The storyboard" />;
   const scriptOk = project.summary?.script?.approved;
 
-  const generate = (method: "ai" | "rule") => run("gen", async () => { const j = await api.post(`/projects/${projectId}/storyboard/generate`, { method }); setJobId(j.id); });
+  const generate = () => run("gen", async () => { const j = await api.post(`/projects/${projectId}/storyboard/generate`, {}); setJobId(j.id); });
   const setScenes = (list: Any[], msg: string) => run("scenes", async () => { await api.put(`/projects/${projectId}/storyboard/scenes`, { scenes: list }); sb.reload(); tl.reload(); }, msg);
   const nextId = () => {
     const n = Math.max(0, ...scenes.map((s) => parseInt(s.scene_id.replace("scene_", ""), 10))) + 1;
@@ -50,10 +49,9 @@ export default function Storyboard() {
           {job && job.state !== "COMPLETED" ? <JobLine job={job} /> : (
             <Empty title={scriptOk ? "Ready to storyboard" : "Approve the script first"} action={scriptOk ? (
               <div className="row" style={{ justifyContent: "center" }}>
-                <button className="primary" disabled={!!busy} onClick={() => generate("ai")}>Storyboard with AI</button>
-                <button disabled={!!busy} onClick={() => generate("rule")}>Build from rules (no AI)</button>
+                <button className="primary" disabled={!!busy} onClick={() => generate()}>Storyboard with AI</button>
               </div>) : <button onClick={() => go("script")}>Open the script</button>}>
-              The AI plans shots with the {project.style_id} vocabulary only; the rule builder maps each segment to a scene offline.
+              The AI plans every scene's place, people, props and shots from the script.
             </Empty>
           )}
         </div>
@@ -70,8 +68,7 @@ export default function Storyboard() {
             {latest.validation?.ok === false && <span style={{ color: "var(--red)" }}> · validation issues</span>}</p>
         </div>
         <div className="row">
-          <button disabled={!!busy || !scriptOk} onClick={() => confirm("Replace this storyboard with a new AI draft? The current one stays in history.") && generate("ai")}>New AI draft</button>
-          <button disabled={!!busy || !scriptOk} onClick={() => confirm("Rebuild the storyboard from rules?") && generate("rule")}>Rebuild from rules</button>
+          <button disabled={!!busy || !scriptOk} onClick={() => confirm("Replace this storyboard with a new AI draft? The current one stays in history.") && generate()}>New AI draft</button>
           <button className="primary" disabled={latest.approved || !!busy} onClick={() => run("approve", async () => { await api.post(`/projects/${projectId}/storyboard/${latest.id}/approve`); sb.reload(); reloadProject(); }, "Storyboard approved")}>Approve storyboard</button>
           {latest.approved && <button onClick={() => go("audio")}>Go to narration</button>}
         </div>
@@ -99,8 +96,8 @@ export default function Storyboard() {
                   <div className="row between"><b>Shot {i + 1}</b><span className="num muted">{fmtTime(rt?.duration ?? sc.duration)}{sc.duration_locked ? " · locked" : ""}</span></div>
                   <div className="dim" style={{ minHeight: 34 }}>{(sc.narration_segment_ids ?? []).map((k: string) => segText[k]?.text).filter(Boolean).join(" ") || <span className="muted">No narration</span>}</div>
                   <dl className="kv">
-                    <dt>Characters</dt><dd>{(sc.characters ?? []).map((c: Any) => `${c.character_id.split("_")[1]} (${c.expression})${c.predrawn ? " · kept" : ""}`).join(", ") || "–"}</dd>
-                    <dt>Background</dt><dd>{sc.background?.location || sc.background?.template} · {sc.background?.time_of_day}{sc.background?.paint === false ? " · hand-built" : ""}{sc.background?.continue_canvas ? " · same canvas" : ""}</dd>
+                    <dt>Characters</dt><dd>{(sc.characters ?? []).map((c: Any) => `${c.character_id.split("_")[1]} (${c.expression})`).join(", ") || "–"}</dd>
+                    <dt>Background</dt><dd>{sc.background?.location || sc.background?.template} · {sc.background?.time_of_day}{sc.background?.paint === false ? " · hand-built" : ""}</dd>
                     <dt>Props</dt><dd>{(sc.props ?? []).map((p: Any) => p.prop_id).join(", ") || "–"}</dd>
                     <dt>Action</dt><dd>{sc.main_action || ev?.action || "–"}</dd>
                     <dt>Camera</dt><dd>{sc.camera?.move}</dd>
@@ -144,11 +141,6 @@ export default function Storyboard() {
                   <label className="check" style={{ alignSelf: "center" }}><input type="checkbox" checked={draft.background.paint !== false}
                     onChange={(e) => upd((d) => { d.background.paint = e.target.checked; })} />Painted background</label>
                 </div>
-              )}
-              {styleCard?.canvas_continuation && scenes.findIndex((x: Any) => x.scene_id === draft.scene_id) > 0 && (
-                <label className="check"><input type="checkbox" checked={!!draft.background.continue_canvas}
-                  onChange={(e) => upd((d) => { d.background.continue_canvas = e.target.checked; })} />
-                  Continue the previous shot's canvas (keep its finished drawing and add to it)</label>
               )}
               {(draft.characters as Any[]).map((c, ci) => (
                 <div key={c.ref} className="grid cols-3">

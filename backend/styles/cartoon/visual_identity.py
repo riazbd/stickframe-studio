@@ -34,7 +34,6 @@ VISUAL_RULES = {
 }
 
 TRAITS = StyleTraits(
-    engine="code",
     look={"paper": "#fdfdfc", "ink": "#1f2330", "accent": "#e2574c"},
     char_height=(660.0, 480.0),  # = character_system.BASE_HEIGHT
     lit=True,
@@ -43,8 +42,6 @@ TRAITS = StyleTraits(
     preview_lights=({"ref": "key", "kind": "point", "x": 0.32, "y": 0.22, "radius": 0.72, "intensity": 1.0, "color": "#ffe2b0"},),
     prop_reveal="fade",
     opening_scrim=True,
-    rule_profile="auto",
-    drop_spoken_text=True,
     depth_25d=True,
     content_keywords=("habit", "brain", "money", "learn", "why", "how", "tip", "simple", "everyday", "phone", "sleep", "focus",
                       "idea", "friend", "work", "school", "time", "mistake", "secret", "small", "night", "alone", "dark",

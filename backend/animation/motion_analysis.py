@@ -1,7 +1,7 @@
 """Classify planned events and measure static (no meaningful picture change) windows.
 
 Camera moves, caption changes, decorative flicker, idle breathing and FX never count as
-meaningful picture motion. Text reveals count only when the style says so (B1 semantic builds).
+meaningful picture motion. Text reveals count only when the style says so (semantic builds).
 """
 from __future__ import annotations
 

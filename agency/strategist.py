@@ -52,9 +52,9 @@ def _sync_niches() -> None:
                 db.log("strategy", f"{n['name']} moves from {row[0].get('style')} to {n['style']} (playbook)")
     own = {n["id"] for n in playbook.NICHES}
     for r in db.rows("SELECT id, name, style FROM niches"):
-        if r["id"] not in own and r["style"] in playbook.RETIRED_STYLES:
-            db.execute("UPDATE niches SET style=? WHERE id=?", (playbook.DEFAULT_STYLE, r["id"]))
-            db.log("strategy", f"{r['name']} moves from retired {r['style']} to {playbook.DEFAULT_STYLE}")
+        if r["id"] not in own and r["style"] != playbook.ENGINE:
+            db.execute("UPDATE niches SET style=? WHERE id=?", (playbook.ENGINE, r["id"]))
+            db.log("strategy", f"{r['name']} moves from {r['style']} to the one engine {playbook.ENGINE}")
 
 
 def niches(active_only: bool = True) -> list[dict]:

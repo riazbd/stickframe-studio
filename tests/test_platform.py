@@ -54,6 +54,5 @@ def test_storyboard_accepts_only_registered_styles():
 def test_style_cards_describe_the_platform_traits():
     for sid in registry.style_ids():
         card = registry.get_style(sid).to_card()
-        assert card["engine"] in ("code", "model")
         assert {"paper", "ink", "accent"} <= set(card["look"])
         assert card["default_time_of_day"] in ("day", "dusk", "night")

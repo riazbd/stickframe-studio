@@ -376,17 +376,14 @@ def ai_storyboard(ctx, params):
 
 
 def _ai_storyboard(ctx, params):
-    from ..storyboard.builder import build_rule_based, generate_ai
+    from ..storyboard.builder import generate_ai
     pid = ctx.project_id
     proj = projects.get_project(pid)
     sc = workflow.latest_script(pid, approved_only=True)
     if sc is None:
         raise ValueError("Approve a script first")
     ctx.progress("ai", 0.1, "Building the storyboard")
-    if params.get("method") == "rule":
-        res = build_rule_based(sc["doc"], proj["style_id"], proj["format"])
-    else:
-        res = generate_ai(sc["doc"], proj["style_id"], proj["format"], (proj.get("settings") or {}).get("storyboard_notes") or "")
+    res = generate_ai(sc["doc"], proj["style_id"], proj["format"], (proj.get("settings") or {}).get("storyboard_notes") or "")
     host = (proj.get("settings") or {}).get("host")
     if host:
         from ..storyboard.builder import cast_host

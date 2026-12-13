@@ -46,8 +46,11 @@ def make_project(c, style, topic):
     ok(c.post(f"/api/projects/{pid}/ideas/choose", json={"title": doc["title"], "premise": "Heat is work being done"}, headers=H))
     sc = ok(c.post(f"/api/projects/{pid}/script", json={"doc": doc}, headers=H))
     ok(c.post(f"/api/projects/{pid}/script/{sc['id']}/approve", headers=H))
-    j = wait(c, ok(c.post(f"/api/projects/{pid}/storyboard/generate", json={"method": "rule"}, headers=H))["id"])
-    assert j["state"] == "COMPLETED", j
+    # the software has no offline storyboard; a test storyboard is saved the way the AI one is
+    from backend.story import workflow
+    from tests.rule_storyboard import build_rule_based
+    workflow.save_storyboard(pid, build_rule_based(doc, style, "short")["storyboard"], "test", finish_rules=True,
+                             opening=(doc["hook"][:80], ""))
     sb = ok(c.get(f"/api/projects/{pid}/storyboard"))["latest"]
     ok(c.post(f"/api/projects/{pid}/storyboard/{sb['id']}/approve", headers=H))
     for s in ok(c.get(f"/api/projects/{pid}/segments")):

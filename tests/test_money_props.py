@@ -1,6 +1,7 @@
 """Money videos need more than a coin (owner 2026-12-12: "same coin drawing every place")."""
 from backend.assets.prop_geometry import PROPS
-from backend.storyboard.builder import build_rule_based, finish
+from backend.storyboard.builder import finish
+from tests.rule_storyboard import build_rule_based
 from tests.scripts import _doc
 
 MONEY = _doc("Why payday never lasts", [
@@ -35,7 +36,7 @@ def test_inflation_metaphor_props_are_drawn():
     # live 2026-12-12 "Inflation: The Shrinking Ruler": the ruler, the scissors and the printer had no drawing, so
     # the board showed price tags and notes under labels like "scissors"
     from backend.assets.prop_geometry import PROPS
-    from backend.storyboard.builder import PROP_KEYWORDS, _pick
+    from tests.rule_storyboard import PROP_KEYWORDS, _pick
     for pid, line in (("ruler", "The ruler shortens to eleven inches."), ("scissors", "A hand with scissors pauses mid-snip."),
                       ("printer", "The money printer pauses.")):
         assert pid in PROPS and PROPS[pid].draw({})
@@ -45,7 +46,7 @@ def test_inflation_metaphor_props_are_drawn():
 
 
 def test_a_line_naming_two_things_draws_the_new_one():
-    from backend.storyboard.builder import build_rule_based
+    from tests.rule_storyboard import build_rule_based
     doc = {"title": "t", "hook": "h", "language": "en", "segments": [
         {"id": "s1", "text": "A ruler sits on the table.", "beat": "hook"},
         {"id": "s2", "text": "The ruler shrinks while prices climb on every tag.", "beat": "setup"}]}
@@ -55,6 +56,6 @@ def test_a_line_naming_two_things_draws_the_new_one():
 
 def test_a_note_that_reads_is_not_a_book():
     """'A sticky note reads $20/hr' drew a red book: 'reads' matched the book keyword."""
-    from backend.storyboard.builder import PROP_KEYWORDS, _ranked
+    from tests.rule_storyboard import PROP_KEYWORDS, _ranked
     ranked = _ranked("Your wage sticky stays twenty. A yellow sticky note reads $20/hr", PROP_KEYWORDS)
     assert "book" not in ranked and ranked.index("note") < 2

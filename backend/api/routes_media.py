@@ -148,7 +148,6 @@ def _scene_renderer(pid: str, scene_id: str, width: int, captions: bool):
     segs = workflow.segments_for_render(pid)
     spec = FORMATS[proj["format"]]
     tl = build_timeline(sb["storyboard"]["scenes"], segs, spec)
-    style_for(proj).link_scenes(tl.scenes, proj["format"])
     sc = next((s for s in tl.scenes if s["scene_id"] == scene_id), None)
     if sc is None:
         raise KeyError(scene_id)
@@ -219,7 +218,6 @@ def _studio_context(pid: str, scene_id: str):
     segs = workflow.segments_for_render(pid)
     spec = FORMATS[proj["format"]]
     tl = build_timeline(sb["storyboard"]["scenes"], segs, spec)
-    style_for(proj).link_scenes(tl.scenes, proj["format"])
     sc = next((s for s in tl.scenes if s["scene_id"] == scene_id), None)
     if sc is None:
         raise KeyError(scene_id)
