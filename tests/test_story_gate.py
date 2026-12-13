@@ -43,3 +43,11 @@ def test_rewrite_notes_keep_the_channel_brief_and_only_the_latest_rejection():
     n = story_check.notes_for_rewrite(story_check.notes_for_rewrite(brief, v1), v2)
     assert n.startswith("CHANNEL BRIEF") and "second problem" in n and "first problem" not in n
     assert len(n) <= story_check.NOTES_MAX
+
+
+def test_the_plans_place_gives_way_to_the_chosen_ideas_place():
+    from agency.factory import settle_place
+    notes = "RULES\nMAIN SETTING: a library (use it unless the idea truly needs another place; other scenes can move).\nSERIES: x"
+    out = settle_place(notes, {"title": "The Sunk Cost Movie Ticket"})
+    assert "a library" not in out and "Sunk Cost Movie Ticket" in out and out.startswith("RULES") and out.endswith("SERIES: x")
+    assert settle_place("no setting here", {"title": "t"}) == "no setting here"

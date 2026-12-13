@@ -76,6 +76,20 @@ def _merge_silent(segs: list) -> list:
     return out
 
 
+MAIN_SETTING = re.compile(r"MAIN SETTING: [^\n]*")
+
+
+def settle_place(notes: str, idea: dict) -> str:
+    """Sunk Cost Movie Ticket 2026-12-13: the plan's place was "a library" and the chosen idea was about a movie
+    ticket, so the script mixed reference shelves with a projector and credits and failed the story check twice
+    ("viewer cannot tell where the scene takes place"). The plan's place only seeds ideas: once an idea is chosen,
+    the script stays in that idea's own place."""
+    title = " ".join(str(idea.get("title") or "").split())[:160]
+    rule = (f"ONE PLACE: the whole story happens where the chosen idea \"{title}\" happens. Stay in that one kind of "
+            "place (nearby rooms of it are fine) and never mix in a different kind of place.")
+    return MAIN_SETTING.sub(lambda m: rule, str(notes or ""), count=1)
+
+
 def script_words(doc: dict) -> int:
     return sum(len(re.sub(r"\[[^\]]*\]", " ", s.get("text", "")).split()) for s in (doc.get("segments") or []))
 
@@ -251,6 +265,10 @@ class Factory:
         # The project name is what StickFrame's originality check compares new ideas against.
         self._ok(self.c.patch(f"/projects/{pid}", json={"name": str(idea.get("title") or "")[:190] or pid}))
         log(f"idea: {idea.get('title')}")
+        settled = settle_place(notes, idea)
+        if settled != notes:
+            notes = settled
+            self._ok(self.c.patch(f"/projects/{pid}", json={"settings": {"notes": notes[:4000]}}))
 
         sc, fallback = None, None
         for attempt in range(4):
