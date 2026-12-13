@@ -34,7 +34,9 @@ KERNEL_SLUG = "stickframe-painter"
 POLL_S = 20
 MAX_WAIT_S = 45 * 60
 MAX_JOBS = 24
-QUEUE_LIMIT_S = 10 * 60  # still waiting for a GPU after this long: give the batch to the next painter
+QUEUE_LIMIT_S = 20 * 60  # still waiting for a GPU after this long: give the batch to the next painter. 2026-12-13:
+                         # a batch given up after 10 minutes got its GPU soon after and finished unused, while
+                         # the paid-credit painter redrew all of it; the agency runs unattended, so waiting is free
 LOCK_PATH = "/tmp/stickframe-kaggle.lock"  # one batch at a time: every batch reuses the same private notebook
 
 # Filled in by the model choice (see docs/AGENCY_PLAN.md decisions log). The script reads JOBS (base64 JSON) and writes
