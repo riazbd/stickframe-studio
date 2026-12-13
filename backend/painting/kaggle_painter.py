@@ -249,11 +249,13 @@ def _call(client: httpx.Client, name: str, body: dict, timeout: float = 60) -> t
 
 
 def _push(src: str, client: httpx.Client) -> None:
+    # 2026-12-13: from 01:18 UTC every run that asked for machineShape "NvidiaTeslaT4" (one T4) sat queued for ever,
+    # while the same run with no machineShape started at once on Kaggle's default GPU (2x T4). Ask for a GPU only.
     user = _creds()[0]
     body = {"slug": f"{user}/{KERNEL_SLUG}", "newTitle": KERNEL_SLUG, "text": src, "language": "python",
             "kernelType": "script", "isPrivate": True, "enableGpu": True, "enableTpu": False, "enableInternet": True,
             "datasetDataSources": [], "competitionDataSources": [], "kernelDataSources": [], "modelDataSources": [],
-            "categoryIds": [], "machineShape": "NvidiaTeslaT4", "kernelExecutionType": "SAVE_AND_RUN_ALL",
+            "categoryIds": [], "kernelExecutionType": "SAVE_AND_RUN_ALL",
             "sessionTimeoutSeconds": int(MAX_WAIT_S)}
     code, data = _call(client, "SaveKernel", body)
     err = (data.get("error") or {}) if isinstance(data.get("error"), dict) else data.get("error")

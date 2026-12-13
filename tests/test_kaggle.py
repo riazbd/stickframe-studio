@@ -86,3 +86,11 @@ def test_condense_keeps_the_look_inside_the_first_tokens():
     c = k.condense(p)
     assert c.startswith(k.SDXL_LEAD) and "paint exactly" not in c and "interstate highway" in c
     assert "deep blue night" in " ".join(c.split()[:45])
+
+
+def test_a_push_asks_for_a_gpu_but_no_machine_shape(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
+    monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (seen.update(b), (200, {}))[1])
+    k._push("src", None)
+    assert seen["enableGpu"] is True and "machineShape" not in seen
