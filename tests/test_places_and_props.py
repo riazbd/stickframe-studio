@@ -168,3 +168,13 @@ def test_only_numbers_and_the_title_stay_as_words_on_the_picture():
                     {"ref": "t3", "text": "$40 a month"}, {"ref": "t4", "text": "Flex"}]}
     assert keep_figure_texts(sc) == ["Whisper", "Flex"]
     assert [t["ref"] for t in sc["texts"]] == ["t2", "open_setup", "t3"]
+
+
+def test_the_named_balloon_takes_the_hand_from_an_unnamed_ball():
+    from backend.storyboard.builder import show_named_props
+    scenes = [{"scene_id": "s1", "narration_segment_ids": ["a"],
+               "characters": [{"ref": "hero", "x": 0.4, "visible": True, "pose": "hold"}],
+               "props": [{"ref": "p1", "prop_id": "ball", "x": 0.4, "held_by": "hero.f"}]}]
+    show_named_props(scenes, {"a": "Inflation is like adding sand to a balloon."}, 0.8)
+    held = [q["prop_id"] for q in scenes[0]["props"] if q.get("held_by") == "hero.f"]
+    assert held == ["balloon"]

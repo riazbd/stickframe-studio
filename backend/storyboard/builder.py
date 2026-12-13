@@ -833,6 +833,8 @@ def people_in_every_scene(scenes: list[dict], tense: bool) -> list[str]:
 NAMED_PROPS_MAX = 2         # added per scene: the things the line names, not a shop window
 # A place or a vehicle the line names is the setting, not an object: "the house" drew a toy house icon beside the
 # bed in every scene of a backyard story (2026-12-12).
+ON_A_STRING = {"balloon"}  # tall, but held at the end of its string
+SIT_LIKE = {"sit", "sitting", "lying"}
 NAMED_SKIP = {"house", "building", "car", "bus", "truck", "tree", "bridge", "boat", "train", "plane", "rocket"}
 SCENE_PROPS_MAX = 4
 
@@ -871,17 +873,27 @@ def show_named_props(scenes: list[dict], narration: dict[str, str] | None, groun
         want = [pid for pid in named_props(text) if pid not in have and pid not in NAMED_SKIP][:NAMED_PROPS_MAX]
         cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
         lead = cast[0] if cast else None
+        said = set(named_props(text))
         for pid in want:
             if len(props) >= SCENE_PROPS_MAX:
                 break
             pd = PROPS[pid]
             ref = f"named_{pid}"
+            small = max(pd.size) <= 32 or pid in ON_A_STRING
+            if pd.handheld and small and lead is not None:
+                # Inflation Short 2026-12-13: the line was about a balloon, she held a tiny ball the model chose and
+                # the balloon stood on the pavement. The thing the line names takes the hand from one it doesn't.
+                for other in [q for q in props if str(q.get("held_by") or "").split(".")[0] == lead.get("ref")
+                              and q.get("prop_id") not in said and not q.get("ref", "").startswith("named_")]:
+                    props.remove(other)
+                    sc["animation_events"] = [e for e in sc.get("animation_events", []) or [] if e.get("target") != other.get("ref")]
+                    notes.append(f"{sc.get('scene_id')}: {other.get('prop_id')} out of the hand for the named {pid}")
             held = {str(q.get("held_by") or "").split(".")[0] for q in props if q.get("held_by")}
             q = {"ref": ref, "prop_id": pid, "visible": True, "layer": "main"}
-            if pd.handheld and lead is not None and lead.get("ref") not in held and _hands_free(lead) and max(pd.size) <= 32:
+            if pd.handheld and lead is not None and lead.get("ref") not in held and _hands_free(lead) and small:
                 q.update(x=float(lead.get("x", 0.5)), held_by=f"{lead['ref']}.f", scale=min(NAMED_HELD_SCALE, explainer_scale(pid, held=True)))
-                if lead.get("pose") in ("stand", "idle"):
-                    lead["pose"] = "hold"
+                if lead.get("pose") in ("stand", "idle") or (pid in ON_A_STRING and lead.get("pose") not in SIT_LIKE):
+                    lead["pose"] = "hold"  # a balloon held at the side floats over the face; the arm out keeps it clear
             else:
                 # beside the person who speaks of it, inside the frame a close-up keeps, clear of the others
                 taken = [float(c.get("x", 0.5)) for c in cast] + [float(p.get("x", 0.5)) for p in props if not p.get("held_by")]
