@@ -269,6 +269,7 @@ def complete(req: ChatRequest, prefer: str | None = None, timeout: float | None 
     cands = eligible_models("text")
     if avoid:
         cands = [pm for pm in cands if (pm[0]["id"], pm[1]["model_id"]) not in avoid] or cands
+    cands = [pm for pm in cands if not quota.resting(pm[0]["id"], pm[1]["model_id"])] or cands
     if is_writing(req.purpose):  # the words people hear: the strongest free writers first (2026-12-12)
         cands.sort(key=lambda pm: (_small(pm[1]["model_id"]),
                                    WRITER_ORDER.index(pm[0]["id"]) if pm[0]["id"] in WRITER_ORDER else len(WRITER_ORDER)))

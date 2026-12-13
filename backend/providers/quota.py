@@ -94,6 +94,24 @@ def usage_today(provider_id: str) -> dict:
             "daily_quota_spent": int(spent) > 0}
 
 
+REST_WINDOW_S = 2 * 3600
+REST_AFTER_FAILS = 4
+
+
+def resting(provider_id: str, model_id: str, now: datetime | None = None) -> bool:
+    """2026-12-13: one Gemini model refused 107 calls in a row with its daily quota spent, and an overloaded NVIDIA
+    model timed out 22 times out of 22, 75 s each. A model that failed REST_AFTER_FAILS times with no success since
+    (within REST_WINDOW_S and since its quota day began) rests, so the router goes straight to one that answers."""
+    now = now or utcnow()
+    since = max(now - timedelta(seconds=REST_WINDOW_S), day_start(provider_id))
+    with session_scope() as s:
+        rows = s.execute(select(ProviderUsage.ok).where(ProviderUsage.provider_id == provider_id,
+                                                        ProviderUsage.model_id == model_id, ProviderUsage.ts >= since,
+                                                        ProviderUsage.cached.is_(False))
+                         .order_by(ProviderUsage.ts.desc()).limit(REST_AFTER_FAILS)).scalars().all()
+    return len(rows) >= REST_AFTER_FAILS and not any(rows)
+
+
 def status(provider_id: str) -> dict:
     lim = limits(provider_id)
     use = usage_today(provider_id)
