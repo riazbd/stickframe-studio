@@ -37,7 +37,9 @@ Judge as a viewer scrolling on a phone. Score each 1-10 (10 = top 1% of Shorts):
 - hook: does frame 1 make you stop scrolling?
 - match: do the pictures show what the narration talks about (key objects/actions visible)?
 - variety: does the picture change enough across frames (new scenes, props, actions), or is it the same shot?
-- clarity: is everything readable on a phone, nothing broken, no random/confusing shapes, no overlapping text?
+- clarity: is everything readable on a phone, nothing broken, no random/confusing shapes, no overlapping text? The
+  subtitle near the bottom shows the spoken words a few at a time as they are said, so a part-sentence there is
+  normal; judge it only on size and contrast. Other words on screen must be complete, large and make sense.
 - grounded: do people stand, sit and walk ON the floor or ground (not floating in the air, not standing on furniture,
   not too big or small for the room), and do objects sit where they belong (a window in a wall, a lamp on the floor
   or a table, nothing hanging in mid-air)? One floating person or object is a 3.

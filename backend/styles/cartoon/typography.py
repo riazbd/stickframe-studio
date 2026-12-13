@@ -16,8 +16,10 @@ ROLE = {
     "headline": ("nunito", 100, 76, CREAM),   # Shorts: judged too small at 84 on phones (2026-12-11)
     # judge 2026-12-12: "small, thin text" ("Q3 Targets" was unreadable on a phone)
     "label": ("nunito", 62, 52, CREAM),
-    "note": ("caveat", 76, 66, "#2a2622"),
-    "warning": ("caveat", 78, 70, CORAL),
+    # judge 2026-12-12/13: "thin cursive fonts with weak contrast": the handwriting face (and dark ink for notes,
+    # unreadable over a night scene) gave way to the bold rounded face every other role uses
+    "note": ("nunito", 76, 66, CREAM),
+    "warning": ("nunito", 80, 70, CORAL),
     "number": ("anton", 190, 170, CREAM),
     "question": ("nunito", 80, 72, CORAL),
 }
