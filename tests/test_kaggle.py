@@ -57,6 +57,7 @@ def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkey
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
     assert "SaveKernel" in calls and "DeleteKernel" not in calls
+    assert paused["h"] == k.NO_GPU_PAUSE_H  # a run that never got a GPU: the next videos don't wait 20 minutes too
     monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (400, {"error": {"message": "Maximum batch GPU session count of 2 reached."}}))
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])

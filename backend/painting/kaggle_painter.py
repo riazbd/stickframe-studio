@@ -140,6 +140,7 @@ def paused_until() -> float:
     return float(_state().get("paused_until", 0.0))
 
 
+NO_GPU_PAUSE_H = 1.0       # a run sat in Kaggle's queue past QUEUE_LIMIT_S
 SLOTS_BUSY_PAUSE_H = 0.25   # "Maximum batch GPU session count of 2 reached"
 
 
@@ -330,6 +331,9 @@ def paint(jobs: list[dict]) -> dict:
                 break
             started = started or st == "running"
             if not started and time.time() - t0 > QUEUE_LIMIT_S:
+                # 2026-12-13: Kaggle queued every run from 01:18 on; each video then waited 20 minutes for nothing.
+                # After a run that never started, skip Kaggle for a while and let the next painter work at once
+                _pause(NO_GPU_PAUSE_H, f"Kaggle had no free GPU for {QUEUE_LIMIT_S // 60} minutes")
                 raise PainterUnavailable(f"Kaggle had no free GPU for {QUEUE_LIMIT_S // 60} minutes.")
             time.sleep(POLL_S)
         if st != "complete":
