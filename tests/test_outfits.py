@@ -33,3 +33,12 @@ def test_a_number_on_screen_goes_above_the_heads_not_across_a_face():
           "texts": [{"ref": "t", "text": "3:02 AM", "y": 0.45}], "props": [], "animation_events": []}
     shorts_layout(sc, 0.7)
     assert sc["texts"][0]["y"] == SHORTS_TEXT_MIN_Y
+
+
+def test_one_resting_pose_does_not_fill_every_frame():
+    from backend.storyboard.builder import vary_base_poses, BASE_POSE_MAX
+    scenes = [{"characters": [{"ref": "a", "character_id": "rowan", "pose": "think"}], "props": []} for _ in range(6)]
+    vary_base_poses(scenes)
+    poses = [s["characters"][0]["pose"] for s in scenes]
+    assert max(poses.count(p) for p in set(poses)) <= BASE_POSE_MAX
+    assert set(poses) <= {"think", "lean_in", "shrug", "idle"}

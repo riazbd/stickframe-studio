@@ -2055,6 +2055,40 @@ def vary_gestures(scenes: list[dict]) -> int:
     return changed
 
 
+# Judge 2026-12-12/13: "the same stiff pose (hand to head) in almost every frame", "repeats the same 2-3 poses".
+# vary_gestures spreads the gestures events play; a person's resting pose is what the frame holds, so it is spread
+# too: one resting pose for one person in at most BASE_POSE_MAX scenes, then a sibling pose that says the same thing.
+BASE_POSE_MAX = 2
+POSE_FAMILIES = [
+    ["think", "lean_in", "shrug", "idle"],
+    ["cautious", "freeze", "step_back", "cower", "crouch"],
+    ["talk", "shrug", "lean_in", "idle", "point"],
+    ["determined", "stand", "lean_in"],
+    ["slump", "think", "idle"],
+    ["stand", "idle", "lean_in", "shrug"],
+]
+
+
+def vary_base_poses(scenes: list[dict]) -> int:
+    used: dict[tuple[str, str], int] = {}
+    changed = 0
+    for sc in scenes:
+        for c in sc.get("characters", []) or []:
+            pose, cid = str(c.get("pose") or ""), str(c.get("character_id") or "")
+            fam = next((f for f in POSE_FAMILIES if f[0] == pose), None) \
+                or next((f for f in POSE_FAMILIES if pose in f), None)
+            if not fam or c.get("in_vehicle") or not c.get("visible", True):
+                continue
+            if used.get((cid, pose), 0) >= BASE_POSE_MAX:
+                alts = fitting_poses(sc, c, [p for p in fam if p != pose and p != "crouch"])
+                if alts:
+                    pose = min(alts, key=lambda p: (used.get((cid, p), 0), fam.index(p)))
+                    c["pose"] = pose
+                    changed += 1
+            used[(cid, pose)] = used.get((cid, pose), 0) + 1
+    return changed
+
+
 def camera_zoom_at(scene: dict, t: float) -> float:
     """The extra zoom the scene's camera move adds at time t (see SceneRuntime._compile_camera)."""
     cam = scene.get("camera") or {}
@@ -2353,6 +2387,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
             follow_walks(sc)
     if fmt == "short" and not getattr(st.traits, "canvas_continuation", False):
         vary_gestures(scenes)
+    if not getattr(st.traits, "canvas_continuation", False):
+        vary_base_poses(scenes)
     if not getattr(st.traits, "canvas_continuation", False) and (poses is None or "talk" in poses):
         populate_places(scenes, narration)  # after spacing and seating: the crowd stands clear of the cast
     st.finish_film(scenes, fmt)
