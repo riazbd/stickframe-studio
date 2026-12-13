@@ -80,13 +80,29 @@ json.dump(out, open(os.path.join(OUT, "result.json"), "w"))
 '''
 
 
+# Owner 2026-12-14: "When Orpheus runs out for the day, keep coming with Chatterbox." Kaggle's two GPU places were taken
+# most of 2026-12-13, and every Short after the Orpheus allowance fell to Kokoro. A busy Kaggle is now waited out.
+BUSY_WAIT_S = 90 * 60     # how long a video waits for one of Kaggle's GPU places before it gives up
+BUSY_RETRY_S = 5 * 60
+
+
 class ChatterboxUnavailable(Exception):
     pass
 
 
+class ChatterboxBusy(ChatterboxUnavailable):
+    """Kaggle had no GPU place for the whole wait."""
+
+
 def enabled() -> bool:
+    """Chatterbox is the voice after Orpheus whenever Kaggle is set up; a busy or paused Kaggle is waited for."""
     from ..painting import kaggle_painter as kp
-    return bool(get_setting("tts_fallback_chatterbox", True)) and kp.available()
+    return bool(get_setting("tts_fallback_chatterbox", True)) and kp.configured()
+
+
+def kokoro_allowed() -> bool:
+    """Kokoro reads a video only when Chatterbox can't exist here at all, or the owner turns it back on."""
+    return bool(get_setting("tts_kokoro_last_resort", False)) or not enabled()
 
 
 def pieces(text: str) -> list[str]:
@@ -184,16 +200,16 @@ def _wav(x: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def narrate(lines: list[str], gemini_voice: str | None) -> dict:
+def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAIT_S, sleep=time.sleep) -> dict:
     """Voice every line in one Kaggle run. Returns {wavs: [bytes per line], model, voice, wall_s}. Raises
-    ChatterboxUnavailable unless every line came back."""
+    ChatterboxUnavailable unless every line came back; ChatterboxBusy when Kaggle had no GPU place for `wait_s`."""
     import fcntl
 
     import httpx
 
     from ..painting import kaggle_painter as kp
     if not enabled():
-        raise ChatterboxUnavailable("Kaggle is paused or not set up.")
+        raise ChatterboxUnavailable("Kaggle is not set up.")
     male = (gemini_voice or "").strip() in GEMINI_MALE
     ref = reference_clip(gemini_voice)
     if ref is None and male:
@@ -205,22 +221,42 @@ def narrate(lines: list[str], gemini_voice: str | None) -> dict:
     t0 = time.time()
     with open("/tmp/stickframe-kaggle-voice.lock", "w") as lock, httpx.Client() as c:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if kp._status(c, SLUG) == "running":
-            raise ChatterboxUnavailable("an earlier voice run is still going on Kaggle")
-        try:
-            kp._push(build_source(flat, ref), c, SLUG)
-        except kp.PainterUnavailable as e:
-            raise ChatterboxUnavailable(str(e)) from e
-        time.sleep(POLL_S)
+        deadline = t0 + wait_s
+        while True:
+            left_paused = kp.paused_until() - time.time()
+            if left_paused > 0:
+                why = f"Kaggle is paused ({kp._state().get('why') or 'busy'})"
+                if time.time() + left_paused > deadline:
+                    raise ChatterboxBusy(why)
+            elif kp._status(c, SLUG) == "running":
+                why = "an earlier voice run is still going on Kaggle"
+            else:
+                try:
+                    kp._push(build_source(flat, ref), c, SLUG)
+                    break
+                except kp.PainterUnavailable as e:
+                    why = str(e)
+                    if "quota" in why.lower():
+                        raise ChatterboxBusy(why) from e
+            if time.time() + BUSY_RETRY_S > deadline:
+                raise ChatterboxBusy(f"Kaggle stayed busy for {wait_s / 60:.0f} minutes ({why[:160]})")
+            log.info("chatterbox waits for a Kaggle GPU place: %s", why[:160])
+            sleep(max(1.0, min(BUSY_RETRY_S, kp.paused_until() - time.time()) if kp.paused_until() > time.time()
+                      else BUSY_RETRY_S))
+        pushed = time.time()
+        sleep(POLL_S)
         st, started = "queued", False
-        while time.time() - t0 < MAX_WAIT_S:
+        # the run is ours and already in Kaggle's queue: leaving it there would hold one of the two GPU places
+        # for nothing, so it is waited for until the video's wait is over
+        queue_limit = max(QUEUE_LIMIT_S, deadline - pushed)
+        while time.time() - pushed < MAX_WAIT_S + queue_limit:
             st = kp._status(c, SLUG)
             if st in ("complete", "error", "cancelacknowledged", "cancelrequested"):
                 break
             started = started or st == "running"
-            if not started and time.time() - t0 > QUEUE_LIMIT_S:
-                raise ChatterboxUnavailable(f"Kaggle had no free GPU for {QUEUE_LIMIT_S // 60} minutes")
-            time.sleep(POLL_S)
+            if not started and time.time() - pushed > queue_limit:
+                raise ChatterboxBusy(f"Kaggle had no free GPU for {queue_limit // 60:.0f} minutes")
+            sleep(POLL_S)
         if st != "complete":
             raise ChatterboxUnavailable(f"Kaggle voice run ended as '{st}' after {time.time() - t0:.0f} s")
         user = kp._creds()[0]

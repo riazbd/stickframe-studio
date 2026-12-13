@@ -389,7 +389,7 @@ class Factory:
 
         self._paint(pid, log)
 
-        self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 if fmt == "long" else 3600)
+        self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 + 5400 if fmt == "long" else 3600 + 5400)  # + Chatterbox's wait for a Kaggle GPU
         segs = self.get(f"/projects/{pid}/segments")
         # 2026-12-13: Orpheus became the first voice and the Short it narrated was failed here as "missing"
         bad = [s["id"] for s in segs if s["source"] not in NARRATED]

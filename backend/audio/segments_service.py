@@ -105,13 +105,13 @@ def generate_orpheus(pid: str, seg_id: str, voice: str | None = None) -> dict:
     return _store(pid, seg_id, raw, "orpheus", gvoice, f"{res['model']}:{res['voice']}")
 
 
-def generate_chatterbox(pid: str, seg_ids: list[str], voice: str | None = None) -> list[dict]:
+def generate_chatterbox(pid: str, seg_ids: list[str], voice: str | None = None, sleep=None) -> list[dict]:
     """Voice these segments with Chatterbox in one Kaggle run. All or nothing: raises before storing anything when a
     line did not come back, so a video never mixes two voices."""
     from ..providers import chatterbox_tts
     segs = [_seg(pid, i) for i in seg_ids]
     gvoice = _voice(pid, segs[0], voice) if segs else (voice or "Puck")
-    res = chatterbox_tts.narrate([x["text"] for x in segs], gvoice)
+    res = chatterbox_tts.narrate([x["text"] for x in segs], gvoice, **({"sleep": sleep} if sleep else {}))
     out = []
     stamp = time.strftime("%Y%m%d-%H%M%S")
     for sid, x, wav in zip(seg_ids, segs, res["wavs"]):
@@ -133,7 +133,7 @@ def gemini_voice_on() -> bool:
 def _no_gemini() -> None:
     if not gemini_voice_on():
         from ..providers.base import QuotaExhausted
-        raise QuotaExhausted("the Gemini voice is switched off (owner: Orpheus, then Chatterbox, then Kokoro)",
+        raise QuotaExhausted("the Gemini voice is switched off (owner: Orpheus, then Chatterbox)",
                              provider="gemini")
 
 

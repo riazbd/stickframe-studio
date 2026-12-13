@@ -15,7 +15,7 @@ LINES2 = ["A snail can sleep for three years.", "It seals its shell with dried s
 def test_a_video_orpheus_cannot_fit_today_goes_whole_to_chatterbox(client, fakes, monkeypatch):  # noqa: F811
     seen = {}
 
-    def narrate(lines, gemini_voice):
+    def narrate(lines, gemini_voice, **kw):
         seen["lines"] = list(lines)
         return {"wavs": [_wav(t) for t in lines], "model": chatterbox_tts.MODEL_ID, "voice": "follows Puck",
                 "wall_s": 300.0, "pip_s": 190.0, "load_s": 40.0}
@@ -30,7 +30,7 @@ def test_a_video_orpheus_cannot_fit_today_goes_whole_to_chatterbox(client, fakes
     assert len(seen["lines"]) == 6 and fakes["kokoro"] == 0  # one Kaggle run for the whole video
 
 
-def test_orpheus_stopping_partway_hands_the_whole_video_to_chatterbox_then_kokoro(client, fakes, monkeypatch):  # noqa: F811
+def test_orpheus_stopping_partway_hands_the_whole_video_to_chatterbox_then_kokoro_when_allowed(client, fakes, monkeypatch):  # noqa: F811
     from backend.providers.base import QuotaExhausted
     calls = {"orp": 0, "cbx": 0}
 
@@ -40,7 +40,7 @@ def test_orpheus_stopping_partway_hands_the_whole_video_to_chatterbox_then_kokor
             raise QuotaExhausted("Rate limit reached on requests per day (RPD)", provider="groq_tts")
         return {"wav": _wav(text), "model": orpheus_tts.MODEL_ID, "voice": "daniel", "mime": "audio/wav"}
 
-    def narrate(lines, gemini_voice):
+    def narrate(lines, gemini_voice, **kw):
         calls["cbx"] += 1
         raise chatterbox_tts.ChatterboxUnavailable("Kaggle had no free GPU for 15 minutes")
 
@@ -48,6 +48,7 @@ def test_orpheus_stopping_partway_hands_the_whole_video_to_chatterbox_then_kokor
     monkeypatch.setattr(orpheus_tts.OrpheusTTS, "synthesize", orp)
     monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
     monkeypatch.setattr(chatterbox_tts, "narrate", narrate)
+    monkeypatch.setattr(chatterbox_tts, "kokoro_allowed", lambda: True)
     pid = _project(client, "Snail sleep", LINES2)
     j = wait(client, ok(client.post(f"/api/projects/{pid}/segments/generate-all", json={}, headers=H))["id"])
     assert j["state"] == "COMPLETED" and not j["result"]["failed"], j
@@ -90,3 +91,64 @@ def test_the_agency_accepts_every_voice_the_studio_narrates_with():
     """2026-12-13: the first Short narrated by Orpheus was failed as 'narration missing'."""
     from agency.factory import NARRATED
     assert {"orpheus", "chatterbox", "kokoro"} <= set(NARRATED) and "synthetic-test" not in NARRATED
+
+
+def test_after_orpheus_a_busy_kaggle_never_falls_to_kokoro(client, fakes, monkeypatch):  # noqa: F811
+    """Owner 2026-12-14: "When Orpheus runs out for the day, keep coming with Chatterbox." """
+    def narrate(lines, gemini_voice, **kw):
+        raise chatterbox_tts.ChatterboxBusy("Kaggle stayed busy for 90 minutes")
+
+    monkeypatch.setattr(orpheus_tts, "fits", lambda texts: False)
+    monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
+    monkeypatch.setattr(chatterbox_tts, "narrate", narrate)
+    lines = ["A hummingbird beats its wings fifty times a second.", "It visits a thousand flowers a day.",
+             "At night it slows its heart to rest.", "It can fly backwards and upside down.",
+             "Its nest is the size of a walnut shell.", "Follow for more tiny wonders."]
+    pid = _project(client, "Hummingbird hearts", lines)
+    j = wait(client, ok(client.post(f"/api/projects/{pid}/segments/generate-all", json={}, headers=H))["id"])
+    assert fakes["kokoro"] == 0 and "kokoro" not in [s["source"] for s in ok(client.get(f"/api/projects/{pid}/segments"))]
+    assert "Chatterbox could not voice it" in str(j), j
+
+
+def test_chatterbox_waits_out_a_full_kaggle_and_then_runs(monkeypatch):
+    from backend.painting import kaggle_painter as kp
+    state = {"pushes": 0, "slept": 0.0, "status": 0}
+
+    def push(src, c, slug=kp.KERNEL_SLUG):
+        state["pushes"] += 1
+        if state["pushes"] < 3:
+            raise kp.PainterUnavailable("Kaggle refused the job: Maximum batch GPU session count of 2 reached.")
+
+    def status(c, slug=kp.KERNEL_SLUG):
+        state["status"] += 1
+        return "queued" if state["pushes"] < 3 else "complete"
+
+    monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
+    monkeypatch.setattr(chatterbox_tts, "reference_clip", lambda v: b"RIFFfake")
+    monkeypatch.setattr(kp, "paused_until", lambda: 0.0)
+    monkeypatch.setattr(kp, "_push", push)
+    monkeypatch.setattr(kp, "_status", status)
+    monkeypatch.setattr(kp, "_creds", lambda: ("me", "key"))
+    monkeypatch.setattr(kp, "_call", lambda *a, **k: (500, {}))
+    monkeypatch.setattr(chatterbox_tts.time, "time", lambda: 1000.0 + state["slept"])
+
+    def sleep(sec):
+        state["slept"] += sec
+
+    with pytest.raises(chatterbox_tts.ChatterboxUnavailable, match="output list failed"):
+        chatterbox_tts.narrate(["Hello there."], "Kore", sleep=sleep)
+    assert state["pushes"] == 3 and state["slept"] >= 2 * chatterbox_tts.BUSY_RETRY_S
+
+
+def test_chatterbox_gives_up_once_the_wait_is_over(monkeypatch):
+    from backend.painting import kaggle_painter as kp
+    state = {"slept": 0.0}
+    monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
+    monkeypatch.setattr(chatterbox_tts, "reference_clip", lambda v: b"RIFFfake")
+    monkeypatch.setattr(kp, "paused_until", lambda: 0.0)
+    monkeypatch.setattr(kp, "_status", lambda c, slug=None: "queued")
+    monkeypatch.setattr(kp, "_push", lambda *a, **k: (_ for _ in ()).throw(kp.PainterUnavailable("session count of 2")))
+    monkeypatch.setattr(chatterbox_tts.time, "time", lambda: 1000.0 + state["slept"])
+    with pytest.raises(chatterbox_tts.ChatterboxBusy):
+        chatterbox_tts.narrate(["Hello there."], "Kore", sleep=lambda s: state.__setitem__("slept", state["slept"] + s))
+    assert state["slept"] <= chatterbox_tts.BUSY_WAIT_S
