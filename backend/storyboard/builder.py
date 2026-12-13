@@ -701,10 +701,11 @@ NAMED_PROPS = {
     "camera": "camera", "headphones": "headphones", "earbuds": "headphones", "briefcase": "briefcase", "bicycle": "bicycle",
     "bike": "bicycle", "swing set": "swing_set", "swingset": "swing_set", "swings": "swing_set", "apple": "apple", "pizza": "pizza", "toast": "toast", "bagel": "toast", "sandwich": "toast", "guitar": "guitar", "building blocks": "bricks", "toy blocks": "bricks",
     "resume": "document", "r\u00e9sum\u00e9": "document", "cv": "document", "contract": "document", "document": "document",
-    "report": "document", "paperwork": "document", "campfire": "campfire", "bonfire": "campfire", "alarm": "alarm_clock",
+    "report": "document", "paperwork": "document", "worksheet": "document", "homework": "document",
+    "assignment": "document", "essay": "document", "permission slip": "document", "folder": "document", "campfire": "campfire", "bonfire": "campfire", "alarm": "alarm_clock",
     "alarm clock": "alarm_clock", "shopping bag": "shopping_bag", "suitcase": "suitcase", "luggage": "suitcase",
     "toolbox": "toolbox", "hammer": "hammer", "wrench": "wrench", "spanner": "wrench", "cake": "cake", "presentation": "presentation_board", "whiteboard": "presentation_board",
-    "slides": "presentation_board", "dog": "dog", "puppy": "dog", "cat": "cat", "kitten": "cat",
+    "slides": "presentation_board", "slide deck": "presentation_board", "dog": "dog", "puppy": "dog", "cat": "cat", "kitten": "cat",
     "gym": "dumbbell", "workout": "dumbbell", "movie": "popcorn", "cinema": "popcorn", "soda": "cup",
     "phone": "phone", "smartphone": "phone", "laptop": "laptop", "computer": "laptop", "textbook": "book", "notebook": "book",
     "coffee": "cup", "mug": "cup", "cup": "cup", "tea": "cup", "clock": "clock", "wallet": "wallet", "credit card": "credit_card",
@@ -827,6 +828,15 @@ NAMED_SKIP = {"house", "building", "car", "bus", "truck", "tree", "bridge", "boa
 SCENE_PROPS_MAX = 4
 
 
+# Words that are as often a verb as a thing. Homework Short 2026-12-13: "Worksheet slides into the real folder" put a
+# presentation board in the kitchen. Such a word names the thing only after "the", "her", "two" and the like.
+VERB_TOO = {"slides", "swings", "resume", "contract", "document", "report", "plant", "clock", "chart", "graph", "cup",
+            "mirror", "bottle", "hammer", "dog", "rocket", "radio", "map", "weights", "coin", "camera", "file"}
+THING_BEFORE = re.compile(r"\b(?:a|an|the|my|your|his|her|their|our|its|this|that|these|those|some|any|one|two|three|"
+                          r"four|every|each|another|new|old|big|small|little|tiny|empty|full|whole|same|wall|alarm|"
+                          r"kitchen|stove|coffee|paper|plastic|glass)\W+(?:\w+\W+)?$")
+
+
 def named_props(text: str) -> list[str]:
     """Prop ids for the things a line names outright, in the order it names them, skipping negated ones."""
     low = text.lower()
@@ -836,6 +846,8 @@ def named_props(text: str) -> list[str]:
             continue
         for m in _word_re(word).finditer(low):
             if NEGATION.search(low[:m.start()]):
+                continue
+            if word in VERB_TOO and not THING_BEFORE.search(low[max(0, m.start() - 40):m.start()]):
                 continue
             found.append((m.start(), pid))
             break
@@ -1525,7 +1537,7 @@ VERB_ACTIONS = [
 ]
 
 
-NEGATION = re.compile(r"\b(?:not|never|no|don't|dont|do not|without|avoid|stop)\s+(?:\w+\s+){0,2}$")
+NEGATION = re.compile(r"\b(?:not|never|no|don't|dont|do not|without|avoid|stop|zero)\s+(?:\w+\s+){0,2}$")
 NEGATED_SWAP = {"look": "turn", "run_to": "freeze"}  # "do not look at the glass" turns away; "do not run" stands still
 
 
@@ -1573,6 +1585,12 @@ SHORTS_GROUP_MARGIN = 0.13  # a wide shot keeps each outer figure's centre this 
 SHORTS_MIN_WIDE_ZOOM = 1.0
 SHORTS_CLOSE_ZOOM = 2.0     # punch-in on the figure halfway through every other scene
 SHORTS_CLOSE_MIN_DUR = 2.2
+FACE_CLOSE_AT = 0.4          # a line about the face cuts to it this soon
+FACE_CLOSE_MIN_DUR = 1.2
+FACE_CLOSE_ZOOM = 2.8         # head and shoulders
+FACE_LINE = re.compile(r"\b(?:eyebrows?|brows?|mouth|smile[sd]?|smiling|grin(?:s|ned|ning)?|frown(?:s|ed|ing)?|blinks?|"
+                       r"blinked|blinking|eyes (?:widen|narrow|go wide|roll)|eye[- ]?roll|jaw|lips?|smirk(?:s|ed)?|"
+                       r"wince[sd]?|wincing|face (?:falls|drops|lights|goes|crumples|scrunches)|tears? (?:well|up|in))\b")
 SHORTS_MEDIUM_ZOOM = 1.7    # a waist-up opening on some scenes, between the wide shot and the close-up
 # 2026-12-12 judge, scene after scene: "the character is in the same pose and spot in almost every frame". A lone lead
 # left at the centre moves across the stage from scene to scene, facing into the picture.
@@ -1700,7 +1718,7 @@ def fit_group(shot: dict, scene: dict, ground_y: float) -> None:
 
 
 def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev_pose: str | None = None,
-                  text_top: float = SHORTS_TEXT_MIN_Y) -> dict:
+                  text_top: float = SHORTS_TEXT_MIN_Y, face: bool = False) -> dict:
     keep = []
     people = any(c.get("visible", True) for c in scene.get("characters", []) or [])
     for t in scene.get("texts", []) or []:
@@ -1786,13 +1804,16 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
         shots[0] = {"start": 0.0, "zoom": SHORTS_MEDIUM_ZOOM, "label": "medium",
                     "focus_x": round(min(0.75, max(0.25, float(c.get("x", 0.5)))), 3),
                     "focus_y": round(min(0.62, max(0.36, gy - SHORTS_FIGURE_H * float(c.get("scale", 1.0)) * 0.5)), 3)}
-    if vis and index % 2 == 1 and dur >= SHORTS_CLOSE_MIN_DUR:
+    face = face and len(vis) == 1 and dur >= FACE_CLOSE_MIN_DUR
+    if vis and (face or (index % 2 == 1 and dur >= SHORTS_CLOSE_MIN_DUR)):
         c = vis[0]
         gy = float(c["y"]) if c.get("y") is not None else ground_y
-        cut = round(dur * 0.5, 2)
-        shots.append({"start": cut, "zoom": SHORTS_CLOSE_ZOOM, "label": "close",
+        # a line about the face is seen on the face, nearly all of it (Homework Short 2026-12-13: "Eyebrows shoot up.
+        # Mouth twists." was a small figure across the kitchen, and the judge called the faces blank)
+        cut = round(min(FACE_CLOSE_AT, dur * 0.2), 2) if face else round(dur * 0.5, 2)
+        shots.append({"start": cut, "zoom": FACE_CLOSE_ZOOM if face else SHORTS_CLOSE_ZOOM, "label": "close",
                       "focus_x": round(min(0.85, max(0.15, float(c.get("x", 0.5)))), 3),
-                      "focus_y": round(gy - SHORTS_FIGURE_H * float(c.get("scale", 1.0)) * 0.75, 3)})
+                      "focus_y": round(gy - SHORTS_FIGURE_H * float(c.get("scale", 1.0)) * (0.86 if face else 0.75), 3)})
         # keywords belong to the wide shot; in the close-up they would sit on the face
         late = []
         for t in scene.get("texts", []):
@@ -2424,8 +2445,10 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     for i, sc in enumerate(scenes):
         if fmt == "short":
             # layout first: dropped texts open still windows that motion density must then fill
+            said = " ".join((narration or {}).get(sid, "") for sid in sc.get("narration_segment_ids") or [])
             shorts_layout(sc, st.ground_y(fmt), index=i, poses=poses, prev_pose=prev_pose,
-                          text_top=getattr(st.traits, "shorts_text_top", SHORTS_TEXT_MIN_Y))
+                          text_top=getattr(st.traits, "shorts_text_top", SHORTS_TEXT_MIN_Y),
+                          face=bool(FACE_LINE.search(said.lower())))
             if i == 0:
                 hook_opening(sc, st.ground_y(fmt))
             first = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)

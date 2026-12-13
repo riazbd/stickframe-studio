@@ -285,3 +285,13 @@ def test_a_walk_is_left_alone_and_a_plain_line_changes_nothing():
 def test_toast_is_a_named_thing():
     from backend.storyboard.builder import named_props
     assert named_props("One shoe untied, toast clamped between teeth.") == ["toast"]
+
+
+def test_a_verb_that_is_also_a_thing_does_not_bring_the_thing():
+    from backend.storyboard.builder import named_props
+    # Homework Short 2026-12-13: "Worksheet slides into the real folder" put a presentation board in the kitchen
+    assert named_props("Worksheet slides into the real folder. Finally home.") == ["document"]
+    assert named_props("She flips through the slides.") == ["presentation_board"]
+    assert named_props("Clock in at nine. Map it out. Cup your hands.") == []
+    assert named_props("The stove clock reads 7:58. Her coffee cup is cold.") == ["clock", "cup"]
+    assert named_props("Zero worksheet.") == []

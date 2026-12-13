@@ -668,3 +668,17 @@ def test_streak_counts_judged_passes_in_a_row(agency, monkeypatch):
                    (vid, "n", "short", status, 1000 + i, 1000 + i, json.dumps(exp)))
     assert runner.streak() == 2
     assert "Shorts passed in a row: 2" in runner.daily_report()
+
+
+def test_a_line_about_the_face_is_seen_on_the_face():
+    from backend.storyboard.builder import FACE_LINE, shorts_layout
+    # Homework Short 2026-12-13: "Eyebrows shoot up. Mouth twists." was a small figure across the kitchen
+    assert FACE_LINE.search("eyebrows shoot up. mouth twists. of course.")
+    assert not FACE_LINE.search("footsteps pad toward the kitchen.")
+    sc = {"duration": 3.0, "characters": [{"ref": "a", "x": 0.6}], "props": [], "texts": []}
+    shorts_layout(sc, 0.78, index=0, face=True)
+    close = [s for s in sc["shots"] if s["label"] == "close"]
+    assert close and close[0]["start"] <= 0.6 and close[0]["zoom"] >= 1.9
+    plain = {"duration": 3.0, "characters": [{"ref": "a", "x": 0.6}], "props": [], "texts": []}
+    shorts_layout(plain, 0.78, index=0)
+    assert all(s["label"] != "close" for s in plain["shots"])
