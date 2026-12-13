@@ -563,3 +563,33 @@ def test_a_video_keeps_its_project_from_the_start_so_a_cut_off_one_is_swept(agen
     runner._produce_log("v1", "project prj_1a26f422a069c74560c (CARTOON)")
     runner._produce_log("v1", "idea: something about a project prj_zzz")
     assert db.rows("SELECT project_id FROM videos WHERE id='v1'")[0]["project_id"] == "prj_1a26f422a069c74560c"
+
+
+def test_nothing_of_an_uploaded_video_stays_and_cut_off_failures_are_swept(agency, tmp_path, monkeypatch):
+    # the owner, 2026-12-13: nothing is kept on the server after YouTube; paintings of uploaded videos stayed
+    import importlib as _il
+    from agency import storage
+    _il.reload(storage)
+    db = agency[0]
+    work = (tmp_path / "work").resolve()
+    monkeypatch.setattr(storage, "WORK", work)
+    for pid in ("prj_up1", "prj_up2", "prj_cut", "prj_new", "prj_mine"):
+        (work / "projects" / pid / "paintings").mkdir(parents=True)
+        (work / "projects" / pid / "paintings" / "p.png").write_bytes(b"x" * 100)
+        (work / "renders" / pid).mkdir(parents=True)
+    old, now = time.time() - 2 * 86400, time.time()
+    db.execute("INSERT INTO videos (id,niche,status,project_id,video_path,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+               ("v1000001", "n", "published", "prj_up1", None, old, old))
+    db.execute("INSERT INTO videos (id,niche,status,project_id,video_path,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+               ("v1000002", "n", "scheduled", "prj_up2", "renders/prj_up2/final.mp4", now, now))
+    db.execute("INSERT INTO videos (id,niche,status,created_at,updated_at) VALUES (?,?,?,?,?)",
+               ("v1000003", "n", "failed", old, old))
+    db.execute("INSERT INTO videos (id,niche,status,created_at,updated_at) VALUES (?,?,?,?,?)",
+               ("v1000004", "n", "failed", now, now))
+    db.log("produce", "v1000003: project prj_cut (CARTOON)")
+    db.log("produce", "v1000004: project prj_new (CARTOON)")
+    storage.sweep()
+    for pid in ("prj_up1", "prj_up2", "prj_cut"):
+        assert not (work / "projects" / pid / "paintings").exists() and not (work / "renders" / pid).exists(), pid
+    assert (work / "projects" / "prj_new" / "paintings" / "p.png").exists()  # failed today: kept a day for checks
+    assert (work / "projects" / "prj_mine" / "paintings" / "p.png").exists()  # not the agency's: never touched

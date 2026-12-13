@@ -2,9 +2,11 @@
 
 What is kept forever: the two SQLite databases (scripts stay there so StickFrame's originality check still works).
 What is deleted:
-- renders/<project> and projects/<project>/{audio,review,storyboard,captions,publish} of uploaded videos
+- renders/<project> and projects/<project>/{audio,review,storyboard,captions,publish,assets,paintings} of uploaded
+  videos, on the first tick after the upload (the owner, 2026-12-13: nothing is kept on the server after YouTube)
 - intermediate render files (_segments, stems, mix wav) as soon as a video is ready
-- failed productions after 2 days, preview cache after 7 days, temp files after 1 day
+- failed and rejected productions after 1 day (found by the log when the row lost its project id), preview cache
+  after 7 days, temp files after 1 day
 - logs are capped at 2 MB (the newest half is kept)
 A hard budget (AGENCY_DISK_BUDGET_MB, default 8000) stops production and alerts when the work folder grows past it.
 Every path is resolved inside the project root before deletion.
@@ -28,8 +30,9 @@ WORK = Path(os.environ.get("STICKFRAME_WORKDIR", ROOT)).resolve()
 BUDGET_MB = int(os.environ.get("AGENCY_DISK_BUDGET_MB", "8000"))
 SHEETS = WORK / "data" / "sheets"   # 3x4 frame grid per video (~100 KB), last SHEETS_KEEP only
 SHEETS_KEEP = 30
-PROJECT_MEDIA = ("audio", "review", "storyboard", "captions", "publish", "assets")
 DAY = 86400
+PROJECT_MEDIA = ("audio", "review", "storyboard", "captions", "publish", "assets", "paintings")
+GONE_AFTER = DAY  # failed and rejected media, kept a day so their frames can be checked
 
 
 def _rm(base: Path, *parts: str) -> int:
@@ -143,15 +146,18 @@ def _trim_sheets() -> int:
 def sweep() -> dict:
     """Run every tick. Cheap when there is nothing to do."""
     freed = 0
-    done = db.rows("SELECT id, project_id FROM videos WHERE status IN ('scheduled','published','removed') "
-                   "AND project_id IS NOT NULL AND (video_path IS NOT NULL OR thumb_path IS NOT NULL)")
-    for v in done:
+    # uploaded: every time, not only while video_path is set, so media a later step wrote (paintings) goes too
+    for v in db.rows("SELECT id, project_id, video_path, thumb_path FROM videos "
+                     "WHERE status IN ('scheduled','published','removed') AND project_id IS NOT NULL"):
         freed += purge_project(v["project_id"])
-        db.update_video(v["id"], video_path=None, thumb_path=None)
+        if v["video_path"] or v["thumb_path"]:
+            db.update_video(v["id"], video_path=None, thumb_path=None)
+    old = time.time() - GONE_AFTER
     for v in db.rows("SELECT id, project_id FROM videos WHERE status IN ('failed','rejected') AND project_id IS NOT NULL "
-                     "AND updated_at < ?", (time.time() - 2 * DAY,)):
+                     "AND updated_at < ?", (old,)):
         freed += purge_project(v["project_id"])
         db.update_video(v["id"], project_id=None)
+    freed += _sweep_unlinked(old)
     freed += _old_files(WORK / "data" / "cache" / "previews", 7 * DAY)
     freed += _old_files(WORK / "data" / "tmp", DAY)
     freed += _old_files(WORK / "exports", 7 * DAY)
@@ -162,6 +168,20 @@ def sweep() -> dict:
     if freed:
         db.log("storage", f"freed {freed / 1e6:.1f} MB; work folder now {used:.0f} MB")
     return {"freed_mb": round(freed / 1e6, 1), "used_mb": round(used), "budget_mb": BUDGET_MB}
+
+
+def _sweep_unlinked(old: float) -> int:
+    """Failed videos cut off before their row got a project id still logged "<vid>: project prj_...": find them by
+    that line. Only a project this agency's own log ties to a failed or rejected video is touched."""
+    gone = {r["id"] for r in db.rows("SELECT id FROM videos WHERE status IN ('failed','rejected') AND project_id IS NULL "
+                                     "AND updated_at < ?", (old,))}
+    freed = 0
+    for r in db.rows("SELECT text FROM log WHERE kind='produce' AND text LIKE '%: project prj_%' AND ts > ?",
+                     (time.time() - 14 * DAY,)):
+        m = re.match(r"(v\d{6,14}): project (prj_[A-Za-z0-9]+)\b", r["text"] or "")
+        if m and m.group(1) in gone:
+            freed += purge_project(m.group(2))
+    return freed
 
 
 def usage_mb() -> float:
