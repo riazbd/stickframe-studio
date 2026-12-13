@@ -75,7 +75,9 @@ try:
     out["load_s"] = round(time.time() - t_start, 1)
 
     def size_for(w, h):
-        ar = w / h
+        # Cabin Short 2026-12-12: at 768x1344 SDXL stacked a tall room into three rooms one above the other.
+        # A tall picture is painted at the 832x1216 bucket and its sides are trimmed to the frame's shape.
+        ar = max(w / h, 0.68)
         gw = int(round(math.sqrt(1024 * 1024 * ar) / 64) * 64)
         gh = int(round(math.sqrt(1024 * 1024 / ar) / 64) * 64)
         return max(512, min(1536, gw)), max(512, min(1536, gh))
@@ -91,7 +93,11 @@ try:
                 gen = torch.Generator(f"cuda:{g}").manual_seed(int(j["seed"]))
                 img = p(prompt=j["prompt"], width=gw, height=gh, num_inference_steps=8, guidance_scale=0.0,
                         generator=gen).images[0]
-                if (gw, gh) != (j["width"], j["height"]):
+                want = j["width"] / j["height"]
+                if gw / gh > want + 0.01:  # trim the sides to the frame's shape
+                    cw = int(round(gh * want))
+                    img = img.crop(((gw - cw) // 2, 0, (gw - cw) // 2 + cw, gh))
+                if img.size != (j["width"], j["height"]):
                     img = img.resize((j["width"], j["height"]), Image.LANCZOS)
                 img.save(f"/kaggle/working/{j['name']}.png")
                 out["seconds"][j["name"]] = round(time.time() - t0, 2)
@@ -162,7 +168,7 @@ def _headers() -> dict:
 
 
 # The look, in few enough words to sit at the very front of the 77 tokens SDXL reads.
-SDXL_LEAD = "flat 2D cartoon background art, thin outlines, flat colours"
+SDXL_LEAD = "single flat 2D cartoon background art, one continuous view, thin outlines, flat colours"
 SDXL_STYLE = ("flat 2D animated series background, flat colours, soft gradients, thin coloured outlines, "
               "eye-level wide shot, empty scene")
 

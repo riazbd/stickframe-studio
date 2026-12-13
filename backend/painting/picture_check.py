@@ -32,7 +32,9 @@ PROMPT = ("This picture must be an empty background set for an animation. Look c
           'far-off view of mountains, a lake, treetops, rooftops or a valley seen from above, so a person drawn there '
           'would stand on something far away), '
           '"not_flat": true or false (it is not flat 2D cartoon background art: it looks like a photograph, a 3D '
-          'render, or a painting with visible brush strokes or heavy texture)}')
+          'render, or a painting with visible brush strokes or heavy texture), '
+          '"split": true or false (the picture is cut into two or more panels stacked or side by side, or shows the '
+          'same room or place repeated, one above the other)}')
 
 _client_factory = None  # tests replace this
 
@@ -76,7 +78,7 @@ def _parse(text: str) -> dict | None:
     if not isinstance(d, dict) or not isinstance(d.get("person"), bool) or not isinstance(d.get("text"), bool):
         return None
     return {"person": d["person"], "text": d["text"], "floor_blocked": d.get("floor_blocked") is True,
-            "no_place": d.get("no_place") is True, "no_ground": d.get("no_ground") is True, "not_flat": d.get("not_flat") is True}
+            "no_place": d.get("no_place") is True, "no_ground": d.get("no_ground") is True, "not_flat": d.get("not_flat") is True, "split": d.get("split") is True}
 
 
 # 2026-12-12: once Gemini's free daily quota ran out every check failed, every painting went through unchecked and
@@ -177,6 +179,8 @@ def acceptable(img: Image.Image) -> tuple[bool, str]:
         bad.append("no near ground to stand on")
     if r.get("not_flat"):  # 2026-12-12: the Ohio highway Short mixed oil-painted roads and a photographed garage
         bad.append("the wrong look (photo or brushy painting)")
+    if r.get("split"):  # cabin Short 2026-12-12: a tall room painted as three rooms stacked one above the other
+        bad.append("split into stacked panels")
     return (not bad), ("clean" if not bad else "has " + " and ".join(bad))
 
 

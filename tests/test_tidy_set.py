@@ -105,3 +105,11 @@ def test_a_lone_drawn_door_in_an_empty_field_goes():
     sc = {"characters": [{"ref": "a", "x": 0.4}], "props": [{"ref": "p1", "prop_id": "rocket", "x": 0.5}]}
     tidy_set(sc)
     assert sc["props"] == []
+
+
+def test_stacked_panels_are_turned_down(monkeypatch):
+    from PIL import Image
+    from backend.painting import picture_check as pc
+    monkeypatch.setattr(pc, "check", lambda img: {"person": False, "text": False, "split": True})
+    ok, why = pc.acceptable(Image.new("RGB", (8, 8)))
+    assert not ok and "stacked" in why
