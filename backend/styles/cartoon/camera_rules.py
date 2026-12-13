@@ -176,6 +176,10 @@ def plan_shots(scene: dict, fmt: str = "short") -> dict:
     # in the film puts it, and a short scene gets that one framing on its lead.
     offset = max(0, int(scene.get("sequence") or 1) - 1)
     lead0 = (scene.get("characters") or [None])[0]
+    if fmt == "short" and offset == 0 and lead0:
+        # judge on two Shorts 2026-12-13: "the hook is a static wide shot, too slow for a Short". The first scene
+        # opens waist-up on the lead (cycle position 3 is "medium") and only then shows the whole place.
+        offset = 3
     if dur <= MAX_SHOT + 1e-6:
         label = ("wide", "medium", "close", "medium")[offset % 4] if lead0 else "wide"
         focus = _focus_of(scene, lead0["ref"], g) if label != "wide" else None

@@ -1771,6 +1771,18 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
     return scene
 
 
+HOOK_PUSH = 0.12
+
+
+def hook_opening(scene: dict, ground_y: float) -> None:
+    """A Short's first second decides whether anyone stays. Judge on two Shorts 2026-12-13: "the hook is a static
+    wide shot, too slow for a Short". The camera is already moving (the waist-up opening is in camera_rules)."""
+    cam = scene.setdefault("camera", {})
+    if str(cam.get("move", "static")) in ("static", "", "None") or cam.get("move") is None:
+        cam["move"] = "push_in"
+        cam["intensity"] = max(float(cam.get("intensity") or 0), HOOK_PUSH)
+
+
 def drop_spoken_texts(scene: dict, narration: dict[str, str]) -> list[str]:
     """Remove the scene's on-screen texts that repeat its own narration. Returns the dropped texts."""
     spoken = " ".join(narration.get(sid, "") for sid in scene.get("narration_segment_ids") or [])
@@ -1855,6 +1867,41 @@ def lead_x_at(scene: dict, ref: str, t: float) -> float | None:
         elif a == "turn" and p.get("facing") in ("left", "right"):
             right = p["facing"] == "right"
     return x
+
+
+# Laundry token Short 2026-12-13, judge: "repetitive character poses, specifically the hand-to-chin thinking pose".
+# Motion rules each pick a gesture scene by scene, so across a Short the same few came back: think in 4 scenes, shrug
+# in 4, two step-backs in 5. A gesture appears in at most GESTURE_MAX_SCENES scenes and once per scene; the rest
+# become the least used gesture that fits, or a look.
+GESTURES = {"think", "shrug", "step_back", "cower", "slump", "nod", "shake_head", "lean_in", "freeze", "tremble"}
+GESTURE_POOL = ["nod", "lean_in", "shake_head", "shrug", "think", "step_back"]
+GESTURE_MAX_SCENES = 2
+
+
+def vary_gestures(scenes: list[dict]) -> int:
+    used: dict[str, int] = {}
+    changed = 0
+    for sc in scenes:
+        cast = {c.get("ref"): c for c in sc.get("characters", []) or []}
+        here: set[str] = {c.get("pose") for c in cast.values() if c.get("pose") in GESTURES}
+        for e in sorted(sc.get("animation_events", []) or [], key=lambda e: float(e.get("start", 0) or 0)):
+            a = e.get("action")
+            if a not in GESTURES or e.get("target") not in cast:
+                continue
+            if a in here or used.get(a, 0) >= GESTURE_MAX_SCENES:
+                fit = fitting_poses(sc, cast[e["target"]], [g for g in GESTURE_POOL if g not in here
+                                                             and used.get(g, 0) < GESTURE_MAX_SCENES])
+                new = min(fit, key=lambda g: (used.get(g, 0), GESTURE_POOL.index(g))) if fit else "look"
+                e["action"] = new
+                if new == "look":
+                    e["params"] = {k: v for k, v in (e.get("params") or {}).items() if k in ("target_ref", "hold")}
+                changed += 1
+                a = new
+            if a in GESTURES:
+                here.add(a)
+        for g in here:
+            used[g] = used.get(g, 0) + 1
+    return changed
 
 
 def camera_zoom_at(scene: dict, t: float) -> float:
@@ -2087,6 +2134,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
             shorts_layout(sc, st.ground_y(fmt), index=i, poses=poses, prev_pose=prev_pose,
                           text_top=getattr(st.traits, "shorts_text_top", SHORTS_TEXT_MIN_Y),
                           fixed_camera=getattr(st.traits, "fixed_camera", False))
+            if i == 0 and not getattr(st.traits, "fixed_camera", False):
+                hook_opening(sc, st.ground_y(fmt))
             first = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
             prev_pose = first.get("pose") if first else prev_pose
             second_beat(sc, poses, index=i)
@@ -2096,6 +2145,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         if fmt == "short" and not getattr(st.traits, "fixed_camera", False) \
                 and not getattr(st.traits, "canvas_continuation", False):
             follow_walks(sc)
+    if fmt == "short" and not getattr(st.traits, "canvas_continuation", False):
+        vary_gestures(scenes)
     st.finish_film(scenes, fmt)
     if fmt == "long" and not getattr(st.traits, "fixed_camera", False) \
             and not getattr(st.traits, "canvas_continuation", False):
