@@ -467,3 +467,12 @@ def test_a_room_with_the_bed_across_the_front_is_repainted():
         assert not ok and "front floor" in why
     finally:
         inspect.set_client_factory(None)
+
+
+def test_a_messy_room_is_painted_messy_and_keeps_its_floor_open():
+    from backend.painting.kit import _PEOPLE, MESSY
+    kit = get_style("CARTOON").paint_kit()
+    p = kit.prompt("bedroom", "a messy bedroom late at night", "night", "tired", True)
+    assert MESSY in p and not _PEOPLE.search(MESSY)
+    assert MESSY not in kit.prompt("bedroom", "a tidy guest bedroom", "day", "calm", True)
+    assert MESSY not in kit.prompt("park", "a messy park after the fair", "day", "calm", True)

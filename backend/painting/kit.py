@@ -46,6 +46,14 @@ STAGE = ("Framed like a set in an animated film: seen from inside, facing one si
 OUTDOOR_STAGE = ("Framed like an outdoor set in an animated film, seen from open ground with nothing overhead: the far "
                  "side of the place (trees, water, hills, buildings or open land) runs across the middle of the picture "
                  "under open sky. No walls around the viewer, no room, no ceiling, no interior.")
+# The Doom-Pile Detour 2026-12-13, judge: "the 'doom room' looks too clean and organized, failing to convey the
+# intended chaos". A place the story calls messy is painted lived-in, with the mess on the furniture and along the
+# walls; the middle of the floor stays open for the cast.
+MESSY_WORDS = re.compile(r"\b(mess(?:y)?|clutter(?:ed)?|chao(?:s|tic)|disorgani[sz]ed|doom[- ]?pile|piles?|heaps?|untidy|"
+                         r"strewn|scattered|overflowing|lazy sunday|3 ?am|late at night)\b", re.I)
+MESSY = ("It is lived-in and messy: clothes draped over the furniture, stacked papers, books, mugs and takeaway boxes "
+         "on every surface, half-open drawers and overflowing shelves, all on the furniture and along the walls while "
+         "the middle of the floor stays clear.")
 PASSAGES = frozenset({"hallway", "alley", "road", "stairwell", "elevator", "dark_corridor", "corridor", "tunnel"})
 
 _PEOPLE = re.compile(r"\b(people|persons?|crowds?|crowded|busy|bustling|packed|characters?|figures?|man|men|woman|women|kids?|child(ren)?|boy|girl|"
@@ -204,6 +212,8 @@ class PaintKit:
             features = [f for f in (scrub(x) for x in features) if f]
         if features:
             parts.append(f"It includes {', '.join(features[:6])}, standing against the walls or edges, not in the middle.")
+        if template in self.indoor and MESSY_WORDS.search(location or ""):
+            parts.append(MESSY)
         if mood and mood != "neutral":
             parts.append(f"Mood: {mood}.")
         comp = self.composition_portrait if portrait else self.composition_landscape
