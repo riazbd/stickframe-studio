@@ -151,3 +151,104 @@ def repair(scene: dict, style, fmt: str, w: int, h: int, rounds: int = 2) -> tup
         made += did
         issues = check(sc, style, fmt, w, h)
     return sc, made, issues
+
+
+# ---------------------------------------------------------------------------------------------------- the whole film
+# The visual judge looks at the finished picture of each scene just before its cut. Across 57 rejected videos
+# (2026-12-08..13), its most common complaint was "the same pose", "stiff and repetitive", "lack of visual variety"
+# (63 of 256 notes). Two end pictures look the same to it when the lead stands or sits in the same pose,
+# wherever it is and however it is framed. Such a scene gets a gesture that is still showing when the picture is taken.
+SETTLE = 0.35          # agency.judge.SETTLE: the picture is taken this long before the cut
+SAME_POSE_DEG = 5.0    # mean joint angle difference below this is the same pose (measured: 0 to 4 for repeats)
+GESTURES = ("shrug", "think", "lean_in", "react", "point", "celebrate", "wave", "slump", "talk", "step_back", "cower")
+# the gesture fits the moment: no slumping when she is relieved, no celebrating when he is scared
+LOW_GESTURES = {"slump", "cower", "step_back"}
+HIGH_GESTURES = {"celebrate", "wave"}
+DARK = {"sad", "scared", "afraid", "worried", "anxious", "angry", "shocked", "tired", "embarrassed", "nervous",
+        "exhausted"}
+SEATED_GESTURES = ("think", "lean_in", "react", "shrug", "talk", "point", "slump")
+
+
+def _look(rt, scene: dict, w: int) -> dict | None:
+    dur = float(scene.get("duration", 0) or 0)
+    if dur <= 0:
+        return None
+    fs = rt.frame(max(0.0, dur - min(SETTLE, dur / 3)))
+    people = [c for c in fs.characters if c.opacity >= 0.5]
+    if not people:
+        return None
+    lead = max(people, key=lambda c: c.scale)
+    return {"template": (scene.get("background") or {}).get("template"), "ref": lead.ref, "pose": dict(lead.pose),
+            "x": lead.x / w, "zoom": float(fs.camera[2]) * lead.scale}
+
+
+def pose_gap(a: dict | None, b: dict | None) -> float:
+    """Mean joint angle difference, in degrees, between two end pictures' lead poses (large when not comparable)."""
+    if not a or not b:
+        return 999.0
+    ks = set(a["pose"]) & set(b["pose"])
+    return sum(abs(a["pose"][k] - b["pose"][k]) for k in ks) / len(ks) if ks else 999.0
+
+
+def same_look(a: dict | None, b: dict | None) -> bool:
+    """The judge calls a pose repeated even when the place, the spot or the framing changed: in "The Doom-Pile
+    Detour" the end pictures of scenes 6, 9 and 10 had the same pose in a shop and a classroom, and the verdict
+    was "identical poses across multiple frames"."""
+    return pose_gap(a, b) < SAME_POSE_DEG
+
+
+POSE_REPEATS = 2  # one end pose at most twice in a film, and never twice in a row
+
+
+def _repeat(lk: dict | None, looks: list[dict | None]) -> int | None:
+    """The earlier scene whose end pose `lk` repeats one time too many, or None."""
+    if looks and same_look(lk, looks[-1]):
+        return len(looks) - 1
+    same = [j for j, o in enumerate(looks) if same_look(lk, o)]
+    return same[0] if len(same) >= POSE_REPEATS else None
+
+
+def vary_film(scenes: list[dict], style, fmt: str, w: int, h: int) -> tuple[list[dict], list[dict]]:
+    """(scenes, report). A scene whose end picture looks like an earlier one gets a gesture that still shows then."""
+    from ..storyboard.builder import fitting_poses
+    report: list[dict] = []
+    looks: list[dict | None] = []
+    used: dict[str, int] = {}
+    out = list(scenes)
+    for i, sc in enumerate(out):
+        try:
+            lk = _look(_runtime(sc, style, fmt, w, h), sc, w)
+        except Exception:  # noqa: BLE001 - a check that cannot run never stops a render
+            looks.append(None)
+            continue
+        twin = _repeat(lk, looks)
+        if twin is not None:
+            spec = next((c for c in sc.get("characters") or [] if c.get("ref") == lk["ref"]), None)
+            dur = float(sc.get("duration", 0) or 0)
+            if spec is not None and dur >= 1.2 and not spec.get("in_vehicle"):
+                pool = SEATED_GESTURES if spec.get("pose") == "sit" else GESTURES
+                mood = str(spec.get("expression") or "neutral")
+                if mood in DARK:
+                    pool = tuple(g for g in pool if g not in HIGH_GESTURES)
+                else:  # a slump or a cower only where the face already says something is wrong
+                    pool = tuple(g for g in pool if g not in LOW_GESTURES)
+                pool = sorted(fitting_poses(sc, spec, list(pool)), key=lambda g: used.get(g, 0))
+                for g in pool:
+                    trial = copy.deepcopy(sc)
+                    t = max(0.0, dur - min(SETTLE, dur / 3))
+                    trial.setdefault("animation_events", []).append(
+                        {"id": f"vary_{i}_{g}", "action": g, "target": lk["ref"], "start": round(max(0.0, t - 0.75), 2),
+                         "duration": 0.9, "params": {}, "intent": "auto: end picture differs from an earlier scene"})
+                    try:
+                        new = _look(_runtime(trial, style, fmt, w, h), trial, w)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if _repeat(new, looks) is None:
+                        out[i], lk = trial, new
+                        used[g] = used.get(g, 0) + 1
+                        report.append({"scene_id": sc.get("scene_id"), "like": out[twin].get("scene_id"), "gesture": g})
+                        break
+                else:
+                    report.append({"scene_id": sc.get("scene_id"), "like": out[twin].get("scene_id"), "gesture": None})
+        looks.append(lk)
+    return out, report

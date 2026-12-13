@@ -27,7 +27,7 @@ from . import encoder, frame_check, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.105"
+RENDERER_VERSION = "1.0.106"
 OPENING_SECONDS = 20.0
 
 
@@ -309,7 +309,25 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
     segments: list[Path] = []
     scene_stats = []
     scenes = tl.scenes
+    # every scene's layout is measured and repaired before its frames are drawn, then the film's end pictures are
+    # compared so no pose repeats too often (frame_check, 2026-12-13)
     frame_report: list[dict] = []
+    hooks.progress("render", 0.0, "Checking every scene's layout")
+    for idx, sc in enumerate(scenes):
+        if sc["_start"] >= end_time - 1e-6:
+            break
+        hooks.check()
+        sc, made, left = frame_check.repair(sc, style, req.fmt, spec.width, spec.height)
+        scenes[idx] = sc
+        if made or left:
+            frame_report.append({"scene_id": sc.get("scene_id"), "repaired": made,
+                                 "left": [{"code": i["code"], "message": i["message"]} for i in left]})
+    shown = [sc for sc in scenes if sc["_start"] < end_time - 1e-6]
+    varied, film_report = frame_check.vary_film(shown, style, req.fmt, spec.width, spec.height)
+    scenes[:len(varied)] = varied
+    for v in film_report:
+        frame_report.append({"scene_id": v["scene_id"], "repaired": [f"pose_varied:{v['gesture']}"] if v["gesture"] else [],
+                             "left": [] if v["gesture"] else [{"code": "same_pose", "message": f"{v['scene_id']}: ends in the same pose as {v['like']}"}]})
     for idx, sc in enumerate(scenes):
         s0 = sc["_start"]
         if s0 >= end_time - 1e-6:
@@ -319,12 +337,6 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
         nfr = f1 - f0
         if nfr <= 0:
             continue
-        # every scene's layout is measured and repaired before its frames are drawn (frame_check, 2026-12-13)
-        sc, made, left = frame_check.repair(sc, style, req.fmt, spec.width, spec.height)
-        scenes[idx] = sc
-        if made or left:
-            frame_report.append({"scene_id": sc.get("scene_id"), "repaired": made,
-                                 "left": [{"code": i["code"], "message": i["message"]} for i in left]})
         cue_sig = [c.to_dict() for c in cues if c.end > s0 and c.start < s0 + sc["duration"]] if drawer else []
         clean = {k: v for k, v in sc.items() if not k.startswith("_")}
         h = sha256_json({"scene": clean, "style": [style.info.id, style.info.version, style.variant], "w": out_w, "fps": fps, "f0": f0, "n": nfr,

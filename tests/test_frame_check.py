@@ -75,3 +75,19 @@ def test_a_clean_scene_is_left_alone():
     sc = _scene([_sitter(pose="stand", x=0.5)], [{"ref": "p", "prop_id": "book", "x": 0.6, "held_by": "a.f"}])
     out, made, left = repair(sc, get_style("CARTOON"), "short", W, H)
     assert out is sc and made == [] and left == []
+
+
+def test_a_film_of_one_pose_gets_varied_end_pictures():
+    """The Doom-Pile Detour 2026-12-13: "identical poses across multiple frames". No end pose repeats in a row, none
+    more than twice, and a happy lead never slumps or cowers."""
+    from backend.rendering.frame_check import _look, _runtime, same_look, vary_film, LOW_GESTURES
+    st = get_style("CARTOON")
+    film = [dict(_scene([_sitter(pose="stand", x=0.5, expression="happy")], [{"ref": "b", "prop_id": "box", "x": 0.75}]),
+                 scene_id=f"s{i}", duration=3.5) for i in range(8)]
+    out, report = vary_film(film, st, "short", W, H)
+    assert report and all(r["gesture"] for r in report)
+    looks = [_look(_runtime(sc, st, "short", W, H), sc, W) for sc in out]
+    assert not any(same_look(a, b) for a, b in zip(looks, looks[1:]))
+    for i, lk in enumerate(looks):
+        assert sum(same_look(lk, o) for o in looks) <= 2
+    assert not {r["gesture"] for r in report} & LOW_GESTURES
