@@ -177,7 +177,7 @@ MAX_PRODUCE_PER_DAY = 6     # good videos per day
 MAX_ATTEMPTS_PER_DAY = 48   # owner (2026-12-12): no limit of our own. Only a runaway guard: the free-model router already
                             # moves to the next free model or stops when a free quota is spent
 CAP_COUNTS_FROM = 1796992000  # VPS go-live (2026-12-11 12:26 UTC): earlier rows were PC test runs
-LIMITS_RESET_AT = 1797020216  # owner asked to reset the daily limits (2026-12-11 20:17 UTC): earlier attempts don't count
+LIMITS_RESET_AT = 1797149132  # owner: no limits, reset them (2026-12-11); window restarted 2026-12-13 08:05 UTC after 1.0.92-1.0.99 so the fixes get tried today
 MIN_SAMPLE_PER_NICHE = 12   # published videos before a niche can be judged
 
 # ---------------------------------------------------------------- long videos
