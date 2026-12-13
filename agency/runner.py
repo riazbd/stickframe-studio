@@ -212,10 +212,10 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
         db.update_video(vid, status="rejected", error="judge: " + "; ".join(verdict.get("problems") or [])[:900])
         fixes = (db.kv_get("judge_fixes", []) or []) + [f"[{niche['id']}] {x}" for x in verdict.get("fixes") or []]
         db.kv_set("judge_fixes", fixes[-10:])
-        db.log("produce", f"{vid} rejected by the visual judge ({verdict.get('score')}): {title}")
+        db.log("produce", f"{vid} rejected by the visual judge ({verdict.get('score')}): {title}; in a row now 0")
         return None
     db.log("produce", f"{vid} ready: {title} ({out.get('duration', 0):.0f}s, judge {verdict.get('verdict')} "
-                      f"{verdict.get('score', '-')})")
+                      f"{verdict.get('score', '-')}); {fmt}s passed in a row: {streak(fmt)}")
     return out
 
 
@@ -263,6 +263,24 @@ def publish_ready() -> int:
 
 
 # ---------------------------------------------------------------- reports
+def streak(fmt: str = "short") -> int:
+    """Shorts the visual judge passed in a row, newest first (the owner's goal, 2026-12-13: 10 in a row). A draft that
+    never reached the judge (a script that failed its check, a render a deploy cut off, a judge that could not run)
+    neither counts nor breaks it."""
+    n = 0
+    for v in db.rows("SELECT status, experiment FROM videos WHERE COALESCE(fmt,'short')=? ORDER BY created_at DESC LIMIT 200",
+                     (fmt,)):
+        try:
+            verdict = (json.loads(v["experiment"] or "{}").get("judge") or {}).get("verdict")
+        except (TypeError, ValueError):
+            verdict = None
+        if verdict == "pass":
+            n += 1
+        elif verdict == "fail":
+            break
+    return n
+
+
 def daily_report() -> str:
     since = time.time() - 86400
     made = db.rows("SELECT * FROM videos WHERE created_at > ?", (since,))
@@ -276,6 +294,7 @@ def daily_report() -> str:
         lines.append(f"- {v['title'][:60]} ({when})" + (f" {watch_url(v)}" if v["yt_id"] else ""))
     if dropped:
         lines.append(f"Quality filter: {dropped} drafts did not meet the bar and were discarded. Only videos that pass go out.")
+    lines.append(f"Shorts passed in a row: {streak()} (goal: 10).")
     top = []
     for v in live:
         s = strategist.latest_snapshot(v["id"])

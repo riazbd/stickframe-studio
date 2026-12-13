@@ -654,3 +654,17 @@ def test_a_cut_off_videos_leftover_studio_jobs_are_cancelled(agency):
     assert seen["get"] == ("/jobs", {"project_id": "prj_x", "state": "QUEUED,RUNNING,PAUSED"})
     assert seen["cancel"] == ["/jobs/job1/cancel", "/jobs/job2/cancel"]
     assert any("cancelled 2 leftover" in r["text"] for r in db.rows("SELECT text FROM log"))
+
+
+def test_streak_counts_judged_passes_in_a_row(agency, monkeypatch):
+    import json
+    db, _p, _s, runner = agency
+    monkeypatch.setattr(runner.youtube, "channel", lambda: (_ for _ in ()).throw(RuntimeError("offline")))
+    rows = [("v1", "rejected", {"judge": {"verdict": "fail"}}), ("v2", "ready", {"judge": {"verdict": "pass"}}),
+            ("v3", "failed", {}), ("v4", "rejected", {"judge": {"verdict": "unjudged"}}),
+            ("v5", "scheduled", {"judge": {"verdict": "pass"}})]
+    for i, (vid, status, exp) in enumerate(rows):
+        db.execute("INSERT INTO videos (id,niche,fmt,status,created_at,updated_at,attempts,experiment) VALUES (?,?,?,?,?,?,1,?)",
+                   (vid, "n", "short", status, 1000 + i, 1000 + i, json.dumps(exp)))
+    assert runner.streak() == 2
+    assert "Shorts passed in a row: 2" in runner.daily_report()
