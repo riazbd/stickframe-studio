@@ -660,6 +660,18 @@ class SceneRuntime:
         return self._wx.wind_at(t) if self._wx is not None else 0.0
 
     # ---------------------------------------------------------------- compile
+    # 2026-12-13 parking meter Short: a walk "to" a desk or a car stopped 0.08 of the frame short of its middle, so
+    # the person ended up standing inside anything wider than that. A walk to a big thing stops at its edge.
+    STAND_OFF_MARGIN = 0.035
+
+    def _stand_off(self, ref: str, t: float) -> float:
+        """Pixels from the middle of a floor-standing prop to where a person walking up to it stops (0 otherwise)."""
+        pa = self.props.get(ref)
+        if pa is None or not pa.pdef or pa.pdef.handheld or pa.attach:
+            return 0.0
+        u = self.char_unit * pa.tr.track("scale").value_at(t)
+        return pa.pdef.size[0] * 0.5 * u + self.W * self.STAND_OFF_MARGIN
+
     def _pos_of(self, ref: str, t: float, free: bool = False) -> tuple[float, float] | None:
         if ref in self.props:
             pa = self.props[ref]
@@ -780,8 +792,16 @@ class SceneRuntime:
                 else:
                     if "to" in p and self._pos_of(p["to"], t0):
                         # stop just short of a thing; a person keeps a conversational distance, never inside them
-                        gap = 0.14 if p["to"] in self.chars else 0.08
-                        x1 = self._pos_of(p["to"], t0)[0] - self.W * gap * (1 if self._pos_of(p["to"], t0)[0] > x0 else -1)
+                        tx = self._pos_of(p["to"], t0)[0]
+                        gap = self.W * (0.14 if p["to"] in self.chars else 0.08)
+                        gap = max(gap, self._stand_off(p["to"], t0))
+                        side = 1 if tx > x0 else -1
+                        lo, hi = 0.05 * self.W, 0.95 * self.W
+                        x1 = tx - gap * side
+                        if not lo <= x1 <= hi:  # no room on the near side: the far side, else stay where they are
+                            x1 = tx + gap * side
+                            if not lo <= x1 <= hi:
+                                x1 = x0
                     else:
                         x1 = float(p.get("x", 0.5)) * self.W
                 if a != "step_back":
