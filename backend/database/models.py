@@ -234,7 +234,7 @@ class AudioSegment(Base, TimestampMixin):
     sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     duration: Mapped[float | None] = mapped_column(Float, nullable=True)
     estimated_duration: Mapped[float | None] = mapped_column(Float, nullable=True)
-    source: Mapped[str] = mapped_column(String(40), default="none")  # none/gemini/kokoro/imported/synthetic-test
+    source: Mapped[str] = mapped_column(String(40), default="none")  # none/gemini/orpheus/kokoro/imported/synthetic-test
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/generated/failed/approved
     approved: Mapped[bool] = mapped_column(Boolean, default=False)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)

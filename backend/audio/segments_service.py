@@ -1,4 +1,5 @@
-"""Narration segment production: Gemini TTS, local Kokoro (quota fallback), user recordings, labeled placeholder audio."""
+"""Narration segment production: Gemini TTS, Groq Orpheus then local Kokoro (quota fallbacks), user recordings,
+labeled placeholder audio."""
 from __future__ import annotations
 
 import time
@@ -11,6 +12,7 @@ from ..database.models import AudioSegment
 from ..database.repo import get_setting, log_activity
 from ..providers.gemini_tts import GeminiTTS
 from ..providers.kokoro_tts import KokoroTTS
+from ..providers.orpheus_tts import OrpheusTTS
 from . import audio_io, narration
 
 IMPORT_EXTS = {".wav", ".mp3", ".m4a", ".aac", ".ogg", ".flac", ".opus", ".webm"}
@@ -51,11 +53,11 @@ def _store(pid: str, seg_id: str, raw: Path, source: str, voice: str | None = No
 
 
 def project_engine(pid: str) -> str:
-    """'kokoro' once a project's narration has switched to the local fallback, else 'gemini'.
-    Keeps one voice per video: a project is never narrated with a mix of Gemini and Kokoro."""
+    """'kokoro' once a project's narration has switched to the local fallback, 'orpheus' once it switched to Groq's
+    Orpheus, else 'gemini'. Keeps one voice per video: a project is never narrated with a mix of voices."""
     with session_scope() as s:
         srcs = {a.source for a in s.query(AudioSegment).filter(AudioSegment.project_id == pid)}
-    return "kokoro" if "kokoro" in srcs else "gemini"
+    return "kokoro" if "kokoro" in srcs else "orpheus" if "orpheus" in srcs else "gemini"
 
 
 def _voice(pid: str, seg: dict, voice: str | None) -> str:
@@ -83,10 +85,30 @@ def generate_kokoro(pid: str, seg_id: str, voice: str | None = None) -> dict:
     return info
 
 
+def generate_orpheus(pid: str, seg_id: str, voice: str | None = None) -> dict:
+    seg = _seg(pid, seg_id)
+    gvoice = _voice(pid, seg, voice)
+    try:
+        res = OrpheusTTS().synthesize(seg["text"], gvoice)
+    except Exception as e:
+        with session_scope() as s:
+            a = s.get(AudioSegment, seg_id)
+            a.status, a.error = "failed", str(e)[:500]
+        raise
+    raw = resolve_inside(project_dir(pid) / "audio" / "narration",
+                         f"{safe_filename(seg['key'])}_orpheus_raw_{time.strftime('%Y%m%d-%H%M%S')}.wav")
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    raw.write_bytes(res["wav"])
+    return _store(pid, seg_id, raw, "orpheus", gvoice, f"{res['model']}:{res['voice']}")
+
+
 def generate(pid: str, seg_id: str, voice: str | None = None, model: str | None = None) -> dict:
     seg = _seg(pid, seg_id)
-    if project_engine(pid) == "kokoro":
+    engine = project_engine(pid)
+    if engine == "kokoro":
         return generate_kokoro(pid, seg_id, voice)
+    if engine == "orpheus":
+        return generate_orpheus(pid, seg_id, voice)
     from ..story.projects import require
     voice = _voice(pid, seg, voice)
     model = model or (require(pid).settings or {}).get("tts_model") or get_setting("gemini_tts_model", "gemini-3.8-flash-tts")

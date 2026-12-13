@@ -33,6 +33,9 @@ DEFAULT_SETTINGS: dict = {
     "gemini_tts_model": "gemini-3.8-flash-tts",
     "gemini_tts_consent": False,
     "default_voice": None,
+    "tts_fallback_orpheus": True,  # Groq's free Orpheus voice (whole video) before Kokoro, when it fits the day's allowance
+    "orpheus_voice_female": "hannah",
+    "orpheus_voice_male": "daniel",
     "tts_fallback_kokoro": True,  # use local Kokoro (whole video) when the Gemini free daily quota is spent
     "kokoro_voice_female": "af_heart",
     "kokoro_voice_male": "am_michael",

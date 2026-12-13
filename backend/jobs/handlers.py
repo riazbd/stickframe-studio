@@ -11,7 +11,7 @@ from ..core.paths import CACHE_DIR, RENDERS_DIR, rel_to_root, render_dir, resolv
 from ..database.db import session_scope
 from ..database.models import AudioTrack, QualityReport, RenderOutput
 from ..database.repo import get_setting, log_activity
-from ..providers import kokoro_tts
+from ..providers import kokoro_tts, orpheus_tts
 from ..providers.base import QuotaExhausted, RateLimited
 from ..quality.technical import markdown_report, run_qc
 from ..rendering.pipeline import RenderRequest, render_episode, Hooks
@@ -202,7 +202,7 @@ def tts_batch(ctx, params):
             if not s["locked"] and (params.get("regenerate") or s["status"] in ("pending", "failed", "stale") or s["source"] in ("none", "synthetic-test"))]
     if params.get("segment_ids"):
         segs = [s for s in segs if s["id"] in params["segment_ids"]]
-    done, failed, stopped, fallback = [], [], None, None
+    done, failed, stopped, fallback, engine = [], [], None, None, ""
     waited = 0.0
     asked = len(segs)
     # Gemini allows 10 requests a day: ask for a Short's lines in one request when they fit, and cut the answer
@@ -248,8 +248,13 @@ def tts_batch(ctx, params):
                     waited += pause
             done.append({"segment": sg["segment_key"], "duration": info["duration"], "issues": info["issues"]})
         except QuotaExhausted as e:
-            if kokoro_tts.enabled() and kokoro_tts.status()["ready"]:
+            if segments_service.project_engine(pid) == "gemini" and orpheus_tts.fits(
+                    [x["text"] for x in workflow.list_segments(pid) if not x["locked"] and x["source"] != "imported"]):
+                fallback = f"Gemini daily quota reached; narrated with Groq Orpheus for one consistent voice. ({str(e)[:160]})"
+                engine = "orpheus"
+            elif kokoro_tts.enabled() and kokoro_tts.status()["ready"]:
                 fallback = f"Gemini daily quota reached; narrated with local Kokoro for one consistent voice. ({str(e)[:160]})"
+                engine = "kokoro"
             else:
                 stopped = str(e)
             break
@@ -259,21 +264,33 @@ def tts_batch(ctx, params):
                 stopped = str(e)
                 break
     if fallback:
-        # Narrate the WHOLE video with Kokoro, including segments Gemini already voiced, so a video never
-        # mixes two voices. Locked and user-recorded (imported) segments are left as they are.
+        # Narrate the WHOLE video with the fallback voice, including segments Gemini already voiced, so a video
+        # never mixes two voices. Locked and user-recorded (imported) segments are left as they are. Orpheus is
+        # only started when all of the video fits today's free allowance; if it still fails partway, Kokoro
+        # voices the whole video again.
         log_activity("narration", fallback, pid)
         wanted = set(params.get("segment_ids") or [])
-        segs = [x for x in workflow.list_segments(pid) if not x["locked"] and x["source"] != "imported"
-                and (not wanted or x["id"] in wanted or x["source"] == "gemini")]
-        done, failed = [], []
-        for j, x in enumerate(segs):
-            ctx.check()
-            ctx.progress("tts", j / max(1, len(segs)), f"Kokoro {x['segment_key']} ({j + 1}/{len(segs)})")
-            try:
-                info = segments_service.generate_kokoro(pid, x["id"], params.get("voice"))
-                done.append({"segment": x["segment_key"], "duration": info["duration"], "issues": info["issues"]})
-            except Exception as ke:  # noqa: BLE001
-                failed.append({"segment": x["segment_key"], "error": str(ke)[:300]})
+        while True:
+            segs = [x for x in workflow.list_segments(pid) if not x["locked"] and x["source"] != "imported"
+                    and (not wanted or x["id"] in wanted or x["source"] in ("gemini", "orpheus"))]
+            done, failed = [], []
+            gen = segments_service.generate_orpheus if engine == "orpheus" else segments_service.generate_kokoro
+            for j, x in enumerate(segs):
+                ctx.check()
+                ctx.progress("tts", j / max(1, len(segs)), f"{engine.title()} {x['segment_key']} ({j + 1}/{len(segs)})")
+                try:
+                    info = gen(pid, x["id"], params.get("voice"))
+                    done.append({"segment": x["segment_key"], "duration": info["duration"], "issues": info["issues"]})
+                except Exception as ke:  # noqa: BLE001
+                    failed.append({"segment": x["segment_key"], "error": str(ke)[:300]})
+                    if engine == "orpheus":
+                        break
+            if engine == "orpheus" and failed and kokoro_tts.enabled() and kokoro_tts.status()["ready"]:
+                fallback = f"Orpheus stopped partway ({failed[0]['error'][:160]}); narrated with local Kokoro instead."
+                log_activity("narration", fallback, pid)
+                engine = "kokoro"
+                continue
+            break
     if done:
         projects.set_stage(pid, "narration")
     msg = f"Generated {len(done)} segment(s)" + (f"; {len(failed)} failed" if failed else "") + (f"; stopped: {stopped}" if stopped else "")
