@@ -1,0 +1,229 @@
+"""Chatterbox TTS on Kaggle's free GPU - the voice after Gemini.
+
+Owner's decision (2026-12-13, "Add after Gemini"): when Gemini's free daily quota is spent, a video is narrated with
+Resemble AI's Chatterbox (MIT licence) before Groq Orpheus and the local Kokoro voice. The owner found Kokoro robotic.
+  * Chatterbox needs a GPU, so a whole video is voiced in ONE private Kaggle run (the painter's account and API):
+    about 4 minutes to install and load, then roughly real time for the speech (test 2026-12-13: 5.6 s of speech in
+    4.8 s on a T4).
+  * It reads in the channel's own voice: the newest clip of the project's Gemini voice (Puck) that the studio already
+    made is sent along as the voice to follow. With no such clip, a male voice is not attempted (Chatterbox's
+    built-in voice is a woman's) and the video goes on to Orpheus.
+  * A video is voiced whole or not at all, so it never mixes two voices; any failure hands it to Orpheus/Kokoro.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import re
+import time
+import wave
+
+import numpy as np
+
+from ..core.logging_setup import get_logger
+from ..database.repo import get_setting
+from .kokoro_tts import GEMINI_MALE, clean_text
+
+log = get_logger("chatterbox_tts")
+
+PROVIDER = "kaggle_chatterbox"
+MODEL_ID = "ResembleAI/chatterbox (Kaggle T4)"
+SLUG = "stickframe-voice"
+SR = 24000
+MAX_CHUNK = 280          # characters a generation is asked to read; longer lines are cut at sentence breaks
+MAX_PIECES = 400
+JOIN_PAUSE_S = 0.12
+POLL_S = 20
+MAX_WAIT_S = 50 * 60
+QUEUE_LIMIT_S = 15 * 60
+REF_MIN_S, REF_MAX_S = 4.0, 9.0
+REF_SR = 16000
+
+KERNEL_TEMPLATE = r'''
+import base64, json, os, subprocess, sys, time, traceback
+OUT = "/kaggle/working"
+out = {"t0": time.time()}
+PIECES = json.loads(base64.b64decode("@@PIECES_B64@@").decode())
+REF = "@@REF_B64@@"
+try:
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chatterbox-tts", "torchvision==0.21.0"],
+                       capture_output=True, text=True)
+    out["pip_s"] = round(time.time() - out["t0"], 1)
+    out["pip_tail"] = (r.stdout + r.stderr)[-400:]
+    import torchaudio as ta
+    from chatterbox.tts import ChatterboxTTS
+    t = time.time()
+    m = ChatterboxTTS.from_pretrained(device="cuda")
+    out["load_s"] = round(time.time() - t, 1)
+    prompt = None
+    if REF:
+        prompt = os.path.join(OUT, "voice_ref.wav")
+        open(prompt, "wb").write(base64.b64decode(REF))
+    secs, errs = {}, {}
+    for i, s in enumerate(PIECES):
+        name = "v%03d" % i
+        try:
+            t = time.time()
+            wav = m.generate(s, audio_prompt_path=prompt, exaggeration=0.5, cfg_weight=0.5)
+            ta.save(os.path.join(OUT, name + ".wav"), wav, m.sr)
+            secs[name] = round(time.time() - t, 1)
+        except Exception as e:
+            errs[name] = str(e)[:300]
+    if prompt:
+        os.remove(prompt)
+    out.update(secs=secs, errors=errs)
+except Exception:
+    out["fatal"] = traceback.format_exc()[-3000:]
+json.dump(out, open(os.path.join(OUT, "result.json"), "w"))
+'''
+
+
+class ChatterboxUnavailable(Exception):
+    pass
+
+
+def enabled() -> bool:
+    from ..painting import kaggle_painter as kp
+    return bool(get_setting("tts_fallback_chatterbox", True)) and kp.available()
+
+
+def pieces(text: str) -> list[str]:
+    from .orpheus_tts import chunks
+    return chunks(clean_text(text or ""), MAX_CHUNK)
+
+
+def reference_clip(gemini_voice: str | None) -> bytes | None:
+    """A few seconds of the channel's own Gemini voice, from narration the studio already made, as a 16 kHz mono
+    WAV, or None when there is none."""
+    from ..audio import audio_io
+    from ..core.paths import from_root
+    from ..database.db import session_scope
+    from ..database.models import AudioSegment
+    voice = (gemini_voice or "").strip()
+    with session_scope() as s:
+        rows = (s.query(AudioSegment.path, AudioSegment.duration)
+                .filter(AudioSegment.source == "gemini", AudioSegment.voice == voice, AudioSegment.path.isnot(None),
+                        AudioSegment.duration >= REF_MIN_S)
+                .order_by(AudioSegment.updated_at.desc()).limit(12).all())
+    for path, _dur in rows:
+        try:
+            x = audio_io.load_any(from_root(path), REF_SR)
+        except Exception:  # noqa: BLE001 - a missing or unreadable file: try the next clip
+            continue
+        nz = np.flatnonzero(np.abs(x) > 0.01)
+        if len(nz) < REF_MIN_S * REF_SR:
+            continue
+        x = x[nz[0]:nz[-1] + 1][: int(REF_MAX_S * REF_SR)]
+        if len(x) < REF_MIN_S * REF_SR:
+            continue
+        x = x / max(1e-6, float(np.max(np.abs(x)))) * 0.9
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(REF_SR)
+            w.writeframes((x * 32767).astype("<i2").tobytes())
+        return buf.getvalue()
+    return None
+
+
+def build_source(all_pieces: list[str], ref: bytes | None) -> str:
+    return (KERNEL_TEMPLATE.replace("@@PIECES_B64@@", base64.b64encode(json.dumps(all_pieces).encode()).decode())
+            .replace("@@REF_B64@@", base64.b64encode(ref).decode() if ref else ""))
+
+
+def _read(b: bytes) -> np.ndarray:
+    with wave.open(io.BytesIO(b)) as w:
+        if w.getsampwidth() != 2:
+            raise ValueError("unexpected sample width")
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+        if w.getnchannels() > 1:
+            x = x.reshape(-1, w.getnchannels()).mean(axis=1)
+        if w.getframerate() != SR:
+            n = int(round(len(x) * SR / w.getframerate()))
+            x = np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x).astype(np.float32)
+    return x
+
+
+def _wav(x: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+def narrate(lines: list[str], gemini_voice: str | None) -> dict:
+    """Voice every line in one Kaggle run. Returns {wavs: [bytes per line], model, voice, wall_s}. Raises
+    ChatterboxUnavailable unless every line came back."""
+    import fcntl
+
+    import httpx
+
+    from ..painting import kaggle_painter as kp
+    if not enabled():
+        raise ChatterboxUnavailable("Kaggle is paused or not set up.")
+    male = (gemini_voice or "").strip() in GEMINI_MALE
+    ref = reference_clip(gemini_voice)
+    if ref is None and male:
+        raise ChatterboxUnavailable(f"no clip of the {gemini_voice} voice to follow; Chatterbox's own voice is a woman's")
+    split = [pieces(t) for t in lines]
+    flat = [p for ps in split for p in ps]
+    if not flat or len(flat) > MAX_PIECES:
+        raise ChatterboxUnavailable(f"{len(flat)} pieces to read")
+    t0 = time.time()
+    with open("/tmp/stickframe-kaggle-voice.lock", "w") as lock, httpx.Client() as c:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if kp._status(c, SLUG) == "running":
+            raise ChatterboxUnavailable("an earlier voice run is still going on Kaggle")
+        try:
+            kp._push(build_source(flat, ref), c, SLUG)
+        except kp.PainterUnavailable as e:
+            raise ChatterboxUnavailable(str(e)) from e
+        time.sleep(POLL_S)
+        st, started = "queued", False
+        while time.time() - t0 < MAX_WAIT_S:
+            st = kp._status(c, SLUG)
+            if st in ("complete", "error", "cancelacknowledged", "cancelrequested"):
+                break
+            started = started or st == "running"
+            if not started and time.time() - t0 > QUEUE_LIMIT_S:
+                raise ChatterboxUnavailable(f"Kaggle had no free GPU for {QUEUE_LIMIT_S // 60} minutes")
+            time.sleep(POLL_S)
+        if st != "complete":
+            raise ChatterboxUnavailable(f"Kaggle voice run ended as '{st}' after {time.time() - t0:.0f} s")
+        user = kp._creds()[0]
+        code, data = kp._call(c, "ListKernelSessionOutput", {"userName": user, "kernelSlug": SLUG, "pageSize": 500})
+        if code >= 400:
+            raise ChatterboxUnavailable(f"Kaggle output list failed: HTTP {code}")
+        files, meta = {}, {}
+        for f in data.get("files") or []:
+            name, url = str(f.get("fileName", "")), str(f.get("url", ""))
+            if not url.startswith("https://"):
+                continue
+            if re.fullmatch(r"v\d{3}\.wav", name):
+                files[name] = c.get(url, timeout=120, follow_redirects=True).content
+            elif name == "result.json":
+                try:
+                    meta = json.loads(c.get(url, timeout=60, follow_redirects=True).content)
+                except ValueError:
+                    meta = {}
+    if meta.get("fatal"):
+        raise ChatterboxUnavailable("the Kaggle voice run failed: " + str(meta["fatal"]).strip().splitlines()[-1][:200])
+    wavs, k = [], 0
+    gap = np.zeros(int(JOIN_PAUSE_S * SR), dtype=np.float32)
+    for ps in split:
+        parts = []
+        for _ in ps:
+            b = files.get(f"v{k:03d}.wav")
+            k += 1
+            if not b:
+                raise ChatterboxUnavailable(f"piece {k - 1} came back empty ({(meta.get('errors') or {}).get(f'v{k - 1:03d}', 'no file')})")
+            parts += [_read(b), gap]
+        wavs.append(_wav(np.concatenate(parts[:-1])))
+    log.info("chatterbox voiced %d lines (%d pieces) in %.0f s", len(lines), len(flat), time.time() - t0)
+    return {"wavs": wavs, "model": MODEL_ID, "voice": f"follows {gemini_voice}" if ref else "chatterbox default",
+            "wall_s": round(time.time() - t0, 1), "load_s": meta.get("load_s"), "pip_s": meta.get("pip_s")}

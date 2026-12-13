@@ -65,6 +65,8 @@ def build_metadata(project: dict, script: dict, timeline: dict | None, narration
         credits.append("Narration voice: AI-generated with Google Gemini text-to-speech.")
     if "kokoro" in narration_sources:
         credits.append("Narration voice: AI-generated locally with Kokoro-82M text-to-speech (Apache License 2.0).")
+    if "chatterbox" in narration_sources:
+        credits.append("Narration voice: AI-generated with Resemble AI Chatterbox text-to-speech (MIT License).")
     if "orpheus" in narration_sources:
         credits.append("Narration voice: AI-generated with Canopy Labs Orpheus text-to-speech, served by Groq.")
     if "imported" in narration_sources:
@@ -77,7 +79,7 @@ def build_metadata(project: dict, script: dict, timeline: dict | None, narration
     if short:
         hashtags = ["#shorts"] + hashtags
     disclosure = {
-        "synthetic_voice": bool({"gemini", "kokoro", "orpheus"} & set(narration_sources)),
+        "synthetic_voice": bool({"gemini", "kokoro", "orpheus", "chatterbox"} & set(narration_sources)),
         "youtube_altered_or_synthetic": False,
         "note": ("Animated, clearly non-realistic content. YouTube's 'altered or synthetic content' label targets realistic "
                  "depictions; review it yourself in YouTube Studio. The narration voice is AI-generated and credited in the description."),

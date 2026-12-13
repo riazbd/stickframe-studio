@@ -248,11 +248,11 @@ def _call(client: httpx.Client, name: str, body: dict, timeout: float = 60) -> t
     return r.status_code, data if isinstance(data, dict) else {}
 
 
-def _push(src: str, client: httpx.Client) -> None:
+def _push(src: str, client: httpx.Client, slug: str = KERNEL_SLUG) -> None:
     # 2026-12-13: from 01:18 UTC every run that asked for machineShape "NvidiaTeslaT4" (one T4) sat queued for ever,
     # while the same run with no machineShape started at once on Kaggle's default GPU (2x T4). Ask for a GPU only.
     user = _creds()[0]
-    body = {"slug": f"{user}/{KERNEL_SLUG}", "newTitle": KERNEL_SLUG, "text": src, "language": "python",
+    body = {"slug": f"{user}/{slug}", "newTitle": slug, "text": src, "language": "python",
             "kernelType": "script", "isPrivate": True, "enableGpu": True, "enableTpu": False, "enableInternet": True,
             "datasetDataSources": [], "competitionDataSources": [], "kernelDataSources": [], "modelDataSources": [],
             "categoryIds": [], "kernelExecutionType": "SAVE_AND_RUN_ALL",
@@ -280,9 +280,9 @@ def _norm_status(raw) -> str:
     return s or "queued"
 
 
-def _status(client: httpx.Client) -> str:
+def _status(client: httpx.Client, slug: str = KERNEL_SLUG) -> str:
     user = _creds()[0]
-    code, data = _call(client, "GetKernelSessionStatus", {"userName": user, "kernelSlug": KERNEL_SLUG}, 30)
+    code, data = _call(client, "GetKernelSessionStatus", {"userName": user, "kernelSlug": slug}, 30)
     if code >= 400:
         return "unknown"
     return _norm_status(data.get("status"))

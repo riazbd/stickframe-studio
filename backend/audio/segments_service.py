@@ -57,7 +57,10 @@ def project_engine(pid: str) -> str:
     Orpheus, else 'gemini'. Keeps one voice per video: a project is never narrated with a mix of voices."""
     with session_scope() as s:
         srcs = {a.source for a in s.query(AudioSegment).filter(AudioSegment.project_id == pid)}
-    return "kokoro" if "kokoro" in srcs else "orpheus" if "orpheus" in srcs else "gemini"
+    for engine in ("kokoro", "orpheus", "chatterbox"):
+        if engine in srcs:
+            return engine
+    return "gemini"
 
 
 def _voice(pid: str, seg: dict, voice: str | None) -> str:
@@ -102,9 +105,30 @@ def generate_orpheus(pid: str, seg_id: str, voice: str | None = None) -> dict:
     return _store(pid, seg_id, raw, "orpheus", gvoice, f"{res['model']}:{res['voice']}")
 
 
+def generate_chatterbox(pid: str, seg_ids: list[str], voice: str | None = None) -> list[dict]:
+    """Voice these segments with Chatterbox in one Kaggle run. All or nothing: raises before storing anything when a
+    line did not come back, so a video never mixes two voices."""
+    from ..providers import chatterbox_tts
+    segs = [_seg(pid, i) for i in seg_ids]
+    gvoice = _voice(pid, segs[0], voice) if segs else (voice or "Puck")
+    res = chatterbox_tts.narrate([x["text"] for x in segs], gvoice)
+    out = []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for sid, x, wav in zip(seg_ids, segs, res["wavs"]):
+        raw = resolve_inside(project_dir(pid) / "audio" / "narration", f"{safe_filename(x['key'])}_chatterbox_raw_{stamp}.wav")
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        raw.write_bytes(wav)
+        out.append(_store(pid, sid, raw, "chatterbox", _voice(pid, x, voice), f"{res['model']}:{res['voice']}"))
+    log_activity("narration", f"Chatterbox voiced {len(out)} segment(s) on Kaggle in {res['wall_s']:.0f}s "
+                              f"(install {res.get('pip_s')}s, load {res.get('load_s')}s; {res['voice']})", pid)
+    return out
+
+
 def generate(pid: str, seg_id: str, voice: str | None = None, model: str | None = None) -> dict:
     seg = _seg(pid, seg_id)
     engine = project_engine(pid)
+    if engine == "chatterbox":
+        return generate_chatterbox(pid, [seg_id], voice)[0]
     if engine == "kokoro":
         return generate_kokoro(pid, seg_id, voice)
     if engine == "orpheus":
