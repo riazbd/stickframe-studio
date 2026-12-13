@@ -36,20 +36,14 @@ docker run --rm --cpus 1 -m 1200m -u 0 -v $D/build:/src -w /src -e PYTHONDONTWRI
     python -m pytest tests -m "not slow and not live" -q -p no:cacheprovider \
     || { echo "TESTS FAILED - production untouched"; exit 1; }
 
-# A swap restarts the server and kills a running agency tick (its video is lost). Ask ticks not to start a video
-# (agency.hold), then wait up to 150 min for a running one to finish (a 10-minute long video takes 1.5-2 h since
-# long scripts are written chapter by chapter; at 25 min the swap killed one). A lock older than 5 h is stale.
+# A swap restarts the server and cuts off a running agency tick. 2026-12-13, owner: "Why waiting on building this
+# software?" Deploys used to wait up to 150 min for a running video, which held every fix back behind it. Now a fix
+# goes out at once: a cut-off video does not use the day's attempts and the startup tick makes a new one.
 HOLD=$D/work/data/agency.hold
 LOCKF=$D/work/data/agency.lock
 touch "$HOLD"
 trap 'rm -f "$HOLD"' EXIT
-for i in $(seq 1 900); do
-    [ -e "$LOCKF" ] || break
-    [ -n "$(find "$LOCKF" -mmin +300 2>/dev/null)" ] && break
-    [ "$i" = 1 ] && echo "-- waiting for the running agency tick to finish"
-    sleep 10
-done
-[ -e "$LOCKF" ] && echo "-- tick still running after 150 min: swapping anyway"
+[ -e "$LOCKF" ] && echo "-- a video was being made: it is cut off and made again after the swap"
 
 echo "-- swap"
 docker tag stickframe:latest stickframe:previous 2>/dev/null || true
