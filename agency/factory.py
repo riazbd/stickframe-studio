@@ -39,7 +39,11 @@ class FactoryError(RuntimeError):
 _STAGE = re.compile(r"\b(appears?|appearing|flash(es)?|zooms?( in| out)?|pans? (to|across|over|up|down)|cuts? to|"
                     r"fades? (in|out|to)|dissolves?( to| into)?|on[- ]screen|in bold|text overlay|title card|"
                     r"thought bubble|speech bubble|(screen|graphic|caption|banner|badge|icon|overlay|animation|image) "
-                    r"(shows|reads|says|pops|lights|displays))\b", re.I)
+                    r"(shows|reads|says|pops|lights|displays)|"
+                    # Swing Set Short 2026-12-13: a rewritten line read "In the cut it shrinks to a keychain, a quick
+                    # visual metaphor" and was spoken aloud
+                    r"in the (cut|shot|edit|next shot)|visual metaphor|metaphor for|close[- ]up|montage|b[- ]roll|"
+                    r"voice[- ]?over|smash cut|jump cut|(camera|shot) (shows|cuts|pulls|pushes|holds|lingers|follows))\b", re.I)
 
 
 def is_stage(text: str) -> bool:

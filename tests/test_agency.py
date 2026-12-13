@@ -547,3 +547,11 @@ def test_videos_the_owner_took_off_the_schedule_dont_use_up_attempts(agency):
     db.execute("INSERT INTO videos (id,niche,status,error,created_at) VALUES (?,?,?,?,?)",
                ("r1", "money", "rejected", "judge: weak hook", t))
     assert runner.attempts_today()["n"] == 1
+
+
+def test_editing_talk_counts_as_a_stage_line():
+    from agency.factory import is_stage
+    assert is_stage("In the cut it shrinks to a keychain, a quick visual metaphor.")
+    assert is_stage("The camera lingers on the empty swing.")
+    assert not is_stage("The frame leans, crooked and unsafe.")
+    assert not is_stage("You cut the rope and walk away.")

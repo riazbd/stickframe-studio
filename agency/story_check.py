@@ -100,7 +100,8 @@ Their suggestions: {fixes}
 
 Fix the problems by rewriting only the lines that cause them (at most {n} lines). Keep every other line as it is,
 keep the same story, characters and ending, and keep each new line about as long as the old one. Each new line is
-something the narrator SAYS out loud in plain words, never a description of what is on screen. Use only real facts
+something the narrator SAYS out loud in plain words, never a description of what is on screen, and never
+mentions cameras, cuts, shots, edits or the word metaphor. Use only real facts
 and believable everyday prices.
 
 LINES:
