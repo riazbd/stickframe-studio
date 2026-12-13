@@ -56,6 +56,7 @@ REPAIR_INSTRUCTION = ("This line describes what is on screen instead of being sa
                       "(appears, shows, bubble, badge, icon, banner, cut to, zoom, in bold, on screen).")
 
 
+NARRATED = ("orpheus", "chatterbox", "kokoro", "gemini", "imported")  # sources of a real narration line
 STRICT_REPAIR = (" Your last answer still described the picture. Write what a storyteller says aloud, for example "
                  "'You check the price twice.' instead of 'A price tag appears.'")
 
@@ -312,7 +313,8 @@ class Factory:
 
         self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 if fmt == "long" else 3600)
         segs = self.get(f"/projects/{pid}/segments")
-        bad = [s["id"] for s in segs if s["source"] not in ("gemini", "kokoro", "imported")]
+        # 2026-12-13: Orpheus became the first voice and the Short it narrated was failed here as "missing"
+        bad = [s["id"] for s in segs if s["source"] not in NARRATED]
         if bad:
             raise FactoryError(f"narration missing for {bad}")
 

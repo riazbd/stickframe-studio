@@ -84,3 +84,9 @@ def test_the_voice_to_follow_is_asked_of_orpheus_once_and_kept(client, monkeypat
     a = chatterbox_tts.reference_clip("Fenrir")
     b = chatterbox_tts.reference_clip("Fenrir")
     assert a and a == b and calls["n"] == 1
+
+
+def test_the_agency_accepts_every_voice_the_studio_narrates_with():
+    """2026-12-13: the first Short narrated by Orpheus was failed as 'narration missing'."""
+    from agency.factory import NARRATED
+    assert {"orpheus", "chatterbox", "kokoro"} <= set(NARRATED) and "synthetic-test" not in NARRATED
