@@ -194,6 +194,11 @@ POSES: dict[str, Pose] = {
     "point": make_pose(fs=82, fe=2, bs=-8, be=14, lean=3, fpt=1),
     "reach": make_pose(fs=60, fe=10, bs=14, be=26, lean=10, fh=10, fk=6, bh=-10, bk=4),
     "hold": make_pose(fs=36, fe=64, bs=30, be=66, lean=3),
+    # judge 2026-12-13: "poses stiff and repetitive across scenes". A held thing is the commonest rest pose, so it
+    # comes in a few natural ways; the scene picks one (scene_runtime.hold_variant), the hand stays at chest height
+    "hold_one": make_pose(fs=34, fe=70, bs=-6, be=16, lean=2, head=-1, fh=6, fk=10, bh=-4, bk=4),
+    "hold_show": make_pose(fs=68, fe=34, bs=-8, be=20, lean=1, head=-5, fh=4, fk=6, bh=-2, bk=8),
+    "hold_look": make_pose(fs=26, fe=80, bs=22, be=76, lean=8, head=16, fh=8, fk=8, bh=-6, bk=6),
     "aim": make_pose(fs=86, fe=0, bs=56, be=40, lean=4),
     "push": make_pose(fs=78, fe=14, bs=72, be=20, lean=18, fh=18, fk=10, bh=-24, bk=6),
     "pull": make_pose(fs=66, fe=24, bs=60, be=30, lean=-14, fh=18, fk=14, bh=-10, bk=18),

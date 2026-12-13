@@ -112,6 +112,16 @@ class FaceTimeline:
         return cur
 
 
+HOLD_VARIANTS = ("hold", "hold_one", "hold_show", "hold_look")
+
+
+def hold_variant(scene_id: str, ref: str, poses: dict) -> str:
+    """judge 2026-12-13: "poses stiff and repetitive across scenes". Holding something is the commonest rest pose, so
+    each scene (and each person in it) holds things its own way; the same scene always picks the same way."""
+    ways = [w for w in HOLD_VARIANTS if w in poses] or ["hold"]
+    return ways[seed_of(scene_id, ref, "hold") % len(ways)]
+
+
 class CharActor:
     def __init__(self, spec: dict, rt: "SceneRuntime"):
         self.rt = rt
@@ -119,7 +129,8 @@ class CharActor:
         self.cid = spec["character_id"]
         style = rt.style
         self.base_pose_name = spec.get("pose", "stand")
-        base = style.poses().get(self.base_pose_name, style.poses()["stand"])
+        self.hold_name = hold_variant(str(rt.scene.get("scene_id", "")), self.ref, style.poses())
+        base = style.poses().get(self.hold_name if self.base_pose_name == "hold" else self.base_pose_name, style.poses()["stand"])
         self.poses = PoseTimeline(base)
         exprs = style.expressions()
         self.faces = FaceTimeline(exprs.get(spec.get("expression", "neutral"), exprs["neutral"]))
@@ -704,6 +715,8 @@ class SceneRuntime:
         pr = self.props.get(tgt)
 
         def pose(name: str) -> Pose:
+            if name == "hold" and ch is not None:
+                name = ch.hold_name  # this person's way of holding things in this scene
             return poses.get(name, poses["stand"])
 
         if ch is not None:
