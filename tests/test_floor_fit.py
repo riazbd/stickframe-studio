@@ -121,3 +121,11 @@ def test_a_person_too_far_behind_furniture_moves_sideways_to_open_floor():
 def test_a_bad_floor_profile_is_ignored():
     sc = {"background": {"painting": {"floor_top": [2.0] * 36}}, "characters": [{"ref": "a", "x": 0.5}]}
     assert fit_scene(sc, 0.70, 0.46, 0.5)[0] is sc
+
+
+def test_landmarks_a_scene_names_go_into_the_painting():
+    from backend.painting.scene_fit import landmark_words
+    sc = [{"summary": "The heavy metal door of the silo rattles", "background": {"location": "the dark farmyard"}},
+          {"summary": "The cabin plunges into darkness as well", "background": {"location": "a road"}},
+          {"summary": "He waits at the bus stop", "background": {"location": "a bus stop"}}]
+    assert landmark_words(sc) == ["silo"]

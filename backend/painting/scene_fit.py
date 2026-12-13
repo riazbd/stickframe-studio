@@ -13,6 +13,7 @@ Three jobs, all style-agnostic:
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -77,6 +78,29 @@ def static_set_pieces(scene: dict) -> list[dict]:
 def hidden_prop_refs(scene: dict) -> set[str]:
     """Refs the compositor skips when the scene's background is painted."""
     return {p["ref"] for p in static_set_pieces(scene)}
+
+
+# Big things a story happens at, that no prop can stand in for. Farm-silo Short 2026-12-12: the plot was a knock on a
+# grain silo, the painting of "the dark farmyard" had none, and the model drew the silo as a rocket.
+LANDMARKS = re.compile(
+    r"\b(grain silo|silo|barn|lighthouse|water tower|windmill|clock tower|bell tower|tower|bridge|pier|dock|jetty|"
+    r"tent|campfire|fountain|statue|gazebo|wishing well|shed|greenhouse|bus stop|gas pump|petrol pump|mailbox|gate|"
+    r"playground|tire swing|swing set|ferris wheel|church|chapel|log cabin|porch|treehouse|scarecrow|tractor|"
+    r"mile marker|billboard|phone booth|vending machine|elevator|escalator|staircase|fireplace|hearth|"
+    r"checkout counter|reception desk|bar counter|stage)\b", re.I)
+
+
+def landmark_words(scenes: list[dict]) -> list[str]:
+    """Landmarks the scenes' plans name (summary, main action), for the painter to draw into the place."""
+    seen: list[str] = []
+    for sc in scenes:
+        text = " ".join(str(sc.get(k) or "") for k in ("summary", "main_action"))
+        loc = str((sc.get("background") or {}).get("location") or "").lower()
+        for m in LANDMARKS.finditer(text):
+            w = m.group(1).lower()
+            if w not in loc and w not in seen and not any(w in x for x in seen):
+                seen.append(w)
+    return seen
 
 
 def set_piece_words(scenes: list[dict]) -> list[str]:

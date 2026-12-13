@@ -133,7 +133,7 @@ def plan(pid: str, scenes: list[dict], style_id: str) -> list[dict]:
                                   "mood": bg.get("mood", "neutral"), "scene_ids": [], "features": [],
                                   "painting": have.get(k)})
         g["scene_ids"].append(sc.get("scene_id"))
-        for w in scene_fit.set_piece_words([sc]):
+        for w in scene_fit.landmark_words([sc]) + scene_fit.set_piece_words([sc]):
             if w not in g["features"]:
                 g["features"].append(w)
     return sorted(groups.values(), key=lambda g: (g["view"], g["key"]))
