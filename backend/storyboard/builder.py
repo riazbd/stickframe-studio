@@ -620,7 +620,7 @@ def expression_beats(scenes: list[dict], narration: dict[str, str], known: set[s
 
 
 WALL_PROPS = {"window", "clock", "calendar"}
-WALL_BOARDS = {"chart", "map"}  # bottom-anchored: hung so their bottom edge sits at waist height  # centre-anchored; the mirror stands on the floor
+WALL_BOARDS = {"chart", "map", "elevator_panel"}  # bottom-anchored: hung so their bottom edge sits at waist height  # centre-anchored; the mirror stands on the floor
 WALL_LIFT = 0.26  # a wall prop's centre sits this far above the ground line: at head height
 
 
@@ -925,6 +925,7 @@ def cap_repeated_props(scenes: list[dict], narration: dict[str, str] | None) -> 
     return notes
 
 
+LIE_POSES = {"lie", "lying", "sleep", "fall", "faint"}  # a person lying down holds nothing new
 FLOOR_OK = {"ball", "backpack", "suitcase", "briefcase", "shopping_bag", "toolbox", "dumbbell", "gift", "box", "guitar"}
 
 
@@ -987,6 +988,12 @@ def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
                 {str((e.get("params") or {}).get(k) or "") for e in evs if e.get("action") in FLOOR_MOVES - {"reach"}
                  for k in ("prop", "at", "object", "target_ref")}
         cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True) and not c.get("in_vehicle")]
+        # Three-Trip Short 2026-12-13: "she pulls it out, sighs, taps the screen" slid her phone along the floor by her
+        # feet. A hand-sized thing that is only slid about (no pick-up, kick or throw) is being carried: it goes in a hand.
+        carried = {str(e.get("target") or "") for e in evs if e.get("action") == "prop_move"} - \
+                  {str(e.get("target") or "") for e in evs if e.get("action") in _PROP_MOVES - {"prop_move", "reach"}} - \
+                  {str((e.get("params") or {}).get(k) or "") for e in evs if e.get("action") in FLOOR_MOVES - {"reach", "walk_to", "run_to"}
+                   for k in ("prop", "at", "object", "target_ref")}
         gone = set()
         for q in props:
             pd = PROPS.get(q.get("prop_id"))
@@ -1008,18 +1015,24 @@ def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
                         sc["animation_events"] = evs = [e for e in evs if not _moves_prop(e, ref)]
                         notes.append(f"{sc.get('scene_id')}: {q['prop_id']} into {holder}")
                 continue
+            ref = q.get("ref")
+            is_carried = ref in carried and pd is not None and pd.handheld and max(pd.size) <= 32
             if pd is None or not pd.handheld or max(pd.size) > 32 or q.get("held_by") or q.get("y") is not None \
-                    or q.get("layer", "main") != "main" or q.get("prop_id") in FLOOR_OK or q.get("ref") in moved:
+                    or q.get("layer", "main") != "main" or (q.get("prop_id") in FLOOR_OK and not is_carried) \
+                    or (ref in moved and not is_carried):
                 continue
-            if str(q.get("ref", "")).startswith("named_"):
+            if str(ref or "").startswith("named_") and not is_carried:
                 continue  # the line names it: it is shown even when no hand is free (show_named_props placed it)
             busy = {str(p.get("held_by") or "").split(".")[0] for p in props if p.get("held_by")}
             free = next((c for c in cast if c.get("ref") not in busy and _hands_free(c)), None)
+            if free is None and is_carried:  # a pointing or shrugging lead puts the gesture down to hold it
+                free = next((c for c in cast if c.get("ref") not in busy and c.get("pose") not in LIE_POSES), None)
             if free is not None:
                 q.update(held_by=f"{free['ref']}.f", x=float(free.get("x", 0.5)),
                          scale=min(float(q.get("scale", 1.0) or 1.0), NAMED_HELD_SCALE))
-                sc["animation_events"] = evs = [e for e in evs if not (e.get("action") == "reach" and _moves_prop(e, q.get("ref")))]
-                if free.get("pose") in ("stand", "idle"):
+                sc["animation_events"] = evs = [e for e in evs if not (e.get("action") in ("reach", "prop_move")
+                                                                       and _moves_prop(e, ref))]
+                if free.get("pose") in ("stand", "idle") or not _hands_free(free):
                     free["pose"] = "hold"
                 notes.append(f"{sc.get('scene_id')}: {q['prop_id']} into {free['ref']}'s hand")
             else:

@@ -212,3 +212,33 @@ def test_a_thing_named_after_a_place_is_not_that_place():
     assert narration_place("Forgotten headphones. A single sock. The library book from March.", T) is None
     assert narration_place("You grab your office badge and run.", T) is None
     assert narration_place("You walk into the office.", T)[0] == "office"
+
+
+def test_a_phone_slid_along_the_floor_goes_in_her_hand():
+    from backend.storyboard.builder import no_litter
+    sc = {"scene_id": "s15", "characters": [{"ref": "a", "character_id": "juno", "pose": "point", "x": 0.4}],
+          "props": [{"ref": "p1", "prop_id": "phone", "x": 0.64}],
+          "animation_events": [{"target": "a", "action": "reach"}, {"target": "p1", "action": "prop_move"},
+                               {"target": "a", "action": "look"}]}
+    no_litter([sc], 0.8)
+    q = sc["props"][0]
+    assert q["held_by"] == "a.f" and sc["characters"][0]["pose"] == "hold"
+    assert not any(e["action"] == "prop_move" for e in sc["animation_events"])
+
+
+def test_a_kicked_ball_stays_on_the_floor():
+    from backend.storyboard.builder import no_litter
+    sc = {"scene_id": "s1", "characters": [{"ref": "a", "character_id": "juno", "pose": "stand", "x": 0.4}],
+          "props": [{"ref": "p1", "prop_id": "ball", "x": 0.64}],
+          "animation_events": [{"target": "a", "action": "kick", "params": {"target_ref": "p1"}},
+                               {"target": "p1", "action": "prop_move"}]}
+    no_litter([sc], 0.8)
+    assert not sc["props"][0].get("held_by")
+
+
+def test_an_elevator_panel_hangs_on_the_wall():
+    from backend.storyboard.builder import hang_wall_props
+    sc = {"props": [{"ref": "p1", "prop_id": "elevator_panel", "x": 0.6}]}
+    hang_wall_props([sc], 0.8)
+    q = sc["props"][0]
+    assert q["y"] < 0.8 - 0.1 and q["layer"] == "background"
