@@ -103,6 +103,9 @@ def pick_fresh(cands: list[dict], recent: list[str]) -> dict:
     return cands[0]
 
 
+STORYBOARD_TRIES = 2
+
+
 def settle_place(notes: str, idea: dict) -> str:
     """Sunk Cost Movie Ticket 2026-12-13: the plan's place was "a library" and the chosen idea was about a movie
     ticket, so the script mixed reference shelves with a projector and credits and failed the story check twice
@@ -225,6 +228,23 @@ class Factory:
         self.post(f"/jobs/{jid}/cancel")
         raise FactoryError(f"{label} timed out")
 
+    def _storyboard(self, pid: str, fmt: str, log) -> None:
+        # The rule-based storyboard is no fallback for the channel: of 19 videos sent to it, 14 were rejected (the
+        # judge gave 2.3 to 4.9), 3 failed, one was published, and each still spent paintings and free voice (2026-12-13:
+        # a laundromat story drawn in an office and a classroom). The AI is asked twice; then the video stops here,
+        # before anything is painted or narrated.
+        for sb_try in range(STORYBOARD_TRIES):
+            try:
+                self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "ai"}), "storyboard", 2700 if fmt == "long" else 900)
+                break
+            except FactoryError as e:
+                why = " ".join(str(e).split())[:400]
+                if sb_try + 1 >= STORYBOARD_TRIES:
+                    raise FactoryError(f"AI storyboard failed {STORYBOARD_TRIES} times ({why}); stopped before painting")
+                log(f"AI storyboard failed ({why}); asking again")
+        sb = self.get(f"/projects/{pid}/storyboard")["latest"]
+        self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
+
     def _paint(self, pid: str, log) -> None:
         """Paint the project's places (GPU painters, budget-guarded). Never blocks a video: without paintings the
         style's hand-built backgrounds render as before."""
@@ -343,15 +363,7 @@ class Factory:
         self.post(f"/projects/{pid}/script/{sc['id']}/approve")
         log(f"script: {script_words(sc['doc'])} words")
 
-        try:
-            self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "ai"}), "storyboard", 2700 if fmt == "long" else 900)
-            sb = self.get(f"/projects/{pid}/storyboard")["latest"]
-            self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
-        except FactoryError as e:
-            log(f"AI storyboard failed ({' '.join(str(e).split())[:400]}); using the rule-based storyboard")
-            self.wait(self.post(f"/projects/{pid}/storyboard/generate", {"method": "rule"}), "storyboard", 2700 if fmt == "long" else 900)
-            sb = self.get(f"/projects/{pid}/storyboard")["latest"]
-            self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
+        self._storyboard(pid, fmt, log)
 
         self._paint(pid, log)
 

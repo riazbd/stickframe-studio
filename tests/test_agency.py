@@ -593,3 +593,35 @@ def test_nothing_of_an_uploaded_video_stays_and_cut_off_failures_are_swept(agenc
         assert not (work / "projects" / pid / "paintings").exists() and not (work / "renders" / pid).exists(), pid
     assert (work / "projects" / "prj_new" / "paintings" / "p.png").exists()  # failed today: kept a day for checks
     assert (work / "projects" / "prj_mine" / "paintings" / "p.png").exists()  # not the agency's: never touched
+
+
+def test_a_failed_ai_storyboard_is_asked_again_and_never_falls_back_to_the_rule_one():
+    # 2026-12-13: the rule-based fallback drew a laundromat story in an office and a classroom (judge 3.72)
+    from agency.factory import Factory, FactoryError
+
+    class Fake(Factory):
+        def __init__(self, fails):
+            self.fails, self.posted = fails, []
+
+        def post(self, path, body=None):
+            self.posted.append((path, (body or {}).get("method")))
+            return {"id": "job"}
+
+        def wait(self, job, label, limit_s=3600):
+            if self.fails:
+                self.fails -= 1
+                raise FactoryError("storyboard FAILED: missing segments")
+            return {"result": {}}
+
+        def get(self, path, **kw):
+            return {"latest": {"id": "sb1"}}
+
+    logs = []
+    f = Fake(1)
+    f._storyboard("prj_x", "short", logs.append)
+    assert [m for _, m in f.posted if m] == ["ai", "ai"] and "asking again" in logs[0]
+    assert f.posted[-1][0].endswith("/storyboard/sb1/approve")
+    f = Fake(2)
+    with pytest.raises(FactoryError, match="before painting"):
+        f._storyboard("prj_x", "short", logs.append)
+    assert "rule" not in [m for _, m in f.posted] and not any("approve" in p for p, _ in f.posted)
