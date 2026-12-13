@@ -1991,6 +1991,60 @@ def camera_zoom_at(scene: dict, t: float) -> float:
     return 1.03 if mv == "shake" else 1.0
 
 
+# Tip Short 2026-12-13: "Next Friday, the place is packed" over an empty restaurant (the painter is told never to paint
+# people, since painted people can't move). A public place the lines call full gets a few people of its own, further
+# back than the cast, in that scene and the following scenes at the same place, until a line empties it.
+CROWD = re.compile(r"\b(packed|crowded|crowds?|bustling|full house|queues?|lines? (?:of people|out the door)|diners|"
+                   r"customers|shoppers|commuters|passengers|regulars|fans|spectators|the (?:whole )?room (?:turns|looks))\b", re.I)
+EMPTIED = re.compile(r"\b(empty|deserted|quiet(?:ly)? (?:room|street|place)|alone|nobody|no one|closing time|closed)\b", re.I)
+PRIVATE_PLACE = re.compile(r"\b(home|house|bedroom|bathroom|apartment|flat|living room|nursery|garage|attic|basement)\b", re.I)
+CROWD_SLOTS = (0.12, 0.88, 0.27, 0.73)
+CROWD_DEPTHS = (0.62, 0.55)
+CROWD_POSES = ("talk", "stand", "hold")
+CROWD_MAX_CAST = 2
+
+
+def _place_word(sc: dict) -> str:
+    bg = sc.get("background") or {}
+    words = re.findall(r"[a-z]+", str(bg.get("location") or bg.get("template") or "").lower())
+    return words[0] if words else ""
+
+
+def populate_places(scenes: list[dict], narration: dict[str, str] | None) -> list[str]:
+    narration = narration or {}
+    notes, busy = [], set()
+    for sc in scenes:
+        text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        place = _place_word(sc)
+        loc = str((sc.get("background") or {}).get("location") or "")
+        if EMPTIED.search(text):
+            busy.discard(place)
+        if CROWD.search(text) and place and not PRIVATE_PLACE.search(loc):
+            busy.add(place)
+        if place not in busy:
+            continue
+        cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
+        if not cast or len(cast) > CROWD_MAX_CAST or any(c.get("in_vehicle") for c in cast) \
+                or any(str(c.get("ref", "")).startswith("crowd_") for c in sc.get("characters", []) or []):
+            continue
+        taken = [float(c.get("x", 0.5)) for c in cast]
+        n = 0
+        for x in CROWD_SLOTS:
+            if n == 2:
+                break
+            if min(abs(x - t) for t in taken) < 0.2:
+                continue
+            sc["characters"].append({"ref": f"crowd_{n + 1}", "character_id": f"crowd_{n + 1}", "x": x, "y": None,
+                                     "scale": 1.0, "depth": CROWD_DEPTHS[n], "facing": "right" if x < 0.5 else "left",
+                                     "pose": CROWD_POSES[(len(notes) + n) % len(CROWD_POSES)], "expression": "neutral",
+                                     "visible": True, "layer": 0, "talking": False, "predrawn": False, "wears": "",
+                                     "in_vehicle": None})
+            taken.append(x)
+            n += 1
+        if n:
+            notes.append(f"{sc.get('scene_id')}: {n} people at the {place}")
+    return notes
+
 def follow_walks(scene: dict) -> None:
     """2026-12-13 parking meter Short: a close shot framed where the woman stood when the scene began, after she had
     walked across the shop, so she was cut in half at the frame edge. Every closer shot is checked against where the
@@ -2218,6 +2272,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
             follow_walks(sc)
     if fmt == "short" and not getattr(st.traits, "canvas_continuation", False):
         vary_gestures(scenes)
+    if not getattr(st.traits, "canvas_continuation", False) and (poses is None or "talk" in poses):
+        populate_places(scenes, narration)  # after spacing and seating: the crowd stands clear of the cast
     st.finish_film(scenes, fmt)
     if fmt == "long" and not getattr(st.traits, "fixed_camera", False) \
             and not getattr(st.traits, "canvas_continuation", False):

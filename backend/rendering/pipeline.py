@@ -28,7 +28,7 @@ from . import encoder, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.87"
+RENDERER_VERSION = "1.0.88"
 OPENING_SECONDS = 20.0
 
 

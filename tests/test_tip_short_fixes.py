@@ -58,3 +58,19 @@ def test_a_walk_stops_short_of_someone_standing_there():
                 [{"action": "walk_to", "target": "a", "start": 0.5, "params": {"x": 0.6}}])
     staging.space_people(sc)
     assert abs(sc["animation_events"][0]["params"]["x"] - (0.7 - staging.PEOPLE_GAP)) < 1e-6
+
+
+def test_a_packed_restaurant_gets_people_and_a_home_does_not():
+    from backend.storyboard.builder import populate_places
+    def sc(i, loc, n=1):
+        return {"scene_id": f"s{i}", "narration_segment_ids": [f"g{i}"], "background": {"location": loc},
+                "characters": [{"ref": f"a{k}", "x": 0.4 + 0.2 * k, "visible": True} for k in range(n)]}
+    scenes = [sc(0, "restaurant dining area"), sc(1, "restaurant booth"), sc(2, "street"), sc(3, "restaurant booth"),
+              sc(4, "restaurant booth", 3), sc(5, "home kitchen")]
+    narr = {"g0": "Next Friday, the place is packed.", "g1": "You sit.", "g2": "Outside.", "g3": "Back in.",
+            "g4": "Friends.", "g5": "A packed kitchen at home."}
+    populate_places(scenes, narr)
+    crowd = [sum(c["ref"].startswith("crowd_") for c in s["characters"]) for s in scenes]
+    assert crowd == [2, 2, 0, 2, 0, 0]
+    extra = scenes[0]["characters"][1]
+    assert extra["depth"] > 0.5 and abs(extra["x"] - 0.4) >= 0.2
