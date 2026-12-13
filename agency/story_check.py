@@ -22,13 +22,16 @@ Score each 1-10, strictly. 10 = a story people retell to friends. 5 = forgettabl
 - sense: does every line follow from the one before? Could a viewer retell what happened in two sentences? Twists must
   be set up earlier, not appear from nowhere.
 - plain: is it said in plain spoken words a 12-year-old understands? Lines that sound poetic but say nothing
-  ("your breath rides invisible ripples into darkness"), jargon, or numbers nobody needs score low.
+  ("your breath rides invisible ripples into darkness"), jargon, or numbers nobody needs score low. A Short that
+  makes the viewer follow arithmetic (fractions of a cent, per-second rates, running totals) scores 5 at most.
 - one_story: does it stay one story in one tone? A science lecture or fact dump dropped into a story, or a jump to an
   unrelated place or idea, scores low.
 - payoff: does the ending land: a clear result, lesson or twist that pays off the opening?
 - hook: would the first line make someone stop scrolling?
 - believable: are the facts and rules real and fairly stated? Made-up science, fake numbers or claims dressed up as
-  fact score low. A story that is openly fiction is fine if it does not pretend to be science.
+  fact score low. A story that is openly fiction is fine if it does not pretend to be science. Check every price,
+  amount and comparison against everyday life (what things really cost, how long things take): one that a viewer
+  would laugh at ("60 cents is a cheap dinner for two") makes believable 4 at most, and name it as a problem.
 Then list the biggest problems (max 4, each naming the line) and how to fix them (max 4).
 Return JSON only: {{"sense":n,"plain":n,"one_story":n,"payoff":n,"hook":n,"believable":n,"problems":["..."],"fixes":["..."]}}"""
 
