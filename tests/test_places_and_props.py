@@ -178,3 +178,29 @@ def test_the_named_balloon_takes_the_hand_from_an_unnamed_ball():
     show_named_props(scenes, {"a": "Inflation is like adding sand to a balloon."}, 0.8)
     held = [q["prop_id"] for q in scenes[0]["props"] if q.get("held_by") == "hero.f"]
     assert held == ["balloon"]
+
+
+def test_loose_props_are_held_or_left_out_and_one_prop_is_not_in_every_scene():
+    from backend.storyboard.builder import cap_repeated_props, fitting_poses, hand_loose_props, no_litter
+    def scene(i, props, evs=()):
+        return {"scene_id": f"s{i}", "narration_segment_ids": [f"n{i}"],
+                "characters": [{"ref": "a", "character_id": "rowan", "pose": "talk", "x": 0.4}],
+                "props": props, "animation_events": list(evs)}
+    scenes = [scene(i, [{"ref": "p1", "prop_id": "sign", "x": 0.7}]) for i in range(6)]
+    cap_repeated_props(scenes, {f"n{i}": "Time is money." for i in range(6)})
+    assert sum(1 for sc in scenes if sc["props"]) == 3
+    # "hold the calculator": a light-up event on it doesn't keep it on the pavement
+    sc = scene(0, [{"ref": "p1", "prop_id": "calculator", "x": 0.5}],
+               [{"action": "hold", "target": "a", "params": {"target_ref": "p1"}}, {"action": "prop_state", "target": "p1"},
+                {"action": "point", "target": "a", "params": {"target_ref": "p1"}}])
+    hand_loose_props([sc])
+    assert sc["props"][0]["held_by"] == "a.f"
+    assert [e["action"] for e in sc["animation_events"]] == ["hold", "prop_state", "look"]
+    # a cup nobody can hold is not left on the floor
+    sc = scene(1, [{"ref": "p1", "prop_id": "phone", "held_by": "a.f"}, {"ref": "p2", "prop_id": "cup", "x": 0.7}])
+    sc["characters"][0]["pose"] = "hold"
+    no_litter([sc])
+    assert [q["prop_id"] for q in sc["props"]] == ["phone"]
+    # no pointing or waving at empty air
+    bare = scene(2, [])
+    assert fitting_poses(bare, bare["characters"][0], ["point", "wave", "talk"]) == ["talk"]

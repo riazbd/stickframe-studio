@@ -750,6 +750,10 @@ def _hands_free(c: dict) -> bool:
     return (c.get("pose") or "stand") in HOLD_POSES
 
 
+FLOOR_MOVES = {"pick_up", "kick", "push", "pull", "throw", "drop", "give", "walk_to", "run_to", "sit", "reach"}
+PROP_LOOKS = {"prop_state", "prop_reveal", "prop_hide", "prop_shake", "glow", "fx"}  # change a prop's look, not where it is
+
+
 def hand_loose_props(scenes: list[dict]) -> list[str]:
     """Frames 2026-12-12: a ticket the size of a doormat lay on the floor at the frame edge. A hand-sized thing that
     nobody picks up goes in the lead's free hand; when the hands are busy it keeps real size where it is."""
@@ -758,20 +762,28 @@ def hand_loose_props(scenes: list[dict]) -> list[str]:
         props = sc.get("props", []) or []
         cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
         lead = cast[0] if cast else None
-        touched = {str(e.get("target") or "") for e in sc.get("animation_events", []) or []} | \
-                  {str((e.get("params") or {}).get(k) or "") for e in sc.get("animation_events", []) or []
-                   for k in ("prop", "at", "object")}
+        evs = sc.get("animation_events", []) or []
+        # parking-meter Short 2026-12-13: "hold the calculator" left it on the pavement because a light-up event also
+        # named it. Only a move that needs it on the floor (a pick-up, a kick, a throw) keeps it there.
+        touched = {str(e.get("target") or "") for e in evs if e.get("action") not in PROP_LOOKS} | \
+                  {str((e.get("params") or {}).get(k) or "") for e in evs if e.get("action") in FLOOR_MOVES
+                   for k in ("prop", "at", "object", "target_ref")}
+        wanted = {str((e.get("params") or {}).get("target_ref") or "") for e in evs if e.get("action") in ("hold", "show")}
         for q in props:
             pd = PROPS.get(q.get("prop_id"))
             if pd is None or not pd.handheld or q.get("held_by") or q.get("y") is not None or q.get("ref") in touched \
                     or q.get("layer", "main") != "main" or max(pd.size) > 32:
                 continue
             held = {str(p.get("held_by") or "").split(".")[0] for p in props if p.get("held_by")}
-            if lead is not None and lead.get("ref") not in held and _hands_free(lead):
+            if lead is not None and lead.get("ref") not in held and (_hands_free(lead) or q.get("ref") in wanted):
                 q["held_by"], q["x"] = f"{lead['ref']}.f", float(lead.get("x", 0.5))
                 q["scale"] = min(float(q.get("scale", 1.0) or 1.0), NAMED_HELD_SCALE)
-                if lead.get("pose") in ("stand", "idle"):
+                if lead.get("pose") in ("stand", "idle") or not _hands_free(lead):
                     lead["pose"] = "hold"
+                for e in evs:  # pointing at the thing in your own hand swings it away: look at it instead
+                    if e.get("target") == lead.get("ref") and e.get("action") == "point" \
+                            and (e.get("params") or {}).get("target_ref") == q.get("ref"):
+                        e["action"], e["params"] = "look", {"target_ref": q.get("ref")}
                 notes.append(f"{sc.get('scene_id')}: {q['prop_id']} on the floor -> in {lead['ref']}'s hand")
             else:
                 q["scale"] = min(float(q.get("scale", 1.0) or 1.0), 0.8)  # a hand-sized thing on the floor stays hand-sized
@@ -856,6 +868,77 @@ def named_props(text: str) -> list[str]:
         if pid not in out:
             out.append(pid)
     return out
+
+
+REPEAT_PROP_MAX = 3  # scenes one loose prop may appear in when the lines don't name it
+
+
+def cap_repeated_props(scenes: list[dict], narration: dict[str, str] | None) -> list[str]:
+    """Parking-meter Short 2026-12-13: the model put the same warning sign in 7 of 14 scenes, a calculator in 3 more.
+    A thing the line doesn't name, lying in the picture rather than held, shows in a few scenes, not in every one."""
+    narration = narration or {}
+    seen: dict[str, int] = {}
+    notes = []
+    for sc in scenes:
+        text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        named = set(named_props(text)) if text else set()
+        keep = []
+        for q in sc.get("props", []) or []:
+            pid = str(q.get("prop_id") or "")
+            loose = not q.get("held_by") and pid not in SHORTS_PROP_FIXTURES and pid not in named \
+                and not str(q.get("ref", "")).startswith(("named_", "drive_", "seat_"))
+            if loose:
+                seen[pid] = seen.get(pid, 0) + 1
+                if seen[pid] > REPEAT_PROP_MAX:
+                    notes.append(f"{sc.get('scene_id')}: {pid} left out (already in {REPEAT_PROP_MAX} scenes)")
+                    continue
+            keep.append(q)
+        if len(keep) != len(sc.get("props", []) or []):
+            gone = {q.get("ref") for q in sc.get("props", []) or []} - {q.get("ref") for q in keep}
+            sc["props"] = keep
+            sc["animation_events"] = [e for e in sc.get("animation_events", []) or [] if e.get("target") not in gone]
+    return notes
+
+
+FLOOR_OK = {"ball", "backpack", "suitcase", "briefcase", "shopping_bag", "toolbox", "dumbbell", "gift", "box", "guitar"}
+
+
+def no_litter(scenes: list[dict]) -> list[str]:
+    """Parking-meter Short 2026-12-13: coffee cups, a pizza slice, a ticket and a calculator lay about on pavements and
+    office floors. A hand-sized thing belongs in a hand: when no hand is free it stays out of the picture, unless it is
+    something people do put on the floor (a bag, a box) or someone is about to pick it up."""
+    notes = []
+    for sc in scenes:
+        props = sc.get("props", []) or []
+        evs = sc.get("animation_events", []) or []
+        moved = {str(e.get("target") or "") for e in evs if e.get("action") not in PROP_LOOKS} | \
+                {str((e.get("params") or {}).get(k) or "") for e in evs if e.get("action") in FLOOR_MOVES
+                 for k in ("prop", "at", "object", "target_ref")}
+        cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True) and not c.get("in_vehicle")]
+        gone = set()
+        for q in props:
+            pd = PROPS.get(q.get("prop_id"))
+            if pd is None or not pd.handheld or max(pd.size) > 32 or q.get("held_by") or q.get("y") is not None \
+                    or q.get("layer", "main") != "main" or q.get("prop_id") in FLOOR_OK or q.get("ref") in moved:
+                continue
+            if str(q.get("ref", "")).startswith("named_"):
+                continue  # the line names it: it is shown even when no hand is free (show_named_props placed it)
+            busy = {str(p.get("held_by") or "").split(".")[0] for p in props if p.get("held_by")}
+            free = next((c for c in cast if c.get("ref") not in busy and _hands_free(c)), None)
+            if free is not None:
+                q.update(held_by=f"{free['ref']}.f", x=float(free.get("x", 0.5)),
+                         scale=min(float(q.get("scale", 1.0) or 1.0), NAMED_HELD_SCALE))
+                if free.get("pose") in ("stand", "idle"):
+                    free["pose"] = "hold"
+                notes.append(f"{sc.get('scene_id')}: {q['prop_id']} into {free['ref']}'s hand")
+            else:
+                gone.add(q.get("ref"))
+                notes.append(f"{sc.get('scene_id')}: {q['prop_id']} left off the floor (no free hand)")
+        if gone:
+            sc["props"] = [q for q in props if q.get("ref") not in gone]
+            sc["animation_events"] = [e for e in evs if e.get("target") not in gone and not
+                                      (e.get("action") == "point" and (e.get("params") or {}).get("target_ref") in gone)]
+    return notes
 
 
 def show_named_props(scenes: list[dict], narration: dict[str, str] | None, ground_y: float) -> list[str]:
@@ -1435,6 +1518,21 @@ _BODY_ACTIONS = {"sit", "stand", "think", "shrug", "cower", "slump", "lean_in", 
                  "celebrate", "embrace", "jump", "fall", "walk_to", "run_to", "enter", "exit", "step_back"}
 
 
+FRONT_HAND = {"point", "think", "celebrate", "wave", "cower"}  # poses that take the front hand away from what it holds
+
+
+def fitting_poses(scene: dict, c: dict, options: list[str]) -> list[str]:
+    """Parking-meter Short 2026-12-13: "character is mostly just pointing", at empty pavement, with a cup in that hand.
+    Point only when there is something in the picture to point at; keep a held thing in the hand that holds it."""
+    ref = c.get("ref")
+    others = any(o.get("visible", True) and o.get("ref") != ref for o in scene.get("characters", []) or [])
+    things = any(q.get("visible", True) and not q.get("held_by") and q.get("layer", "main") != "background"
+                 for q in scene.get("props", []) or [])
+    holding = any(str(q.get("held_by") or "").split(".")[0] == ref for q in scene.get("props", []) or [])
+    return [p for p in options if not (p == "point" and not (others or things)) and not (p == "wave" and not others)
+            and not (holding and p in FRONT_HAND)]
+
+
 def second_beat(scene: dict, poses: set | None, index: int = 0) -> dict:
     """Give the lead a second held pose half way through a scene that has no body action of its own there."""
     if poses is None:
@@ -1454,6 +1552,8 @@ def second_beat(scene: dict, poses: set | None, index: int = 0) -> dict:
     # failed validation and threw away every AI storyboard with an angry or proud lead)
     options = [p for p in BEAT_POSES.get(str(lead.get("expression", "neutral")), BEAT_POSES["neutral"])
                if p in poses and p != cur and p in ACTIONS]
+    options = fitting_poses(scene, lead, options) or fitting_poses(scene, lead, [p for p in ("lean_in", "talk", "shrug")
+                                                                                if p in poses and p != cur and p in ACTIONS])
     if not options:
         return scene
     evs.append({"id": f"beat_{len(evs)}", "action": options[index % len(options)], "target": lead["ref"],
@@ -1563,8 +1663,10 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
     # same pose twice in a row, so frames do not look identical.
     if poses is not None:
         for c in scene.get("characters", []) or []:
-            if c.get("visible", True) and c.get("pose", "stand") in ("stand", "idle"):
+            aimless = c.get("pose") in ("point", "wave") and not fitting_poses(scene, c, [c.get("pose")])
+            if c.get("visible", True) and (c.get("pose", "stand") in ("stand", "idle") or aimless):
                 options = [p for p in SHORTS_POSES.get(str(c.get("expression", "neutral")), SHORTS_POSES["neutral"]) if p in poses]
+                options = fitting_poses(scene, c, options) or [p for p in ("talk", "shrug", "lean_in") if p in poses]
                 options = [p for p in options if p != prev_pose] or options
                 if options:
                     c["pose"] = options[index % len(options)]
@@ -1827,8 +1929,10 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         tense = bool(narration) and story_tone(narration) == "tense"
         no_clones(scenes, tense)
         people_in_every_scene(scenes, tense)
+        cap_repeated_props(scenes, narration)
         hand_loose_props(scenes)  # the model's own props first: they get the free hand
         show_named_props(scenes, narration, st.ground_y(fmt))
+        no_litter(scenes)
     cap_prop_sizes(scenes)
     hang_wall_props(scenes, st.ground_y(fmt))
     st.link_scenes(scenes, fmt)
