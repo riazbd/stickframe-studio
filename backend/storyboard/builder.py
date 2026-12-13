@@ -314,9 +314,13 @@ def _generate_ai_part(script: dict, style_id: str, fmt: str, notes: str = "") ->
         order = [s["id"] for s in segs]
         scenes = clean.get("scenes") or []
         match_segment_ids(scenes, order)
-        covered = {sid for sc in scenes for sid in (sc.get("narration_segment_ids") or [])}
+        covered = {sid for sc in scenes for sid in (sc.get("narration_segment_ids") or [])} & set(order)
         missing = [sid for sid in order if sid not in covered]
-        if scenes and not covered:  # long scenes hold several lines; split_long_scenes cuts Shorts' apart later
+        if not scenes:
+            raise ValueError("the model returned no scenes")
+        if not covered:
+            # ids none of which name a line (2026-12-13: a Short's 13 lines all "missing") are no narration at all;
+            # long scenes hold several lines, and split_long_scenes cuts Shorts' apart later
             spread_segments(scenes, order)
             notes_holder.append("no scene had narration: segments spread over the scenes in order")
             missing = []

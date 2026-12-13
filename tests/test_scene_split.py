@@ -198,3 +198,26 @@ def test_a_story_short_is_storyboarded_in_parts(monkeypatch):
     seen.clear()
     builder.generate_ai({**script, "segments": segs[:14]}, "B1", "short")
     assert len(seen) == 1 and seen[0][1] >= 9000
+
+
+def test_scenes_whose_ids_name_no_line_get_the_lines_in_order(monkeypatch):
+    # 2026-12-13: a 13-line Short's scenes named none of its lines, so the AI storyboard was thrown away
+    import re as _re
+    import types
+    from backend.storyboard import builder
+    segs = [{"id": f"seg_{i:03d}", "text": f"Line {i} about the last dryer on a rainy night.", "beat": "build"}
+            for i in range(1, 14)]
+    script = {"title": "Dryer", "hook": "Dryer", "segments": segs}
+
+    def fake(prompt, kind, max_tokens, validate=None, use_cache=False):
+        ids = _re.findall(r'"id": "(seg_\d+)"', prompt)
+        data = build_rule_based({"title": "x", "hook": "x", "segments": [s for s in segs if s["id"] in ids]}, "B1", "short")
+        for sc in data["storyboard"]["scenes"]:
+            sc["narration_segment_ids"] = ["opening line"]
+        return validate(data["storyboard"]), types.SimpleNamespace(source="ai:test", attempts=[1])
+
+    monkeypatch.setattr(builder, "_ask_json", fake)
+    out = builder.generate_ai(script, "B1", "short")
+    covered = [sid for sc in out["storyboard"]["scenes"] for sid in sc["narration_segment_ids"]]
+    assert covered == [s["id"] for s in segs]
+    assert any("spread" in n for n in out["sanitized"])
