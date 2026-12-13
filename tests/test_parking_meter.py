@@ -35,3 +35,19 @@ def test_cash_leaves_the_pavement_and_a_price_tag_floats_like_a_label():
     no_litter([sc], 0.8)
     assert [q["ref"] for q in sc["props"]] == ["p2", "named_cash"] and sc["props"][0]["y"] == 0.5
     assert sc["animation_events"] == []
+
+
+def test_a_receipt_printer_is_not_the_money_press():
+    from backend.storyboard.builder import fix_misread_props
+    sc = {"props": [{"ref": "p1", "prop_id": "printer", "x": 0.6}]}
+    fix_misread_props(sc, "You glance at the receipt printer humming nearby.")
+    assert sc["props"][0]["prop_id"] == "receipt"
+    sc = {"props": [{"ref": "p1", "prop_id": "printer"}]}
+    fix_misread_props(sc, "The government starts printing money.")
+    assert sc["props"][0]["prop_id"] == "printer"
+
+
+def test_a_dryer_is_a_washing_machine():
+    from backend.assets.prop_geometry import PROPS
+    assert named_props("A token slips under a humming dryer.") == ["washing_machine"]
+    PROPS["washing_machine"].draw({"running": 1, "_t": 0.5})

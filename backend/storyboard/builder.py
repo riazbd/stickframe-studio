@@ -743,7 +743,8 @@ NAMED_PROPS = {
     "calculator": "calculator", "calendar": "calendar", "battery": "battery", "map": "map", "backpack": "backpack",
     "candle": "candle", "tv": "tv", "television": "tv", "umbrella": "umbrella", "car": "car",
     "lamp": "lamp", "flashlight": "flashlight", "mirror": "mirror", "bottle": "bottle", "scissors": "scissors",
-    "parking meter": "parking_meter",
+    "parking meter": "parking_meter", "washing machine": "washing_machine", "washer": "washing_machine",
+    "dryer": "washing_machine", "tumble dryer": "washing_machine", "laundry machine": "washing_machine",
     "globe": "globe", "rocket": "rocket", "hourglass": "hourglass", "chart": "chart", "graph": "chart", "radio": "radio",
 }
 # a hand at the chin or in the air would push a held thing over the face (frames 2026-12-12: popcorn over a "think" face)
@@ -965,9 +966,27 @@ def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
 
 # Things the storyboard model draws with the nearest prop it knows; when the line names the real thing, the stand-in
 # becomes it, keeping its place and its events (2026-12-13: a parking meter drawn as a red warning sign).
-STAND_INS = {"parking_meter": {"sign"}}
+STAND_INS = {"parking_meter": {"sign"}, "washing_machine": {"box"}}
 PARKING = re.compile(r"\b(park|parked|parking)\b", re.I)
 METER = re.compile(r"\bmeters?\b", re.I)
+
+
+# Props whose drawing means one particular thing, used by the storyboard model for something else: when the lines
+# don't say that thing, the prop becomes the everyday one (laundry token Short 2026-12-13: "the receipt printer
+# humming nearby" drew the money-printing press on the laundromat floor).
+MISREAD = {"printer": (re.compile(r"\b(money printer|print(?:ing|s|ed)? (?:more |extra )?money)\b", re.I), "receipt")}
+
+
+def fix_misread_props(scene: dict, text: str) -> None:
+    for q in scene.get("props", []) or []:
+        rule = MISREAD.get(q.get("prop_id"))
+        if rule and not rule[0].search(text or "") and rule[1] in PROPS:
+            q["prop_id"] = rule[1]
+            q.pop("state", None)
+            if PROPS[rule[1]].handheld:
+                q["y"] = None
+            if any(o.get("prop_id") == rule[1] and o is not q for o in scene.get("props", []) or []):
+                q["visible"] = False  # the real one is already there
 
 
 def swap_stand_ins(scene: dict, said: set[str]) -> None:
@@ -1001,6 +1020,7 @@ def show_named_props(scenes: list[dict], narration: dict[str, str] | None, groun
         names = named_props(text)
         if parks and METER.search(text) and "parking_meter" not in names:
             names = ["parking_meter"] + names
+        fix_misread_props(sc, text)
         swap_stand_ins(sc, set(names))
         have = {q.get("prop_id") for q in props}
         want = [pid for pid in names if pid not in have and pid not in NAMED_SKIP][:NAMED_PROPS_MAX]
@@ -1279,7 +1299,7 @@ PROP_KEYWORDS = {
     "mirror": ["mirror", "reflection"],
     # not "inches": "fingers inches away" drew a ruler on the floor (2026-12-12)
     "ruler": ["ruler", "yardstick", "measure"], "scissors": ["scissors", "snip", "trim"],
-    "printer": ["printer", "printing", "print money"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
+    "printer": ["money printer", "printing money", "print money"], "car": ["car", "drive"], "umbrella": ["rain", "umbrella"],
     # judge 2026-12-12: the seesaw, the balloons, the coffee on the résumé, the gym and the movie theater were not shown
     "balloon": ["balloon", "inflate", "inflating", "party"], "seesaw": ["seesaw", "see-saw", "teeter", "playground"],
     "ball": ["ball", "soccer", "football", "basketball", "kick", "throw"], "gift": ["gift", "wrapped", "birthday present"],

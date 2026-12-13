@@ -174,6 +174,21 @@ def sign(p):
             P([(0, -58), (5, -45), (-5, -45)], "paper", width=0.6), L([(0, -55), (0, -50)], "ink", width=0.8)]
 
 
+def washing_machine(p):
+    """A front-loading washer or dryer; the drum turns when running (2026-12-13: a laundromat Short had none)."""
+    run = _f(p, "running", 0)
+    a = _f(p, "_t", 0.0) * 7.0 * run
+    out = [P(round_rect_pts(-21, -46, 42, 46, 3), "paper"), P(rect_pts(-21, -46, 42, 9), "metal"),
+           E(-13, -41.5, 2.2, 2.2, "dark", stroke=False), E(-6, -41.5, 1.6, 1.6, "accent", stroke=False),
+           P(rect_pts(4, -43, 13, 4), "dark", shade=False),
+           E(0, -19, 14, 14, "metal"), E(0, -19, 10.5, 10.5, "glass" if not run else "light", shade=False)]
+    for k in range(3):
+        ang = a + k * 2.094
+        out.append(L([(0, -19), (7.5 * math.cos(ang), -19 + 7.5 * math.sin(ang))], "ink", width=0.9))
+    out.append(L([(-19, -2), (19, -2)], "ink", width=0.8))
+    return out
+
+
 def parking_meter(p):
     """A kerbside parking meter: a metal post, a rounded head with a coin slot and a little display that lights up
     when paid (2026-12-13: a parking-meter Short drew the meter as a red warning sign)."""
@@ -606,6 +621,8 @@ _reg("cup", "Cup", "grip", (10, 10), cup, {"steam": 1}, {"steam": "0/1"}, (0, -4
 _reg("laptop", "Laptop", "bottom", (34, 18), laptop, {"screen": 1}, {"screen": "0/1"}, tags=("tech",), light="screen")
 _reg("note", "Note", "grip", (14, 16), note, {"lines": 3}, {"lines": "number of scribbled lines"}, (0, -6), True, ("clue",))
 _reg("sign", "Warning sign", "bottom", (36, 62), sign, {}, {}, tags=("warning",))
+_reg("washing_machine", "Washing machine", "bottom", (42, 46), washing_machine, {"running": 0}, {"running": "0/1"},
+     tags=("house", "laundry"))
 _reg("parking_meter", "Parking meter", "bottom", (20, 74), parking_meter, {"paid": 0}, {"paid": "0/1"},
      tags=("street", "money"))
 _reg("chair", "Chair", "bottom", (26, 52), chair, {}, {}, tags=("house",))
