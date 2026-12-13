@@ -12,6 +12,7 @@ from __future__ import annotations
 import calendar
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -153,6 +154,18 @@ def attempts_today() -> dict:
                    (max(time.time() - 86400, playbook.CAP_COUNTS_FROM, getattr(playbook, "LIMITS_RESET_AT", 0)),))[0]
 
 
+_PROJECT_MSG = re.compile(r"^project (prj_[A-Za-z0-9]+)\b")
+
+
+def _produce_log(vid: str, msg: str) -> None:
+    """The video's log line; the project id is kept on the row as soon as the project exists, so a video that fails
+    or is cut off later still has its media swept (they were never swept: 413 MB on 2026-12-13)."""
+    db.log("produce", f"{vid}: {msg}")
+    m = _PROJECT_MSG.match(msg or "")
+    if m:
+        db.update_video(vid, project_id=m.group(1))
+
+
 def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     niche = strategist.pick_niche()
     vid = f"v{int(time.time())}"
@@ -165,7 +178,7 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
                       f"({plan['form']}, {plan['setting']})")
     try:
         out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche, fmt, plan), fmt=fmt,
-                        log=lambda m: db.log("produce", f"{vid}: {m}"), storyboard_notes=strategist.storyboard_notes_for(niche, fmt),
+                        log=lambda m: _produce_log(vid, m), storyboard_notes=strategist.storyboard_notes_for(niche, fmt),
                         plan=plan, recent=strategist.recent_titles(niche["id"], 10))
     except (FactoryError, Exception) as e:  # one failed video never stops the channel
         db.update_video(vid, status="failed", error=str(e)[:1000])
@@ -306,6 +319,7 @@ def tick(produce: bool = True) -> None:
             db.log("tick", "a deploy is waiting: not producing this hour")
         if produce and storage.over_budget():
             produce = False
+            db.log("tick", f"work folder over {storage.BUDGET_MB} MB: not producing this hour")
             if db.kv_get("budget_alert_day") != time.strftime("%Y-%m-%d"):
                 telegram.send(f"Agency paused production: work folder is over {storage.BUDGET_MB} MB.")
                 db.kv_set("budget_alert_day", time.strftime("%Y-%m-%d"))

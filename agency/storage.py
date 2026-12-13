@@ -6,7 +6,7 @@ What is deleted:
 - intermediate render files (_segments, stems, mix wav) as soon as a video is ready
 - failed productions after 2 days, preview cache after 7 days, temp files after 1 day
 - logs are capped at 2 MB (the newest half is kept)
-A hard budget (AGENCY_DISK_BUDGET_MB, default 3000) stops production and alerts when the work folder grows past it.
+A hard budget (AGENCY_DISK_BUDGET_MB, default 8000) stops production and alerts when the work folder grows past it.
 Every path is resolved inside the project root before deletion.
 """
 from __future__ import annotations
@@ -23,7 +23,9 @@ from . import db
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = Path(os.environ.get("STICKFRAME_WORKDIR", ROOT)).resolve()
-BUDGET_MB = int(os.environ.get("AGENCY_DISK_BUDGET_MB", "3000"))
+# 2026-12-13: painted Shorts with kept rejects reached 3,111 MB and production stopped without a word, while the
+# server's disk had 334 GB free. 8 GB is still a small share of it.
+BUDGET_MB = int(os.environ.get("AGENCY_DISK_BUDGET_MB", "8000"))
 SHEETS = WORK / "data" / "sheets"   # 3x4 frame grid per video (~100 KB), last SHEETS_KEEP only
 SHEETS_KEEP = 30
 PROJECT_MEDIA = ("audio", "review", "storyboard", "captions", "publish", "assets")

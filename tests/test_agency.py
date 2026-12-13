@@ -555,3 +555,11 @@ def test_editing_talk_counts_as_a_stage_line():
     assert is_stage("The camera lingers on the empty swing.")
     assert not is_stage("The frame leans, crooked and unsafe.")
     assert not is_stage("You cut the rope and walk away.")
+
+
+def test_a_video_keeps_its_project_from_the_start_so_a_cut_off_one_is_swept(agency):
+    db, _, _, runner = agency
+    db.execute("INSERT INTO videos (id,niche,status,created_at) VALUES (?,?,?,?)", ("v1", "n", "producing", time.time()))
+    runner._produce_log("v1", "project prj_1a26f422a069c74560c (CARTOON)")
+    runner._produce_log("v1", "idea: something about a project prj_zzz")
+    assert db.rows("SELECT project_id FROM videos WHERE id='v1'")[0]["project_id"] == "prj_1a26f422a069c74560c"
