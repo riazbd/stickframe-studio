@@ -710,6 +710,31 @@ def seesaw(p):
             P(seat_l, "metal", stroke=False), P(seat_r, "metal", stroke=False)]
 
 
+def swing_set(p):
+    """A park swing set: two A-frame ends, a top bar and two seats on chains. Swing Set Short 2026-12-13: the story's
+    whole subject was never drawn because no swing set existed. `swing` sways the seats (animate it), `lean` tips the
+    frame (a rusty, unsafe one), `rust` browns the metal."""
+    lean = max(-1.0, min(1.0, _f(p, "lean", 0))) * 9
+    rust = _f(p, "rust", 0) >= 0.5
+    metal = "wood" if rust else "metal"
+    sway = max(-1.0, min(1.0, _f(p, "swing", 0)))
+    sway = sway * math.sin(_f(p, "_t", 0) * 2.6) if _f(p, "_t", 0) else sway
+    piv = (0, 0)
+    out = []
+    top = -128
+    for sx in (-52, 52):
+        for dx in (-13, 13):
+            out.append(L(rotate([(sx + dx, 0), (sx, top)], lean, piv), metal, width=3.2))
+    out.append(L(rotate([(-56, top), (56, top)], lean, piv), metal, width=3.6))
+    for cx, ph in ((-22, 0.0), (22, 0.6)):
+        ang = (sway * 22) * (1 if ph == 0 else -0.8)
+        def swung(pts):
+            return rotate(rotate(pts, ang, (cx, top)), lean, piv)
+        out += [L(swung([(cx - 9, top), (cx - 9, -34)]), "dark", width=0.9), L(swung([(cx + 9, top), (cx + 9, -34)]), "dark", width=0.9),
+                P(swung(rect_pts(cx - 11, -35, 22, 4)), "accent")]
+    return out
+
+
 def ball(p):
     r = 6
     spin = _f(p, "spin", 0) + _f(p, "_t", 0) * _f(p, "roll", 0) * 300
@@ -953,6 +978,8 @@ def cat(p):
 
 
 _reg("balloon", "Balloon", "grip", (16, 48), balloon, {"inflate": 1, "pop": 0}, {"inflate": "0..1 (animate to blow up)", "pop": "0/1 burst"}, (0, 0), True, ("party", "physics"))
+_reg("swing_set", "Swing set", "bottom", (130, 130), swing_set, {"swing": 0, "lean": 0, "rust": 0},
+     {"swing": "-1..1 seats swing (sway over time)", "lean": "-1..1 frame tips", "rust": "0/1 rusty"}, tags=("playground", "park"))
 _reg("seesaw", "Seesaw", "bottom", (90, 26), seesaw, {"tilt": 0}, {"tilt": "-1 left down .. 1 right down (animate to rock)"}, tags=("playground", "physics"))
 _reg("ball", "Ball", "bottom", (12, 12), ball, {"roll": 0}, {"roll": "0..1 spin while it moves"}, (0, -6), True, ("sport", "physics"))
 _reg("gift", "Gift box", "bottom", (24, 30), gift, {"open": 0}, {"open": "0..1 lid lifts"}, (0, -8), True, ("party",))

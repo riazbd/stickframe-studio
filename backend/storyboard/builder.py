@@ -730,7 +730,7 @@ NAMED_PROPS = {
     "microphone": "microphone", "mic": "microphone", "popcorn": "popcorn", "ticket": "ticket", "ladder": "ladder",
     "plant": "plant", "houseplant": "plant", "envelope": "envelope", "letter": "envelope", "pen": "pen", "pencil": "pen",
     "camera": "camera", "headphones": "headphones", "earbuds": "headphones", "briefcase": "briefcase", "bicycle": "bicycle",
-    "bike": "bicycle", "apple": "apple", "pizza": "pizza", "guitar": "guitar", "building blocks": "bricks", "toy blocks": "bricks",
+    "bike": "bicycle", "swing set": "swing_set", "swingset": "swing_set", "swings": "swing_set", "apple": "apple", "pizza": "pizza", "guitar": "guitar", "building blocks": "bricks", "toy blocks": "bricks",
     "resume": "document", "r\u00e9sum\u00e9": "document", "cv": "document", "contract": "document", "document": "document",
     "report": "document", "paperwork": "document", "campfire": "campfire", "bonfire": "campfire", "alarm": "alarm_clock",
     "alarm clock": "alarm_clock", "shopping bag": "shopping_bag", "suitcase": "suitcase", "luggage": "suitcase",
@@ -854,7 +854,7 @@ NAMED_PROPS_MAX = 2         # added per scene: the things the line names, not a 
 # bed in every scene of a backyard story (2026-12-12).
 ON_A_STRING = {"balloon"}  # tall, but held at the end of its string
 SIT_LIKE = {"sit", "sitting", "lying"}
-NAMED_SKIP = {"house", "building", "car", "bus", "truck", "tree", "bridge", "boat", "train", "plane", "rocket"}
+NAMED_SKIP = {"house", "building", "car", "bus", "truck", "tree", "bridge", "boat", "train", "plane", "rocket", "swing_set"}
 SCENE_PROPS_MAX = 4
 
 
@@ -1163,6 +1163,42 @@ def show_named_props(scenes: list[dict], narration: dict[str, str] | None, groun
                 q["state"] = {"stain": 1}
             props.append(q)
             notes.append(f"{sc.get('scene_id')}: line names {pid}; shown")
+    return notes
+
+
+LANDMARKS = {"swing_set"}  # big things a place is known by: drawn behind the people wherever the place or line names them
+LEANING = re.compile(r"\b(lean\w*|crooked|tilt\w*|unsafe|wobbl\w*|sag\w*)\b", re.I)
+RUSTY = re.compile(r"\b(rust\w*|old|worn|peel\w*|corrod\w*)\b", re.I)
+
+
+def place_landmarks(scenes: list[dict], narration: dict[str, str] | None, ground_y: float) -> list[str]:
+    """Swing Set Short 2026-12-13: the story was about a rusty swing set and none was drawn in any scene. A landmark
+    the place or the line names stands behind the people in every scene there, on the side away from the lead,
+    rusty and leaning when the words say so; the state the words gave it carries through the place's scenes."""
+    narration = narration or {}
+    notes, state = [], {}
+    for sc in scenes:
+        bg = sc.get("background") or {}
+        loc = str(bg.get("location") or "")
+        text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        here = [pid for pid in named_props(loc + " . " + text) if pid in LANDMARKS and pid in PROPS]
+        here += [pid for pid in state if state[pid]["loc"] == loc and loc and pid not in here]
+        props = sc.setdefault("props", [])
+        for pid in here:
+            st = state.setdefault(pid, {"loc": loc, "lean": 0.0, "rust": 0})
+            st["loc"] = loc or st["loc"]
+            if RUSTY.search(text) or RUSTY.search(loc):
+                st["rust"] = 1
+            if LEANING.search(text):
+                st["lean"] = 0.6
+            if any(q.get("prop_id") == pid for q in props):
+                continue
+            cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
+            lx = float(cast[0].get("x", 0.5)) if cast else 0.5
+            props.append({"ref": f"land_{pid}", "prop_id": pid, "x": 0.78 if lx < 0.5 else 0.22, "y": round(ground_y - 0.06, 3),
+                          "scale": 0.75, "layer": "background", "visible": True,
+                          "state": {"swing": 0.35, "lean": st["lean"], "rust": st["rust"]}})
+            notes.append(f"{sc.get('scene_id')}: {pid} stands at {loc or 'this place'}")
     return notes
 
 
@@ -2434,6 +2470,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         own_outfits(scenes, narration)
         hand_loose_props(scenes)  # the model's own props first: they get the free hand
         show_named_props(scenes, narration, st.ground_y(fmt))
+        place_landmarks(scenes, narration, st.ground_y(fmt))
         no_litter(scenes, st.ground_y(fmt))
     cap_prop_sizes(scenes)
     hang_wall_props(scenes, st.ground_y(fmt))

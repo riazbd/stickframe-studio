@@ -226,3 +226,19 @@ def test_a_moving_prop_never_gets_the_close_up():
     sc = {"props": [{"ref": "p1", "prop_id": "dog", "x": 0.7}, {"ref": "p2", "prop_id": "bricks", "x": 0.5}],
           "animation_events": [{"action": "prop_move", "target": "p1", "start": 0.5, "params": {"x": 0.1}}]}
     assert _insert_subject(sc)[0]["ref"] == "p2"
+
+
+def test_a_swing_set_story_draws_the_swing_set_behind_the_people_and_keeps_it_rusty():
+    from backend.storyboard.builder import place_landmarks
+    scenes = [{"scene_id": "s1", "background": {"template": "field", "location": "park swing set"}, "narration_segment_ids": ["a"],
+               "characters": [{"ref": "a", "x": 0.3}], "props": []},
+              {"scene_id": "s2", "background": {"template": "field", "location": "park swing set"}, "narration_segment_ids": ["b"],
+               "characters": [{"ref": "a", "x": 0.7}], "props": []},
+              {"scene_id": "s3", "background": {"template": "room", "location": "kitchen"}, "narration_segment_ids": ["c"],
+               "characters": [{"ref": "a", "x": 0.5}], "props": []}]
+    nar = {"a": "Rusted A-frame. Wrench slipping.", "b": "The frame leans, crooked and unsafe.", "c": "You make tea."}
+    place_landmarks(scenes, nar, 0.8)
+    p1, p2 = scenes[0]["props"][0], scenes[1]["props"][0]
+    assert p1["prop_id"] == "swing_set" and p1["layer"] == "background" and p1["x"] > 0.5 and p2["x"] < 0.5
+    assert p1["state"]["rust"] == 1 and p2["state"]["rust"] == 1 and p2["state"]["lean"] > 0
+    assert scenes[2]["props"] == []
