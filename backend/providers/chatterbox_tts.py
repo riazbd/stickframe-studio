@@ -1,14 +1,15 @@
-"""Chatterbox TTS on Kaggle's free GPU - the voice after Gemini.
+"""Chatterbox TTS on Kaggle's free GPU - the voice after Orpheus.
 
-Owner's decision (2026-12-13, "Add after Gemini"): when Gemini's free daily quota is spent, a video is narrated with
-Resemble AI's Chatterbox (MIT licence) before Groq Orpheus and the local Kokoro voice. The owner found Kokoro robotic.
+Owner's decisions (2026-12-13): "Add after Gemini", then "no gemini tts. first orpheus, then chatterbox and then
+others". A video that does not fit Groq Orpheus's small free day is narrated with Resemble AI's Chatterbox (MIT
+licence) before the local Kokoro voice, which the owner found robotic.
   * Chatterbox needs a GPU, so a whole video is voiced in ONE private Kaggle run (the painter's account and API):
     about 4 minutes to install and load, then roughly real time for the speech (test 2026-12-13: 5.6 s of speech in
     4.8 s on a T4).
-  * It reads in the channel's own voice: the newest clip of the project's Gemini voice (Puck) that the studio already
-    made is sent along as the voice to follow. With no such clip, a male voice is not attempted (Chatterbox's
-    built-in voice is a woman's) and the video goes on to Orpheus.
-  * A video is voiced whole or not at all, so it never mixes two voices; any failure hands it to Orpheus/Kokoro.
+  * It reads in the channel's own voice: the newest Orpheus clip the studio made for the same voice (Puck -> Orpheus
+    "daniel") is sent along as the voice to follow, so a channel sounds the same whichever of the two read a video.
+    With no such clip, a male voice is not attempted (Chatterbox's built-in voice is a woman's).
+  * A video is voiced whole or not at all, so it never mixes two voices; any failure hands it to Kokoro.
 """
 from __future__ import annotations
 
@@ -94,8 +95,8 @@ def pieces(text: str) -> list[str]:
 
 
 def reference_clip(gemini_voice: str | None) -> bytes | None:
-    """A few seconds of the channel's own Gemini voice, from narration the studio already made, as a 16 kHz mono
-    WAV, or None when there is none."""
+    """A few seconds of the channel's own voice (an Orpheus clip of the same project voice) from narration the studio
+    already made, as a 16 kHz mono WAV, or None when there is none."""
     from ..audio import audio_io
     from ..core.paths import from_root
     from ..database.db import session_scope
@@ -103,7 +104,7 @@ def reference_clip(gemini_voice: str | None) -> bytes | None:
     voice = (gemini_voice or "").strip()
     with session_scope() as s:
         rows = (s.query(AudioSegment.path, AudioSegment.duration)
-                .filter(AudioSegment.source == "gemini", AudioSegment.voice == voice, AudioSegment.path.isnot(None),
+                .filter(AudioSegment.source == "orpheus", AudioSegment.voice == voice, AudioSegment.path.isnot(None),
                         AudioSegment.duration >= REF_MIN_S)
                 .order_by(AudioSegment.updated_at.desc()).limit(12).all())
     for path, _dur in rows:
@@ -169,7 +170,7 @@ def narrate(lines: list[str], gemini_voice: str | None) -> dict:
     male = (gemini_voice or "").strip() in GEMINI_MALE
     ref = reference_clip(gemini_voice)
     if ref is None and male:
-        raise ChatterboxUnavailable(f"no clip of the {gemini_voice} voice to follow; Chatterbox's own voice is a woman's")
+        raise ChatterboxUnavailable(f"no Orpheus clip of the {gemini_voice} voice to follow yet; Chatterbox's own voice is a woman's")
     split = [pieces(t) for t in lines]
     flat = [p for ps in split for p in ps]
     if not flat or len(flat) > MAX_PIECES:
@@ -225,5 +226,5 @@ def narrate(lines: list[str], gemini_voice: str | None) -> dict:
             parts += [_read(b), gap]
         wavs.append(_wav(np.concatenate(parts[:-1])))
     log.info("chatterbox voiced %d lines (%d pieces) in %.0f s", len(lines), len(flat), time.time() - t0)
-    return {"wavs": wavs, "model": MODEL_ID, "voice": f"follows {gemini_voice}" if ref else "chatterbox default",
+    return {"wavs": wavs, "model": MODEL_ID, "voice": f"follows the Orpheus {gemini_voice} voice" if ref else "chatterbox default",
             "wall_s": round(time.time() - t0, 1), "load_s": meta.get("load_s"), "pip_s": meta.get("pip_s")}

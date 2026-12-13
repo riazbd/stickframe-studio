@@ -1,4 +1,4 @@
-"""Chatterbox on Kaggle's free GPU, the voice after Gemini (owner, 2026-12-13: "Add after Gemini")."""
+"""Chatterbox on Kaggle's free GPU (owner, 2026-12-13: "no gemini tts. first orpheus, then chatterbox and then others")."""
 import pytest
 
 from backend.providers import chatterbox_tts, orpheus_tts
@@ -12,7 +12,7 @@ LINES2 = ["A snail can sleep for three years.", "It seals its shell with dried s
           "It eats almost anything green.", "Its teeth are made of iron.", "Follow for more garden secrets."]
 
 
-def test_gemini_quota_moves_the_whole_video_to_chatterbox(client, fakes, monkeypatch):  # noqa: F811
+def test_a_video_orpheus_cannot_fit_today_goes_whole_to_chatterbox(client, fakes, monkeypatch):  # noqa: F811
     seen = {}
 
     def narrate(lines, gemini_voice):
@@ -22,6 +22,7 @@ def test_gemini_quota_moves_the_whole_video_to_chatterbox(client, fakes, monkeyp
 
     monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
     monkeypatch.setattr(chatterbox_tts, "narrate", narrate)
+    monkeypatch.setattr(orpheus_tts, "fits", lambda texts: False)
     pid = _project(client, "Octopus hearts", LINES)
     j = wait(client, ok(client.post(f"/api/projects/{pid}/segments/generate-all", json={}, headers=H))["id"])
     assert j["state"] == "COMPLETED" and "Chatterbox" in j["result"]["fallback"], j
@@ -29,22 +30,29 @@ def test_gemini_quota_moves_the_whole_video_to_chatterbox(client, fakes, monkeyp
     assert len(seen["lines"]) == 6 and fakes["kokoro"] == 0  # one Kaggle run for the whole video
 
 
-def test_a_failed_chatterbox_run_gives_the_whole_video_to_orpheus(client, fakes, monkeypatch):  # noqa: F811
-    def narrate(lines, gemini_voice):
-        raise chatterbox_tts.ChatterboxUnavailable("Kaggle had no free GPU for 15 minutes")
+def test_orpheus_stopping_partway_hands_the_whole_video_to_chatterbox_then_kokoro(client, fakes, monkeypatch):  # noqa: F811
+    from backend.providers.base import QuotaExhausted
+    calls = {"orp": 0, "cbx": 0}
 
     def orp(self, text, gemini_voice=None, timeout=60.0):
+        calls["orp"] += 1
+        if calls["orp"] > 2:
+            raise QuotaExhausted("Rate limit reached on requests per day (RPD)", provider="groq_tts")
         return {"wav": _wav(text), "model": orpheus_tts.MODEL_ID, "voice": "daniel", "mime": "audio/wav"}
 
-    monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
-    monkeypatch.setattr(chatterbox_tts, "narrate", narrate)
-    monkeypatch.setattr(orpheus_tts, "enabled", lambda: True)
+    def narrate(lines, gemini_voice):
+        calls["cbx"] += 1
+        raise chatterbox_tts.ChatterboxUnavailable("Kaggle had no free GPU for 15 minutes")
+
     monkeypatch.setattr(orpheus_tts, "fits", lambda texts: True)
     monkeypatch.setattr(orpheus_tts.OrpheusTTS, "synthesize", orp)
+    monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
+    monkeypatch.setattr(chatterbox_tts, "narrate", narrate)
     pid = _project(client, "Snail sleep", LINES2)
     j = wait(client, ok(client.post(f"/api/projects/{pid}/segments/generate-all", json={}, headers=H))["id"])
     assert j["state"] == "COMPLETED" and not j["result"]["failed"], j
-    assert [s["source"] for s in ok(client.get(f"/api/projects/{pid}/segments"))] == ["orpheus"] * 6
+    assert calls["cbx"] == 1 and "Kokoro" in j["result"]["fallback"]
+    assert [s["source"] for s in ok(client.get(f"/api/projects/{pid}/segments"))] == ["kokoro"] * 6
 
 
 def test_a_male_voice_is_not_read_in_chatterboxs_own_womans_voice(monkeypatch):

@@ -124,6 +124,19 @@ def generate_chatterbox(pid: str, seg_ids: list[str], voice: str | None = None) 
     return out
 
 
+def gemini_voice_on() -> bool:
+    """Owner 2026-12-13: "no gemini tts. first orpheus, then chatterbox and then others". The Gemini voice is off;
+    the narration job reads this as Gemini's quota being spent and goes straight to Orpheus, Chatterbox, Kokoro."""
+    return bool(get_setting("tts_gemini", False))
+
+
+def _no_gemini() -> None:
+    if not gemini_voice_on():
+        from ..providers.base import QuotaExhausted
+        raise QuotaExhausted("the Gemini voice is switched off (owner: Orpheus, then Chatterbox, then Kokoro)",
+                             provider="gemini")
+
+
 def generate(pid: str, seg_id: str, voice: str | None = None, model: str | None = None) -> dict:
     seg = _seg(pid, seg_id)
     engine = project_engine(pid)
@@ -133,6 +146,7 @@ def generate(pid: str, seg_id: str, voice: str | None = None, model: str | None 
         return generate_kokoro(pid, seg_id, voice)
     if engine == "orpheus":
         return generate_orpheus(pid, seg_id, voice)
+    _no_gemini()
     from ..story.projects import require
     voice = _voice(pid, seg, voice)
     model = model or (require(pid).settings or {}).get("tts_model") or get_setting("gemini_tts_model", "gemini-3.8-flash-tts")
@@ -260,6 +274,7 @@ def generate_joined(pid: str, seg_ids: list[str], voice: str | None = None, mode
     line's stored info in order, or None when the answer could not be cut cleanly (the caller then asks line by
     line). Provider errors (rate limit, daily quota) are raised as they are."""
     from ..story.projects import require
+    _no_gemini()
     segs = [dict(_seg(pid, sid), id=sid) for sid in seg_ids]
     if not joined_fits(segs):
         return None

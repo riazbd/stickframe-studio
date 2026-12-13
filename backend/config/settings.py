@@ -33,7 +33,8 @@ DEFAULT_SETTINGS: dict = {
     "gemini_tts_model": "gemini-3.8-flash-tts",
     "gemini_tts_consent": False,
     "default_voice": None,
-    "tts_fallback_chatterbox": True,  # Chatterbox on Kaggle's free GPU (whole video), the voice after Gemini (2026-12-13)
+    "tts_gemini": False,  # owner 2026-12-13: no Gemini voice; Orpheus, then Chatterbox, then Kokoro
+    "tts_fallback_chatterbox": True,  # Chatterbox on Kaggle's free GPU (whole video), after Orpheus (2026-12-13)
     "tts_fallback_orpheus": True,  # Groq's free Orpheus voice (whole video) before Kokoro, when it fits the day's allowance
     "orpheus_voice_female": "hannah",
     "orpheus_voice_male": "daniel",

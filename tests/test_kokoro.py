@@ -135,6 +135,7 @@ def test_gemini_not_asked_again_after_its_daily_quota(client):
 def test_per_minute_limit_waits_and_keeps_gemini(client, monkeypatch):
     """Gemini's free tier allows 3 requests a minute: a long video failed every line after the sixth. The batch waits
     the minute out and asks again, and the video keeps one Gemini voice."""
+    monkeypatch.setattr("backend.audio.segments_service.gemini_voice_on", lambda: True)  # the Gemini path, if switched back on
     from backend.jobs import handlers
     from backend.providers.base import RateLimited
     state = {"n": 0, "slept": []}
@@ -188,6 +189,7 @@ def _owl_doc(title, lines):
 def test_whole_short_is_voiced_with_one_gemini_request(client, monkeypatch):
     """Gemini's free tier allows 10 voice requests a day. One request per line spent them all on the first Short;
     one request per Short lets the chosen voice narrate up to ten."""
+    monkeypatch.setattr("backend.audio.segments_service.gemini_voice_on", lambda: True)  # the Gemini path, if switched back on
     sr = 48000
     calls = []
 
