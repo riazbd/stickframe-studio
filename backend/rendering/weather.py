@@ -19,6 +19,7 @@ Indoors only the light reaches the room: a storm's flashes through the windows, 
 from __future__ import annotations
 
 import math
+import re
 import zlib
 
 import numpy as np
@@ -364,12 +365,26 @@ class Weather:
         return img
 
 
+_INSIDE = re.compile(r"\b(?:kitchen|office|bedroom|bathroom|living room|room|hall|hallway|corridor|lobby|classroom|"
+                     r"lab|basement|cellar|attic|elevator|stairwell|inside|interior|indoors?|cubicle|library|museum|"
+                     r"theater|cinema|gym|hospital|ward|apartment|flat|cabin|diner|restaurant|cafe|bar|shop|store|"
+                     r"supermarket|mall|bank|station hall|garage|warehouse|church|studio)\b", re.I)
+_OUTSIDE = re.compile(r"\b(?:outside|front|storefront|outdoors?|front of|exterior|street|sidewalk|patio|terrace|porch|yard|garden|"
+                      r"park|parking lot|roof|rooftop|field|road|highway|beach|forest|courtyard|plaza|square)\b", re.I)
+
+
+def indoor_words(location: str) -> bool:
+    """Inflation Short 2026-12-13: the storyboard said "street" for a scene whose location was a kitchen, the painter
+    painted the kitchen, and rain fell inside it. The place's own words decide whether it is under a roof."""
+    return bool(_INSIDE.search(location)) and not _OUTSIDE.search(location)
+
+
 def for_scene(scene: dict, style, fmt: str, w: int, h: int, ground: float | None = None) -> "Weather":
     """The weather layer of one scene, the same for the compositor (drawing) and the runtime (wind on hair)."""
     from .sets import EXTERIORS
     spec = scene.get("background") or {}
     tpl = spec.get("template", "blank")
-    outdoor = tpl in EXTERIORS
+    outdoor = tpl in EXTERIORS and not indoor_words(str(spec.get("location") or ""))
     place = "|".join(str(spec.get(k, "")) for k in ("template", "location", "view")) + "|" + str(scene.get("cast_seed", ""))
     kind = spec.get("weather") or default_kind(spec, outdoor, place)
     if not getattr(style.traits, "weather", True):

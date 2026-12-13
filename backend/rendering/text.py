@@ -1,6 +1,8 @@
 """Font registry and raster text drawing (PIL), with glyph-coverage checks."""
 from __future__ import annotations
 
+import re
+
 from functools import lru_cache
 from pathlib import Path
 
@@ -48,12 +50,16 @@ def get_font(name: str, size: int, weight: int | None = None) -> ImageFont.FreeT
     return f
 
 
-@lru_cache(maxsize=16)
 def _cmap(name: str) -> frozenset[int]:
     """Code points the font actually contains (parsed from the TrueType cmap)."""
+    return _cmap_file(str(font_path(name)))
+
+
+@lru_cache(maxsize=16)
+def _cmap_file(path: str) -> frozenset[int]:
     import struct
 
-    data = font_path(name).read_bytes()
+    data = Path(path).read_bytes()
     num_tables = struct.unpack(">H", data[4:6])[0]
     cmap_off = None
     for i in range(num_tables):
@@ -89,6 +95,25 @@ def missing_glyphs(name: str, text: str) -> list[str]:
     if not cmap:
         return []
     return sorted({ch for ch in text if not ch.isspace() and ord(ch) not in cmap})
+
+
+# Inflation Short 2026-12-13: "$2 \u2192 $4" showed an empty box where the arrow was. A sign the font lacks is
+# written in words or plain letters; anything else it lacks is left out rather than drawn as a box.
+GLYPH_SUBS = {"\u2192": " to ", "\u279c": " to ", "\u27a1": " to ", "\u21d2": " to ", "\u27f6": " to ", "\u2190": " from ",
+              "\u2191": " up ", "\u2193": " down ", "\u2248": "about ", "\u2260": "not ", "\u00d7": "x", "\u2264": "<=",
+              "\u2265": ">=", "\u2026": "...", "\u2014": ", ", "\u2013": "-", "\u2018": "'", "\u2019": "'",
+              "\u201c": '"', "\u201d": '"', "\u2022": "-", "\u2713": "yes", "\u2717": "no", "\u20ac": "EUR ", "\u00a3": "GBP "}
+
+
+def drawable_text(font: ImageFont.FreeTypeFont, text: str) -> str:
+    try:
+        cmap = _cmap_file(str(font.path))
+    except Exception:  # noqa: BLE001 - not a file font: draw as given
+        return text
+    if not cmap or all(ch.isspace() or ord(ch) in cmap for ch in text):
+        return text
+    out = "".join(ch if ch.isspace() or ord(ch) in cmap else GLYPH_SUBS.get(ch, "") for ch in text)
+    return re.sub(r"\s{2,}", " ", out).strip()
 
 
 def text_size(font: ImageFont.FreeTypeFont, text: str, stroke: int = 0) -> tuple[int, int, int, int]:
@@ -138,6 +163,7 @@ def render_text_block(lines: list[tuple[str, ImageFont.FreeTypeFont, tuple]], al
     """Render lines [(text, font, rgba)] into a tight RGBA image."""
     metrics = []
     for txt, font, color in lines:
+        txt = drawable_text(font, txt)
         bb = font.getbbox(txt, stroke_width=stroke)
         metrics.append((txt, font, color, bb))
     width = max(bb[2] - bb[0] for *_, bb in metrics) if metrics else 1
