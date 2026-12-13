@@ -861,6 +861,16 @@ def pizza(p):
             E(-2.5, -7, 1.6, 1.6, "accent", stroke=False), E(2.6, -6, 1.5, 1.5, "accent", stroke=False), E(0, -1, 1.3, 1.3, "accent", stroke=False)]
 
 
+def toast(p):
+    # a slice of bread: crust round the soft middle, the domed top of a loaf
+    crust = [(-7, 0), (-7, -9)] + cubic((-7, -9), (-10, -15), (-3, -17), (0, -15), 8) + \
+        cubic((0, -15), (3, -17), (10, -15), (7, -9), 8) + [(7, 0)]
+    crumb = [(-5.4, -1.4), (-5.4, -9)] + cubic((-5.4, -9), (-7.6, -13.4), (-2.6, -15), (0, -13.4), 8) + \
+        cubic((0, -13.4), (2.6, -15), (7.6, -13.4), (5.4, -9), 8) + [(5.4, -1.4)]
+    k = 0.6  # drawn at a phone's size: a held slice the size of her head hid the face (frames 2026-12-13)
+    return [P([(x * k, y * k) for x, y in crust], "wood"), P([(x * k, y * k) for x, y in crumb], "glow", stroke=False)]
+
+
 def guitar(p):
     body = cubic((0, 6), (-12, 6), (-10, -6), (-4, -8), 10) + cubic((-4, -8), (-7, -14), (-3, -18), (0, -17), 8) + \
         cubic((0, -17), (3, -18), (7, -14), (4, -8), 8) + cubic((4, -8), (10, -6), (12, 6), (0, 6), 10)
@@ -1005,6 +1015,7 @@ _reg("headphones", "Headphones", "center", (20, 15), headphones, {}, {}, tags=("
 _reg("briefcase", "Briefcase", "grip", (26, 22), briefcase, {}, {}, (0, 0), True, ("office", "work"))
 _reg("bicycle", "Bicycle", "bottom", (60, 33), bicycle, {}, {}, tags=("vehicle", "sport"))
 _reg("apple", "Apple", "grip", (14, 14), apple, {}, {}, (0, -4), True, ("food",))
+_reg("toast", "Slice of toast", "grip", (9, 10), toast, {}, {}, (0, -5), True, ("food",))
 _reg("pizza", "Pizza slice", "grip", (18, 20), pizza, {}, {}, (0, -10), True, ("food",))
 _reg("guitar", "Guitar", "grip", (24, 51), guitar, {}, {}, (0, -24), True, ("music",))
 _reg("bricks", "Building bricks", "bottom", (30, 23), bricks, {"count": 6}, {"count": "1..6 (animate to build up)"}, tags=("toy", "building"))

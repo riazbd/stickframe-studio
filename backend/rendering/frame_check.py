@@ -10,6 +10,8 @@ after the video was made, by the visual judge or by eye. This check measures the
   off_the_seat     a seated person whose chair is not under them, or who has no chair
   thing_in_air     a thing that stands on the floor drawn above the floor
   wrong_place      a campfire or a tree in a room, a bed or a TV outdoors
+  person_off_side  a person walked or placed past the side of the picture the camera shows (Three-Trip Short,
+                   2026-12-13: a walk to x 0.9 left her half out of a Short's frame)
 
 Each fault has a repair; the scene is repaired and checked again, and whatever is left is reported with the render.
 """
@@ -17,7 +19,9 @@ from __future__ import annotations
 
 import copy
 
-CODES = ("person_in_air", "person_cut_off", "off_the_seat", "thing_in_air", "wrong_place")
+CODES = ("person_in_air", "person_cut_off", "off_the_seat", "thing_in_air", "wrong_place", "person_off_side")
+SIDE_MARGIN = 0.13  # a person's centre stays this far inside the picture's sides, as fit_group keeps a group (arms, props)
+SIDE_KEEP = (0.3, 0.7)  # where a repaired walk ends: the middle of the stage, which every shot shows
 SEAT_DX = 0.05      # a chair's centre at most this far from the sitter, as a fraction of the frame width
 SEAT_DY = 0.015     # and its feet line at most this far from the sitter's, as a fraction of the frame height
 AIR_SLACK = 0.005   # feet this far above the horizon still count as on the floor (rounding)
@@ -71,6 +75,7 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
     moving = {e.get("target") for e in scene.get("animation_events") or []
               if e.get("action") not in ("prop_reveal", "prop_hide", "prop_state", "prop_shake", "light_on", "light_off")}
     rt = _runtime(scene, style, fmt, w, h)
+    leaving = {e.get("target") for e in scene.get("animation_events") or [] if e.get("action") in ("enter", "exit")}
     sitters = {r for r, c in specs.items() if c.get("pose") == "sit" and not c.get("in_vehicle") and c.get("visible", True)}
     dur = float(scene.get("duration", 1.0) or 1.0)
     for k in SAMPLES:
@@ -85,6 +90,11 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 add("person_in_air", c.ref, f"{c.ref}'s feet are above the floor ({c.y / h:.2f} of the frame, floor from {rt.horizon:.2f})")
             if c.y > h * 0.995:
                 add("person_cut_off", c.ref, f"{c.ref}'s feet are below the frame")
+            if k > 0.05 and c.ref not in leaving and fs.camera:
+                cx, _cy, z, ox, _oy = fs.camera
+                sx = ((c.x - cx + ox) * z + w / 2) / w
+                if not SIDE_MARGIN <= sx <= 1 - SIDE_MARGIN:
+                    add("person_off_side", c.ref, f"{c.ref} stands at {sx:.2f} of the picture's width, at its edge")
         for p in fs.props:
             spec = pspecs.get(p.ref) or {}
             if p.opacity < 0.5 or p.held_by or spec.get("held_by") or p.layer != "main" or p.prop_id not in floor_things \
@@ -127,6 +137,26 @@ def _repair(scene: dict, issues: list[dict], fmt: str) -> list[str]:
         if ("thing_in_air", q.get("ref")) in refs:
             q["y"] = None
             done.append("thing_on_floor")
+    lo, hi = SIDE_KEEP
+    for c in scene.get("characters") or []:
+        if ("person_off_side", c.get("ref")) not in refs:
+            continue
+        c["x"] = round(min(hi, max(lo, float(c.get("x", 0.5) or 0.5))), 3)
+        for e in scene.get("animation_events") or []:
+            p = e.get("params") or {}
+            if e.get("target") == c.get("ref") and e.get("action") in ("walk_to", "run_to") and isinstance(p.get("x"), (int, float)):
+                p["x"] = round(min(hi, max(lo, float(p["x"]))), 3)
+        x = float(c["x"])
+        for sh in scene.get("shots") or []:
+            # a close shot aimed elsewhere (an insert of the cat, the judge's "frame with nobody in it") turns to take
+            # her in: halfway when the two are close, on her when they are not
+            if not isinstance(sh.get("focus_x"), (int, float)):
+                continue
+            fx = float(sh["focus_x"])
+            if float(sh.get("zoom", 1.0) or 1.0) > 1.15:
+                fx = (fx + x) / 2 if abs(fx - x) < 0.2 else x
+            sh["focus_x"] = round(min(0.7, max(0.3, fx)), 3)
+        done.append("person_in_frame")
     if "off_the_seat" in codes:
         stage_sitting(scene, fmt)
         done.append("seat_under_sitter")
@@ -210,7 +240,7 @@ def _repeat(lk: dict | None, looks: list[dict | None]) -> int | None:
 
 def vary_film(scenes: list[dict], style, fmt: str, w: int, h: int) -> tuple[list[dict], list[dict]]:
     """(scenes, report). A scene whose end picture looks like an earlier one gets a gesture that still shows then."""
-    from ..storyboard.builder import fitting_poses
+    from ..storyboard.builder import ACTED_POSES, fitting_poses
     report: list[dict] = []
     looks: list[dict | None] = []
     used: dict[str, int] = {}
@@ -225,7 +255,7 @@ def vary_film(scenes: list[dict], style, fmt: str, w: int, h: int) -> tuple[list
         if twin is not None:
             spec = next((c for c in sc.get("characters") or [] if c.get("ref") == lk["ref"]), None)
             dur = float(sc.get("duration", 0) or 0)
-            if spec is not None and dur >= 1.2 and not spec.get("in_vehicle"):
+            if spec is not None and dur >= 1.2 and not spec.get("in_vehicle") and spec.get("pose") not in ACTED_POSES:
                 pool = SEATED_GESTURES if spec.get("pose") == "sit" else GESTURES
                 mood = str(spec.get("expression") or "neutral")
                 if mood in DARK:

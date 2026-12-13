@@ -699,7 +699,7 @@ NAMED_PROPS = {
     "microphone": "microphone", "mic": "microphone", "popcorn": "popcorn", "ticket": "ticket", "ladder": "ladder",
     "plant": "plant", "houseplant": "plant", "envelope": "envelope", "letter": "envelope", "pen": "pen", "pencil": "pen",
     "camera": "camera", "headphones": "headphones", "earbuds": "headphones", "briefcase": "briefcase", "bicycle": "bicycle",
-    "bike": "bicycle", "swing set": "swing_set", "swingset": "swing_set", "swings": "swing_set", "apple": "apple", "pizza": "pizza", "guitar": "guitar", "building blocks": "bricks", "toy blocks": "bricks",
+    "bike": "bicycle", "swing set": "swing_set", "swingset": "swing_set", "swings": "swing_set", "apple": "apple", "pizza": "pizza", "toast": "toast", "bagel": "toast", "sandwich": "toast", "guitar": "guitar", "building blocks": "bricks", "toy blocks": "bricks",
     "resume": "document", "r\u00e9sum\u00e9": "document", "cv": "document", "contract": "document", "document": "document",
     "report": "document", "paperwork": "document", "campfire": "campfire", "bonfire": "campfire", "alarm": "alarm_clock",
     "alarm clock": "alarm_clock", "shopping bag": "shopping_bag", "suitcase": "suitcase", "luggage": "suitcase",
@@ -1358,6 +1358,62 @@ def lay_down_leads(scenes: list[dict], narration: dict[str, str], poses: set | N
     return notes
 
 
+# Three-Trip Short 2026-12-13, judge: "the narration describes specific actions like 'tying a shoelace' that are not
+# depicted". Story/visual mismatch was 49 of 256 judge notes. Everyday things a line says the lead does with the body
+# are acted out: down on one knee to tie a lace or look under the couch, eyes on the phone in the hand to scroll.
+ACT_DOWN = re.compile(
+    r"\b(?:ti(?:e|es|ed|ying)\s+(?:\w+\s+){0,3}?(?:(?:shoe)?laces?|shoes?|sneakers?|boots?)|lac(?:e|es|ed|ing)\s+up|"
+    r"(?:look|looks|looked|looking|search\w*|dig\w*|reach\w*|feel\w*|fish\w*)\s+under\s+(?:the|her|his|their|my|your)\s+"
+    r"(?:bed|couch|sofa|desk|table|seat|car)|on\s+(?:her|his|their|my|your)\s+knees|kneel\w*|crouch\w*|squat\w*)\b", re.I)
+ACT_SCREEN = re.compile(
+    r"\b(?:scroll\w*|texting|swip(?:e|es|ed|ing)\b|tap\w*\s+(?:at\s+)?(?:the|her|his|their|my|your)\s+(?:screen|phone)|"
+    r"tap\w*\s+the\s+(?:app|notification)|(?:check|checks|checked|checking)\s+(?:her|his|their|my|your|the)\s+phone|"
+    r"reads?\s+(?:the|her|his|their)\s+(?:screen|text|message|notification)|unlock\w*\s+(?:her|his|their|the|my|your)\s+phone|"
+    r"(?:stares?|staring|glanc\w*|looks?|looking)\s+(?:down\s+)?at\s+(?:the|her|his|their|my|your)\s+(?:phone|screen))\b", re.I)
+ACTED_POSES = {"crouch", "lying"}  # a resting pose the line chose: no second beat or end gesture stands them up
+_UPRIGHT = {"sit", "stand", "jump", "walk_to", "run_to", "enter", "exit", "celebrate", "wave", "point", "step_back"}
+
+
+def act_out_lines(scenes: list[dict], narration: dict[str, str] | None, poses: set | None) -> list[str]:
+    notes = []
+    if not narration or poses is None:
+        return notes
+    for sc in scenes:
+        text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        lead = next((c for c in sc.get("characters", []) or [] if c.get("visible", True) and not c.get("in_vehicle")), None)
+        if not text or lead is None or lead.get("pose") == "lying":
+            continue
+        ref = lead.get("ref")
+        evs = sc.setdefault("animation_events", [])
+        if any(e.get("target") == ref and e.get("action") in ("walk_to", "run_to", "enter", "exit", "jump") for e in evs):
+            continue  # on the move: the walk is the action
+        props = sc.setdefault("props", [])
+        if ACT_DOWN.search(text) and "crouch" in poses:
+            lead["pose"] = "crouch"
+            sc["props"] = [q for q in props if q.get("ref") != f"seat_{ref}"]
+            sc["animation_events"] = [e for e in evs if not (e.get("target") == ref and e.get("action") in _UPRIGHT)
+                                      and (e.get("params") or {}).get("target_ref") != f"seat_{ref}"]
+            notes.append(f"{sc.get('scene_id')}: the line has {ref} down low")
+        elif ACT_SCREEN.search(text) and "hold" in poses:
+            phone = next((q for q in props if q.get("prop_id") == "phone"), None)
+            busy = {str(q.get("held_by") or "") for q in props if q.get("held_by") and q is not phone}
+            if f"{ref}.f" in busy:
+                continue
+            if phone is None:
+                phone = {"ref": f"phone_{ref}", "prop_id": "phone", "x": float(lead.get("x", 0.5)), "scale": 1.0}
+                props.append(phone)
+            phone.update(held_by=f"{ref}.f", x=float(lead.get("x", 0.5)), y=None, layer="main",
+                         scale=min(float(phone.get("scale", 1.0) or 1.0), NAMED_HELD_SCALE))
+            lead["pose"] = "hold"
+            sc["animation_events"] = [e for e in evs if not (e.get("target") == phone["ref"] and e.get("action") in _PROP_MOVES)
+                                      and not (e.get("target") == ref and e.get("action") in FRONT_HAND | {"point", "give"})]
+            sc["animation_events"].append({"id": f"act_{len(evs)}", "action": "look", "target": ref, "start": 0.1,
+                                           "duration": 0.5, "params": {"target_ref": phone["ref"], "hold": True},
+                                           "ease": "ease_in_out", "intent": "auto: eyes on the phone the line names"})
+            notes.append(f"{sc.get('scene_id')}: the line has {ref} on the phone")
+    return notes
+
+
 # judge 2026-12-12 (locker, lantern): "the same stiff pose, hand to head" in frame after frame. think and hide
 # both bring a hand to the face; a scared lead now moves through poses that keep the face clear
 THRILLER_POSES = ["cautious", "freeze", "lean_in", "crouch", "step_back"]
@@ -1574,7 +1630,7 @@ def second_beat(scene: dict, poses: set | None, index: int = 0) -> dict:
            for e in evs):
         return scene
     cur = lead.get("pose", "stand")
-    if cur == "lying":  # a second pose would stand the figure up off the bed
+    if cur in ACTED_POSES:  # a second pose would stand the figure up off the bed, or up from tying a lace
         return scene
     # a pose name is only usable here if it is also a storyboard action ("determined" is a pose, not an action: it
     # failed validation and threw away every AI storyboard with an angry or proud lead)
@@ -1927,7 +1983,7 @@ def vary_base_poses(scenes: list[dict]) -> int:
                 or next((f for f in POSE_FAMILIES if pose in f), None)
             if pose == "sit" and not c.get("in_vehicle") and c.get("visible", True):
                 fam = SIT_FAMILY
-            if not fam or c.get("in_vehicle") or not c.get("visible", True):
+            if not fam or c.get("in_vehicle") or not c.get("visible", True) or pose in ACTED_POSES:
                 continue
             if used.get((cid, pose), 0) >= BASE_POSE_MAX and pose == "sit":
                 alts = fitting_poses(sc, c, list(SIT_FAMILY[1:]))
@@ -2342,6 +2398,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         weather_beats(scenes, narration)
     if narration:
         expression_beats(scenes, narration, set(st.expressions()) if hasattr(st, "expressions") else set())
+    act_out_lines(scenes, narration, poses)
     prev_pose = None
     for i, sc in enumerate(scenes):
         if fmt == "short":

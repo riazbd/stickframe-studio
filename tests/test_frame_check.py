@@ -46,11 +46,21 @@ HARD = {
     "box_in_the_air": _scene([_sitter(pose="stand")], [{"ref": "b", "prop_id": "box", "x": 0.7, "y": 0.25}]),
     # a TV standing on the grass
     "tv_outdoors": _scene([_sitter(pose="stand")], [{"ref": "t", "prop_id": "tv", "x": 0.7}], template="field"),
+    # The Three-Trip Departure: a walk to x 0.9 left her half out of the Short's frame
+    "walked_off_the_side": dict(_scene([_sitter(pose="stand", x=0.5)], [], template="hallway",
+                                       events=[{"id": "e1", "action": "walk_to", "target": "a", "start": 0.0,
+                                                "duration": 1.5, "params": {"x": 0.9}}]),
+                                shots=[{"start": 0.0, "focus_x": 0.711, "focus_y": 0.494, "zoom": 1.9, "label": "close"},
+                                       {"start": 1.7, "focus_x": 0.5, "focus_y": 0.494, "zoom": 1.0, "label": "wide"}]),
+    # an insert on the cat at the far side left a frame with nobody in it
+    "insert_without_her": dict(_scene([_sitter(pose="stand", x=0.3)], [{"ref": "c", "prop_id": "cat", "x": 0.75}],
+                                      template="hallway"),
+                               shots=[{"start": 0.0, "focus_x": 0.75, "focus_y": 0.52, "zoom": 2.0, "label": "insert"}]),
 }
 
 EXPECT = {"sitter_set_back": "off_the_seat", "sitter_moved_to_open_floor": None, "sitter_without_chair": "off_the_seat",
           "campfire_in_bedroom": "wrong_place", "person_in_the_air": "person_in_air", "box_in_the_air": "thing_in_air",
-          "tv_outdoors": "wrong_place"}
+          "tv_outdoors": "wrong_place", "walked_off_the_side": "person_off_side", "insert_without_her": "person_off_side"}
 
 
 @pytest.mark.parametrize("name", sorted(HARD))

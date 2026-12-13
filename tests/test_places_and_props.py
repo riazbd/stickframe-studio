@@ -242,3 +242,46 @@ def test_an_elevator_panel_hangs_on_the_wall():
     hang_wall_props([sc], 0.8)
     q = sc["props"][0]
     assert q["y"] < 0.8 - 0.1 and q["layer"] == "background"
+
+
+def _one(text, pose="sit", props=None, evs=None):
+    sc = {"scene_id": "s1", "narration_segment_ids": ["n1"], "duration": 3.0,
+          "characters": [{"ref": "a", "character_id": "juno", "pose": pose, "x": 0.5}],
+          "props": props or [], "animation_events": evs or []}
+    return sc, {"n1": text}
+
+
+def test_tying_a_shoelace_is_down_on_one_knee_not_on_a_chair():
+    from backend.storyboard.builder import act_out_lines
+    sc, nar = _one("She pauses to tie the loose shoelace before stepping out.",
+                   props=[{"ref": "seat_a", "prop_id": "chair", "x": 0.5}],
+                   evs=[{"target": "a", "action": "sit"}, {"target": "a", "action": "nod"}])
+    act_out_lines([sc], nar, {"crouch", "hold", "sit"})
+    assert sc["characters"][0]["pose"] == "crouch"
+    assert not sc["props"] and [e["action"] for e in sc["animation_events"]] == ["nod"]
+
+
+def test_scrolling_puts_the_phone_in_her_hand():
+    from backend.storyboard.builder import act_out_lines
+    sc, nar = _one("She keeps scrolling while the kettle boils.", pose="point",
+                   evs=[{"target": "a", "action": "point"}])
+    act_out_lines([sc], nar, {"crouch", "hold"})
+    assert sc["characters"][0]["pose"] == "hold"
+    assert sc["props"][0]["prop_id"] == "phone" and sc["props"][0]["held_by"] == "a.f"
+    assert [e["action"] for e in sc["animation_events"]] == ["look"]
+
+
+def test_a_walk_is_left_alone_and_a_plain_line_changes_nothing():
+    from backend.storyboard.builder import act_out_lines
+    sc, nar = _one("She ties her shoes while running out.", pose="stand",
+                   evs=[{"target": "a", "action": "run_to"}])
+    act_out_lines([sc], nar, {"crouch", "hold"})
+    assert sc["characters"][0]["pose"] == "stand"
+    sc, nar = _one("She wonders where the morning went.", pose="think")
+    act_out_lines([sc], nar, {"crouch", "hold"})
+    assert sc["characters"][0]["pose"] == "think" and not sc["props"]
+
+
+def test_toast_is_a_named_thing():
+    from backend.storyboard.builder import named_props
+    assert named_props("One shoe untied, toast clamped between teeth.") == ["toast"]
