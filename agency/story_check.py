@@ -89,3 +89,63 @@ def notes_for_rewrite(prev_notes: str, verdict: dict) -> str:
            f"the opening. Their notes on the old draft: {probs}. Their suggestions: {fixes}.")
     base = str(prev_notes or "").split(REJECT_MARK)[0]
     return base[: max(0, NOTES_MAX - len(add))] + add
+
+
+PATCH_MIN = 5.5   # a draft this close gets its flagged lines rewritten in place instead of being thrown away
+PATCH_MAX_EDITS = 8
+
+PATCH_PROMPT = """You are the head writer fixing a narration for an animated {kind}. Channel topic: {topic}.
+Below are its numbered lines. A reviewer found these problems: {probs}
+Their suggestions: {fixes}
+
+Fix the problems by rewriting only the lines that cause them (at most {n} lines). Keep every other line as it is,
+keep the same story, characters and ending, and keep each new line about as long as the old one. Each new line is
+something the narrator SAYS out loud in plain words, never a description of what is on screen. Use only real facts
+and believable everyday prices.
+
+LINES:
+{lines}
+
+Return JSON only: {{"edits":[{{"line":number,"text":"new line"}}]}}"""
+
+
+def patch_lines(ask_json, doc: dict, verdict: dict, topic: str, fmt: str = "short", is_stage=None) -> dict | None:
+    """A copy of doc with the lines the reviewer flagged rewritten, or None when the model gave nothing usable.
+    2026-12-13: drafts scoring 7.17 and 7.33 were thrown away for one or two bad lines and the next fresh draft
+    scored lower, so whole videos were lost. The model's edits are untrusted text: only line numbers that exist are
+    used, each new line is clamped, and a line that reads as a stage direction is ignored."""
+    segs = doc.get("segments") or []
+    if not segs:
+        return None
+    numbered = "\n".join(f"{i + 1}. {str(s.get('text', '')).strip()}" for i, s in enumerate(segs))
+    if len(numbered) > 14000:
+        return None
+    kind = "long-form video" if fmt == "long" else "Short"
+    try:
+        d = ask_json(PATCH_PROMPT.format(kind=kind, topic=str(topic)[:200], n=PATCH_MAX_EDITS, lines=numbered,
+                                         probs="; ".join(verdict.get("problems") or [])[:1200],
+                                         fixes="; ".join(verdict.get("fixes") or [])[:1200]), 2500)
+    except Exception:  # noqa: BLE001 - no free model answered
+        return None
+    edits = d.get("edits") if isinstance(d, dict) else None
+    if not isinstance(edits, list):
+        return None
+    import copy
+    out = copy.deepcopy(doc)
+    done = 0
+    for e in edits[:PATCH_MAX_EDITS]:
+        if not isinstance(e, dict):
+            continue
+        try:
+            i = int(e.get("line")) - 1
+        except (TypeError, ValueError):
+            continue
+        new = " ".join(str(e.get("text") or "").split())[:400]
+        if not (0 <= i < len(segs)) or not new or (is_stage and is_stage(new)):
+            continue
+        old = str(out["segments"][i].get("text", ""))
+        if new == old.strip() or len(new.split()) > 3 * max(4, len(old.split())):
+            continue
+        out["segments"][i]["text"] = new
+        done += 1
+    return out if done else None

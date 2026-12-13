@@ -161,7 +161,57 @@ def test_stage_repair_rewrites_only_bad_lines_and_keeps_the_picture():
     assert segs[2]["visual"].startswith("Cut to the other driver")
     assert f.calls.count("/projects/prj_x/script/revise-segment") == 2
     assert cand["doc"]["segments"][1]["text"].startswith("A thought bubble")   # original untouched
-    assert Fake('Then a badge appears.')._repair_stage("prj_x", cand, lambda m: None) is None
+    # 2026-12-13: a repair that keeps describing the screen no longer throws the draft away: after one stricter
+    # try the line leaves the narration and its picture joins the line before
+    stubborn = Fake('Then a badge appears.')
+    out = stubborn._repair_stage("prj_x", cand, lambda m: None)
+    assert stubborn.calls.count("/projects/prj_x/script/revise-segment") == 4
+    segs = out["doc"]["segments"]
+    assert [s["text"] for s in segs] == ["They cut you off."]
+    assert "thought bubble" in segs[0]["visual"] and "hospital badge" in segs[0]["visual"]
+
+
+def test_flagged_lines_are_rewritten_in_place_and_bad_edits_are_ignored():
+    from agency import story_check
+    from agency.factory import is_stage
+    doc = {"segments": [{"text": "You find a treehouse for sale.", "visual": "pines"},
+                        {"text": "A tow driver pays five hundred dollars for a fifty thousand dollar treehouse."},
+                        {"text": "You learn that cash in hand beats a price on paper."}]}
+    verdict = {"problems": ["line 2: the price is not believable"], "fixes": ["make the offer fair"]}
+    def ask(prompt, max_tokens):
+        assert "2. A tow driver" in prompt and "price is not believable" in prompt
+        return {"edits": [{"line": 2, "text": "A neighbor offers you half what you paid, in cash, tonight."},
+                          {"line": 9, "text": "out of range"}, {"line": 1, "text": "A price tag appears on screen."},
+                          {"line": "x", "text": "junk"}]}
+    out = story_check.patch_lines(ask, doc, verdict, "money", "short", is_stage)
+    assert [s["text"] for s in out["segments"]] == ["You find a treehouse for sale.",
+                                                    "A neighbor offers you half what you paid, in cash, tonight.",
+                                                    "You learn that cash in hand beats a price on paper."]
+    assert out["segments"][0]["visual"] == "pines" and doc["segments"][1]["text"].startswith("A tow driver")
+    assert story_check.patch_lines(lambda p, m: {"edits": []}, doc, verdict, "money") is None
+    assert story_check.patch_lines(lambda p, m: "nonsense", doc, verdict, "money") is None
+
+
+def test_a_close_draft_is_fixed_line_by_line_before_a_fresh_one_is_written():
+    from agency import factory, story_check
+
+    class Fake(factory.Factory):
+        def __init__(self):
+            self.saved = None
+
+        def post(self, path, body=None):
+            self.saved = body["doc"]
+            return {"id": "scr_3", "doc": body["doc"], "checks": {"passed": True}}
+
+        def ask_json(self, prompt, max_tokens=1200):
+            if "numbered lines" in prompt:
+                return {"edits": [{"line": 1, "text": "You pay twenty dollars for water you could get free."}]}
+            return {**{k: 8 for k in story_check.KEYS}, "problems": [], "fixes": []}
+
+    cand = {"doc": {"segments": [{"text": "Water costs a fortune, ten thousand dollars a bottle."}]}}
+    got = Fake()._patch("prj_x", cand, {"problems": ["fake price"], "fixes": []}, {"topic": "money"}, "short", 3, print)
+    saved, verdict = got
+    assert verdict["verdict"] == "pass" and saved["doc"]["segments"][0]["text"].startswith("You pay twenty")
 
 
 def test_shorts_layout_moves_props_off_figures_but_not_furniture():

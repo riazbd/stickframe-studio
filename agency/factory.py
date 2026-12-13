@@ -56,6 +56,25 @@ REPAIR_INSTRUCTION = ("This line describes what is on screen instead of being sa
                       "(appears, shows, bubble, badge, icon, banner, cut to, zoom, in bold, on screen).")
 
 
+STRICT_REPAIR = (" Your last answer still described the picture. Write what a storyteller says aloud, for example "
+                 "'You check the price twice.' instead of 'A price tag appears.'")
+
+
+def _merge_silent(segs: list) -> list:
+    """Segments whose line left the narration hand their picture to the line before (or after) them."""
+    out = []
+    for s in segs:
+        if str(s.get("text", "")).strip() or not out:
+            out.append(s)
+        else:
+            out[-1]["visual"] = "; ".join(x for x in (out[-1].get("visual"), s.get("visual")) if x)[:400]
+    if out and not str(out[0].get("text", "")).strip():
+        first = out.pop(0)
+        if out:
+            out[0]["visual"] = "; ".join(x for x in (first.get("visual"), out[0].get("visual")) if x)[:400]
+    return out
+
+
 def script_words(doc: dict) -> int:
     return sum(len(re.sub(r"\[[^\]]*\]", " ", s.get("text", "")).split()) for s in (doc.get("segments") or []))
 
@@ -89,16 +108,48 @@ class Factory:
             except FactoryError as e:
                 log(f"stage repair failed: {e}")
                 return None
-            if not new or is_stage(new):
-                log("stage repair produced another stage line")
-                return None
+            if new and is_stage(new):  # one more try, told plainly what went wrong
+                try:
+                    new = self.post(f"/projects/{pid}/script/revise-segment",
+                                    {"text": text[:2000], "instruction": REPAIR_INSTRUCTION + STRICT_REPAIR})["text"].strip()
+                except FactoryError:
+                    new = ""
             seg["visual"] = "; ".join(x for x in (seg.get("visual"), text) if x)[:400]
+            if not new or is_stage(new):
+                # 2026-12-13: whole drafts were thrown away here; the line now leaves the narration and stays a picture
+                log("stage repair produced another stage line: the line stays a picture only")
+                seg["text"] = ""
+                continue
             seg["text"] = new
+        doc["segments"] = _merge_silent(doc.get("segments") or [])
         saved = self.post(f"/projects/{pid}/script", {"doc": doc, "note": "agency: stage directions rewritten as narration"})
         if not (saved.get("checks") or {}).get("passed", True):
             log("stage repair failed StickFrame checks")
             return None
         return saved
+
+    def _patch(self, pid: str, cand: dict, verdict: dict, niche: dict, fmt: str, min_words: int, log):
+        """(saved draft, new verdict) after the flagged lines are rewritten in place, or None."""
+        doc = story_check.patch_lines(self.ask_json, cand["doc"], verdict, niche.get("topic", ""), fmt, is_stage)
+        if doc is None:
+            log("line fix gave nothing usable")
+            return None
+        if stage_lines(doc) >= 2 or script_words(doc) < min_words:
+            log("line fix made the script worse; keeping the old draft")
+            return None
+        try:
+            saved = self.post(f"/projects/{pid}/script", {"doc": doc, "note": "agency: story-check lines rewritten"})
+        except FactoryError as e:
+            log(f"line fix could not be saved: {e}")
+            return None
+        if not (saved.get("checks") or {}).get("passed", True):
+            log("line fix failed StickFrame checks")
+            return None
+        again = story_check.review(self.ask_json, saved["doc"], niche.get("topic", ""), fmt)
+        if again["verdict"] == "unchecked":
+            return None
+        log(f"after the line fix the story check gave {again['score']}")
+        return saved, again
 
     def up(self) -> bool:
         try:
@@ -225,6 +276,12 @@ class Factory:
             if verdict["verdict"] == "unchecked":
                 log(f"script attempt {attempt + 1}: story check could not run ({verdict.get('reason', '')[:120]})")
                 continue
+            if verdict["verdict"] != "pass" and verdict["score"] >= story_check.PATCH_MIN:
+                log(f"script attempt {attempt + 1} failed the story check ({verdict['score']}): "
+                    + "; ".join(verdict.get("problems") or [])[:300] + "; rewriting the flagged lines")
+                fixed = self._patch(pid, cand, verdict, niche, fmt, min_words, log)
+                if fixed is not None:
+                    cand, verdict = fixed
             if verdict["verdict"] != "pass":
                 log(f"script attempt {attempt + 1} failed the story check ({verdict['score']}): "
                     + "; ".join(verdict.get("problems") or [])[:300])
