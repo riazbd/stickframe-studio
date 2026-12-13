@@ -174,6 +174,16 @@ def sign(p):
             P([(0, -58), (5, -45), (-5, -45)], "paper", width=0.6), L([(0, -55), (0, -50)], "ink", width=0.8)]
 
 
+def parking_meter(p):
+    """A kerbside parking meter: a metal post, a rounded head with a coin slot and a little display that lights up
+    when paid (2026-12-13: a parking-meter Short drew the meter as a red warning sign)."""
+    paid = _f(p, "paid", 0)
+    return [P(rect_pts(-2.2, -44, 4.4, 44), "metal"), P(rect_pts(-6, -3, 12, 3), "metal"),
+            P(round_rect_pts(-10, -70, 20, 27, 5), "metal"), P(round_rect_pts(-8, -74, 16, 7, 3), "dark"),
+            P(rect_pts(-7, -64, 14, 7), "light" if paid >= 0.5 else "dark", shade=False),
+            L([(-3, -52), (3, -52)], "ink", width=1.4), E(0, -47, 2.2, 1.6, "dark", stroke=False)]
+
+
 def chair(p):
     return [P(rect_pts(-12, -26, 24, 3), "wood"), L([(-11, -23), (-12, 0)], "wood", width=1.6), L([(11, -23), (12, 0)], "wood", width=1.6),
             L([(-11, -26), (-11, -52)], "wood", width=1.6), L([(-11, -50), (-2, -50)], "wood", width=1.4), L([(-11, -42), (-2, -42)], "wood", width=1.0)]
@@ -596,6 +606,8 @@ _reg("cup", "Cup", "grip", (10, 10), cup, {"steam": 1}, {"steam": "0/1"}, (0, -4
 _reg("laptop", "Laptop", "bottom", (34, 18), laptop, {"screen": 1}, {"screen": "0/1"}, tags=("tech",), light="screen")
 _reg("note", "Note", "grip", (14, 16), note, {"lines": 3}, {"lines": "number of scribbled lines"}, (0, -6), True, ("clue",))
 _reg("sign", "Warning sign", "bottom", (36, 62), sign, {}, {}, tags=("warning",))
+_reg("parking_meter", "Parking meter", "bottom", (20, 74), parking_meter, {"paid": 0}, {"paid": "0/1"},
+     tags=("street", "money"))
 _reg("chair", "Chair", "bottom", (26, 52), chair, {}, {}, tags=("house",))
 _reg("table", "Table", "bottom", (70, 44), table, {}, {}, tags=("house",))
 _reg("bed", "Bed", "bottom", (114, 40), bed, {}, {}, tags=("house",))

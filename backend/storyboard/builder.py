@@ -743,6 +743,7 @@ NAMED_PROPS = {
     "calculator": "calculator", "calendar": "calendar", "battery": "battery", "map": "map", "backpack": "backpack",
     "candle": "candle", "tv": "tv", "television": "tv", "umbrella": "umbrella", "car": "car",
     "lamp": "lamp", "flashlight": "flashlight", "mirror": "mirror", "bottle": "bottle", "scissors": "scissors",
+    "parking meter": "parking_meter",
     "globe": "globe", "rocket": "rocket", "hourglass": "hourglass", "chart": "chart", "graph": "chart", "radio": "radio",
 }
 # a hand at the chin or in the air would push a held thing over the face (frames 2026-12-12: popcorn over a "think" face)
@@ -908,7 +909,15 @@ def cap_repeated_props(scenes: list[dict], narration: dict[str, str] | None) -> 
 FLOOR_OK = {"ball", "backpack", "suitcase", "briefcase", "shopping_bag", "toolbox", "dumbbell", "gift", "box", "guitar"}
 
 
-def no_litter(scenes: list[dict]) -> list[str]:
+# Small things with no grip that the storyboard model stood on the floor (2026-12-13 parking meter Short: a stack of
+# bills on the pavement, a price tag half sunk into an office floor). A tag floats beside the person like a label;
+# the rest stays out of the picture unless the line names it.
+FLOAT_LABELS = {"price_tag"}
+NO_FLOOR_SMALL = {"cash", "battery", "hourglass", "lock", "headphones", "candle", "calendar"}
+FLOAT_LABEL_LIFT = 0.3
+
+
+def no_litter(scenes: list[dict], ground_y: float | None = None) -> list[str]:
     """Parking-meter Short 2026-12-13: coffee cups, a pizza slice, a ticket and a calculator lay about on pavements and
     office floors. A hand-sized thing belongs in a hand: when no hand is free it stays out of the picture, unless it is
     something people do put on the floor (a bag, a box) or someone is about to pick it up."""
@@ -923,6 +932,14 @@ def no_litter(scenes: list[dict]) -> list[str]:
         gone = set()
         for q in props:
             pd = PROPS.get(q.get("prop_id"))
+            if pd is not None and not pd.handheld and q.get("y") is None and not q.get("held_by") \
+                    and q.get("layer", "main") == "main" and not str(q.get("ref", "")).startswith("named_"):
+                if q.get("prop_id") in FLOAT_LABELS and ground_y is not None:
+                    q["y"] = round(ground_y - FLOAT_LABEL_LIFT, 3)
+                elif q.get("prop_id") in NO_FLOOR_SMALL and q.get("ref") not in moved:
+                    gone.add(q.get("ref"))
+                    notes.append(f"{sc.get('scene_id')}: {q['prop_id']} left off the floor")
+                continue
             if pd is None or not pd.handheld or max(pd.size) > 32 or q.get("held_by") or q.get("y") is not None \
                     or q.get("layer", "main") != "main" or q.get("prop_id") in FLOOR_OK or q.get("ref") in moved:
                 continue
@@ -946,22 +963,50 @@ def no_litter(scenes: list[dict]) -> list[str]:
     return notes
 
 
+# Things the storyboard model draws with the nearest prop it knows; when the line names the real thing, the stand-in
+# becomes it, keeping its place and its events (2026-12-13: a parking meter drawn as a red warning sign).
+STAND_INS = {"parking_meter": {"sign"}}
+PARKING = re.compile(r"\b(park|parked|parking)\b", re.I)
+METER = re.compile(r"\bmeters?\b", re.I)
+
+
+def swap_stand_ins(scene: dict, said: set[str]) -> None:
+    for real, stand_ins in STAND_INS.items():
+        if real not in said or real not in PROPS or any(q.get("prop_id") == real for q in scene.get("props", []) or []):
+            continue
+        q = next((q for q in scene.get("props", []) or [] if q.get("prop_id") in stand_ins and q.get("prop_id") not in said), None)
+        if q is None:
+            continue
+        q["prop_id"] = real
+        q.pop("state", None)
+        for e in scene.get("animation_events", []) or []:
+            if e.get("target") == q.get("ref") and e.get("action") == "prop_state":
+                st = (e.get("params") or {}).get("state") or {}
+                paid = "paid" in str(st.get("label", "")).lower() or bool(st.get("glow"))
+                e["params"] = {"state": {"paid": 1 if paid else 0}}
+
+
 def show_named_props(scenes: list[dict], narration: dict[str, str] | None, ground_y: float) -> list[str]:
     """Judge 2026-12-12: "the visuals fail to show the seesaw and the balloons", "the coffee stain on the résumé".
     A thing the line names is in the picture: in the lead's free hand when it is hand-sized, else on the floor clear
     of the people."""
     narration = narration or {}
     notes = []
+    parks = any(PARKING.search(t or "") for t in narration.values())  # "feed the meter" in a story about parking
     for sc in scenes:
         text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
         if not text:
             continue
         props = sc.setdefault("props", [])
+        names = named_props(text)
+        if parks and METER.search(text) and "parking_meter" not in names:
+            names = ["parking_meter"] + names
+        swap_stand_ins(sc, set(names))
         have = {q.get("prop_id") for q in props}
-        want = [pid for pid in named_props(text) if pid not in have and pid not in NAMED_SKIP][:NAMED_PROPS_MAX]
+        want = [pid for pid in names if pid not in have and pid not in NAMED_SKIP][:NAMED_PROPS_MAX]
         cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
         lead = cast[0] if cast else None
-        said = set(named_props(text))
+        said = set(names)
         for pid in want:
             if len(props) >= SCENE_PROPS_MAX:
                 break
@@ -1058,6 +1103,7 @@ CAR_STILL = {"walk_to", "run_to", "enter", "exit", "jump", "fall", "sit", "stand
 def seat_drivers(scenes: list[dict], narration: dict[str, str] | None, fmt: str, ground_y: float | None = None) -> list[str]:
     narration = narration or {}
     notes = []
+    parks = any(PARKING.search(t or "") for t in narration.values())  # "feed the meter" in a story about parking
     for sc in scenes:
         text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
         bg = sc.get("background") or {}
@@ -1937,7 +1983,7 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
         cap_repeated_props(scenes, narration)
         hand_loose_props(scenes)  # the model's own props first: they get the free hand
         show_named_props(scenes, narration, st.ground_y(fmt))
-        no_litter(scenes)
+        no_litter(scenes, st.ground_y(fmt))
     cap_prop_sizes(scenes)
     hang_wall_props(scenes, st.ground_y(fmt))
     st.link_scenes(scenes, fmt)
