@@ -317,6 +317,8 @@ def tick(produce: bool = True) -> None:
         if produce and deploy_hold():
             produce = False
             db.log("tick", "a deploy is waiting: not producing this hour")
+        # swept before producing too: a deploy cuts a tick off mid-video, and the end-of-tick sweep never ran
+        storage.sweep()
         if produce and storage.over_budget():
             produce = False
             db.log("tick", f"work folder over {storage.BUDGET_MB} MB: not producing this hour")
