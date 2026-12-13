@@ -878,6 +878,14 @@ def named_props(text: str) -> list[str]:
 
 
 REPEAT_PROP_MAX = 3  # scenes one loose prop may appear in when the lines don't name it
+# Things that only make sense when the story is about them. Farm-silo Short 2026-12-12: the model drew the "massive
+# aluminum cylinder" (a grain silo) as a rocket, and an echo across the grass as a camera; the judge called both out.
+ONLY_WHEN_NAMED = {"rocket", "globe", "camera", "battery", "popcorn", "dumbbell", "trophy", "piggy_bank", "hourglass"}
+
+
+def _named_in_plan(pid: str, sc: dict) -> bool:
+    plan = " ".join(str(sc.get(k) or "") for k in ("summary", "main_action")).lower()
+    return pid in named_props(plan) or pid.replace("_", " ") in plan
 
 
 def cap_repeated_props(scenes: list[dict], narration: dict[str, str] | None) -> list[str]:
@@ -894,6 +902,9 @@ def cap_repeated_props(scenes: list[dict], narration: dict[str, str] | None) -> 
             pid = str(q.get("prop_id") or "")
             loose = not q.get("held_by") and pid not in SHORTS_PROP_FIXTURES and pid not in named \
                 and not str(q.get("ref", "")).startswith(("named_", "drive_", "seat_"))
+            if loose and pid in ONLY_WHEN_NAMED and not _named_in_plan(pid, sc):
+                notes.append(f"{sc.get('scene_id')}: {pid} left out (nothing in the scene is one)")
+                continue
             if loose:
                 seen[pid] = seen.get(pid, 0) + 1
                 if seen[pid] > REPEAT_PROP_MAX:

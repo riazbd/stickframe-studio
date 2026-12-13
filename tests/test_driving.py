@@ -64,3 +64,14 @@ def test_every_scene_of_a_drive_keeps_the_driver_in_the_car():
     props = {q["prop_id"]: q for q in scenes[2]["props"]}
     assert "chair" not in props and props["sign"]["x"] == 0.86 and "car_side" in props
     assert {q["prop_id"] for q in scenes[3]["props"]} == {"chair", "sign"}
+
+
+def test_a_rocket_is_not_a_silo():
+    from backend.storyboard.builder import cap_repeated_props
+    sc = {"scene_id": "s3", "narration_segment_ids": ["a"], "summary": "The massive aluminum cylinder sits in silence",
+          "props": [{"ref": "p1", "prop_id": "rocket", "x": 0.5}, {"ref": "p2", "prop_id": "battery", "x": 0.3}],
+          "animation_events": [{"action": "prop_shake", "target": "p1"}]}
+    sc2 = {"scene_id": "s4", "narration_segment_ids": ["b"], "summary": "She swaps the battery", "props":
+           [{"ref": "p3", "prop_id": "battery", "x": 0.3}], "animation_events": []}
+    cap_repeated_props([sc, sc2], {"a": "Down at the edge of your property, the cylinder sits.", "b": "Swap it."})
+    assert sc["props"] == [] and sc["animation_events"] == [] and [q["prop_id"] for q in sc2["props"]] == ["battery"]
