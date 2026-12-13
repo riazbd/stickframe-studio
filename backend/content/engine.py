@@ -319,6 +319,17 @@ LONG_EXPAND_PASSES = 3
 SHORT_EXPAND_PASSES = 1
 
 
+def _grow_ideas(kind: str) -> str:
+    """What the grow pass adds. A Short grows by story (2026-12-13: asked for 'a worked example with numbers, a
+    surprising detail', the free models wrote 'Worked example: ... $120 per hour' and an invented hourglass fact into
+    Shorts, and the story check failed all four scripts)."""
+    if "short" in kind.lower():
+        return ("what the person does next, what they see or hear, how they react, and the small turn that makes "
+                "the ending land, all inside the same story and the same place.")
+    return ("a scene from everyday life, a worked example with simple true numbers, the common mistake people make, "
+            "and a short recap before the ending.")
+
+
 def expand_script(doc, min_words: int, max_words: int, direction: str, kind: str = "long-form explainer video"):
     """Grow a long script toward `min_words` by adding new lines between the existing ones. Every existing line is
     kept word for word; lines are renumbered seg_001.. in order. Returns (ScriptDoc, ChatResult)."""
@@ -327,8 +338,10 @@ def expand_script(doc, min_words: int, max_words: int, direction: str, kind: str
     prompt = (
         f"This narration script for a {kind} is {have} words; it must be {min_words}-{max_words} words.\n"
         f"Narration style: {direction}.\n"
-        "Grow it by ADDING new segments in between the existing ones: a worked example with numbers or a scene from "
-        "everyday life, the common mistake people make, a surprising detail, a short recap before the ending. "
+        f"Grow it by ADDING new segments in between the existing ones: {_grow_ideas(kind)} "
+        "Every fact, price and number must be true and common knowledge, or plainly part of the story. Never invent a "
+        "study, a percentage, a statistic or a quote. Never put a label like 'Worked example:' or 'Surprising detail:' "
+        "in the narration; it is spoken as plain sentences. "
         "Keep every existing segment and its text exactly as it is, in the same order. New segments use the same fields "
         "(id, text, beat, visual, delivery); number all ids seg_001, seg_002, ... in the new order. Each segment is one or two spoken sentences.\n"
         "Return ONLY the whole script as JSON in the same shape.\n\n" + json.dumps(src, ensure_ascii=False))
