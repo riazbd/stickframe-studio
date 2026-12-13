@@ -11,7 +11,7 @@ TARGET_GAP = 2.4
 COUNT_TEXT = False  # Text animation is reviewed separately; it never counts as picture motion
 
 THREAT_PROPS = {"shadow_figure", "eye", "door", "footprints"}
-LIGHT_PROPS = {"flashlight", "lamp", "candle", "streetlight", "tv", "phone", "laptop", "car"}
+LIGHT_PROPS = {"flashlight", "lamp", "candle", "streetlight", "tv", "phone", "laptop", "car", "car_side"}
 ESCALATION = ["worried", "afraid", "shocked"]
 
 

@@ -223,6 +223,7 @@ POSES: dict[str, Pose] = {
     "talk": make_pose(fs=24, fe=50, bs=-4, be=12),
     "determined": make_pose(fs=20, fe=96, bs=-16, be=20, lean=5),
     "give": make_pose(fs=66, fe=10, bs=-6, be=12, lean=6),
+    "drive": make_pose(fs=58, fe=40, bs=52, be=46, fh=84, fk=78, bh=80, bk=84, lean=-6, head=-2),  # seated, hands on the wheel
 }
 
 GAIT = {

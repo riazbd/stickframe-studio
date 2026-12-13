@@ -440,6 +440,39 @@ def car(p):
     return out
 
 
+def car_side(p):
+    """A car seen from the side at person scale, with someone inside: drawn in front of the driver (foreground layer),
+    so the body hides the legs and the glass shows the head and shoulders. Faces right; the driver sits at x ~ 0."""
+    lights = _f(p, "lights", 0)
+    body = [(-104, -16), (-106, -40), (-96, -48), (-64, -50), (52, -50), (92, -44), (106, -36), (106, -16)]
+    out = [
+        # dashboard and wheel sit behind the glass, in front of the driver
+        P([(40, -50), (43, -57), (54, -54), (54, -50)], "dark", stroke=False, shade=False),          # dashboard
+        L([(46, -55), (39, -59)], "dark", width=2.2),                                               # steering column
+        L(ellipse_pts(37, -60, 2.6, 9, 18), "dark", width=2.4),                                    # wheel, seen edge-on
+        P([(-60, -50), (-42, -84), (18, -84), (54, -50)], "glass", stroke=False, shade=False, opacity=0.3),
+        L([(22, -80), (40, -56)], "light", width=1.4, opacity=0.5),                                # a glint on the windscreen
+        P(body, "accent"),
+        P([(-104, -24), (-106, -16), (106, -16), (106, -24)], "dark", stroke=False, shade=False, opacity=0.35),
+        L([(-60, -50), (-42, -84), (18, -84), (54, -50)], "accent", width=3.4),   # roof and pillars
+        L([(-14, -84), (-14, -50)], "accent", width=3.0),                         # middle pillar
+        L([(-14, -48), (-14, -20)], "ink", width=0.6), L([(48, -48), (52, -22)], "ink", width=0.6),  # door seams
+        L([(30, -38), (40, -38)], "ink", width=1.2),                              # door handle
+        E(-66, -14, 15, 15, "dark"), E(68, -14, 15, 15, "dark"),
+        E(-66, -14, 6, 6, "metal", stroke=False), E(68, -14, 6, 6, "metal", stroke=False),
+    ]
+    spin = _f(p, "_t", 0.0) * 9.0 * _f(p, "moving", 1)  # the hubs turn while it drives
+    for cx in (-66, 68):
+        for k in range(2):
+            a = spin + k * math.pi / 2
+            out.append(L([(cx - 5.5 * math.cos(a), -14 - 5.5 * math.sin(a)), (cx + 5.5 * math.cos(a), -14 + 5.5 * math.sin(a))], "dark", width=1.0))
+    out += [
+        E(103, -36, 3, 3, "glow" if lights > 0.5 else "light", stroke=False),
+        E(-104, -38, 2.2, 3, "light", stroke=False),
+    ]
+    return out
+
+
 def phone_booth(p):
     return [P(rect_pts(-16, -100, 32, 100), "accent"), P(rect_pts(-12, -86, 24, 70), "glass", stroke=False, shade=False),
             P(rect_pts(-16, -100, 32, 8), "dark")]
@@ -599,6 +632,7 @@ _reg("footprints", "Footprints", "bottom", (48, 6), footprints, {"count": 4}, {"
 _reg("elevator_panel", "Elevator panel", "bottom", (10, 30), elevator_panel, {"lit": -1}, {"lit": "-1 none / 0..4 floor light"}, tags=("tech",))
 _reg("crates", "Crates", "bottom", (40, 36), crate_stack, {}, {}, tags=("object",))
 _reg("car", "Car", "bottom", (92, 36), car, {"lights": 0}, {"lights": "0/1"}, tags=("vehicle",), light="lights")
+_reg("car_side", "Car (with driver)", "bottom", (212, 86), car_side, {"lights": 0, "moving": 1}, {"lights": "0/1", "moving": "0 parked / 1 driving"}, tags=("vehicle",), light="lights")
 _reg("phone_booth", "Phone booth", "bottom", (32, 100), phone_booth, {}, {}, tags=("street",))
 _reg("streetlight", "Street light", "bottom", (30, 160), streetlight, {"on": 1}, {"on": "0/1"}, tags=("street",), light="on")
 

@@ -69,6 +69,7 @@ class CharacterPlacement(_M):
     talking: bool = False
     predrawn: bool = False  # already on the canvas when the scene starts (pen styles: ink kept from the previous scene)
     wears: str = Field("", max_length=80)  # what the story says this person wears ("a yellow raincoat"): sets their outfit
+    in_vehicle: str | None = None  # ref of the car prop this person sits in (drawn in the seat, moves with it)
 
     @model_validator(mode="before")
     @classmethod

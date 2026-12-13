@@ -112,6 +112,14 @@ class FaceTimeline:
         return cur
 
 
+SEAT_X, SEAT_Y = 4.0, 21.0  # car_side units: the driver's feet sit inside the body, head in the front window
+SEAT_BACK_X = -38.0  # a passenger behind, in the rear window
+
+def car_bob(t: float, unit: float) -> float:
+    """A running car rides the road: a small, uneven rise and fall (the driver goes with it)."""
+    return unit * (0.45 * math.sin(t * 2 * math.pi * 2.3) + 0.35 * math.sin(t * 2 * math.pi * 0.7 + 1.3))
+
+
 HOLD_VARIANTS = ("hold", "hold_one", "hold_show", "hold_look")
 
 
@@ -146,7 +154,20 @@ class CharActor:
         self.layer = spec.get("layer", 0)
         self.seed = seed_of(self.ref)
         self.props = style.proportions(self.cid, rt.fmt)
+        self.ride = spec.get("in_vehicle") or None
         self.cache: dict[float, object] = {}
+
+    def seat_at(self, t: float) -> tuple[float, float] | None:
+        """In a car: sit in the driver's seat wherever the car is (the car is drawn over the legs)."""
+        ref, _, where = (self.ride or "").partition(":")
+        car = self.rt.props.get(ref) if ref else None
+        if car is None:
+            return None
+        ps = car.tr.sample(t)
+        unit = self.rt.char_unit * float(ps["scale"])
+        d = -1.0 if car.flip else 1.0
+        sx = SEAT_BACK_X if where == "back" else SEAT_X
+        return ps["x"] + sx * unit * d, ps["y"] - SEAT_Y * unit - car_bob(t, unit)
 
     def height(self, t: float) -> float:
         return self.props.height * self.tr.track("scale").value_at(t)
@@ -176,6 +197,12 @@ class CharActor:
         pose = self.poses.at(t)
         face = self.faces.at(t)
         x, y = s["x"], s["y"]
+        seat = self.seat_at(t)
+        if seat is not None:
+            x, y = seat
+            sat = self.rt.style.poses().get("drive")
+            if sat is not None:  # whatever the arms do, a person in a car stays seated
+                pose = {**pose, **{k: sat[k] for k in ("fh", "fk", "bh", "bk", "lean", "crouch", "lift") if k in sat}}
         facing = max(-1.0, min(1.0, s["facing"]))
         gait = rt.style.gait()
         H = self.props.height * s["scale"]
@@ -419,6 +446,8 @@ class PropActor:
                     y -= math.sin(u * math.pi) * self.rt.char_unit * 10 * sc * (1 - u * 0.3)
                 elif ov.kind == "shake":
                     rot += math.sin(u * math.pi * 10) * 8 * (1 - u)
+        if self.pid == "car_side":
+            y -= car_bob(t, self.rt.char_unit * sc)
         att = self.attached_at(t)
         return PropState(self.ref, self.pid, x, y, sc, rot, s["opacity"], params, s["progress"], self.layer, self.flip,
                          f"{att[0]}.{att[1]}" if att else None)
@@ -1068,7 +1097,7 @@ class SceneRuntime:
                     pr.tr.hold_then_move("opacity", t0, t1, 1.0, "ease_in")
             elif a in ("light_on", "light_off"):
                 key = {"lamp": "on", "flashlight": "on", "candle": "lit", "tv": "on", "phone": "screen", "laptop": "screen",
-                       "streetlight": "on", "car": "lights", "bulb": "on"}.get(pr.pid)
+                       "streetlight": "on", "car": "lights", "car_side": "lights", "bulb": "on"}.get(pr.pid)
                 if key:
                     trk = pr.state_tracks.setdefault(key, Track(float(pr.pdef.defaults.get(key, 1))))
                     cur = trk.value_at(t0)

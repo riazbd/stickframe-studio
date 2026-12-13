@@ -952,6 +952,59 @@ def hang_wall_props(scenes: list[dict], ground_y: float) -> int:
     return n
 
 
+# A person driving is drawn in the seat of a side-on car, not standing on the road (Ohio highway Short 2026-12-12:
+# the story was a night drive and she stood on the asphalt). Only plain words for someone at the wheel count: "drive
+# sales" or "what drives you" are not a car.
+DRIVING = re.compile(
+    r"\b(?:(?:driv(?:e|es|ing|en)|drove)\b(?:\W+\w+){0,3}?\W+(?:home|work|road|highway|freeway|motorway|street|car|truck|"
+    r"van|city|town|miles|hours|night|lane|traffic|through|across|past|along|around|dark|rain|storm)\b|"
+    r"behind the wheel|steering wheel|road trip|car ride|pulled over|on the (?:highway|freeway|motorway)|"
+    r"in (?:my|his|her|their|our|the|a) (?:car|truck|van)\b)", re.I)
+DRIVE_PLACES = {"road", "street", "city", "parking", "field", "forest", "beach", "alley"}
+CAR_SCALE = {"short": 0.74, "long": 0.95}
+ROAD_DROP = 0.08
+CAR_STILL = {"walk_to", "run_to", "enter", "exit", "jump", "fall", "sit", "stand", "crouch", "step_back", "pick_up",
+             "drop", "give", "push", "pull", "embrace", "dance", "hide"}
+
+
+def seat_drivers(scenes: list[dict], narration: dict[str, str] | None, fmt: str, ground_y: float | None = None) -> list[str]:
+    narration = narration or {}
+    notes = []
+    for sc in scenes:
+        text = " ".join(narration.get(sid, "") for sid in sc.get("narration_segment_ids") or [])
+        bg = sc.get("background") or {}
+        if not DRIVING.search(text) or bg.get("template") not in DRIVE_PLACES:
+            continue
+        cast = [c for c in sc.get("characters", []) or [] if c.get("visible", True)]
+        if not cast:
+            continue
+        s = CAR_SCALE.get(fmt, 0.8)
+        lead = cast[0]
+        flip = lead.get("facing") == "left"
+        riders = cast[:2]
+        for k, c in enumerate(riders):
+            c.update(in_vehicle="drive_car" if k == 0 else "drive_car:back", pose="drive" if k == 0 else "sit", scale=s, depth=0.0, y=None,
+                     x=0.5, facing="left" if flip else "right")
+        for c in cast[2:]:
+            c["visible"] = False
+        refs = {c.get("ref") for c in riders}
+        gone = {q.get("ref") for q in sc.get("props", []) or []}
+        parked = bool(re.search(r"\b(?:park(?:ed|s|ing)?|pulled over|stopped|idl(?:e|ing))\b", text, re.I))
+        # on the near lane, in front of the pavement the people stand on (it sat on the kerb at the ground line)
+        y = round(min(0.95, ground_y + ROAD_DROP), 3) if ground_y is not None else None
+        sc["props"] = [{"ref": "drive_car", "prop_id": "car_side", "x": 0.5, "y": y, "scale": s, "layer": "foreground",
+                        "visible": True, "flip": flip, "state": {"lights": 1 if bg.get("time_of_day") in ("night", "dusk") else 0,
+                                                                 "moving": 0 if parked else 1}}]
+        loc = str(bg.get("location") or "").strip()
+        if "across the picture" not in loc:
+            # the car is side-on, so the road has to run across the frame, not away into the distance
+            bg["location"] = (f"{loc}, " if loc else "") + "seen from the roadside, the road running straight across the picture"
+        sc["animation_events"] = [e for e in sc.get("animation_events", []) or [] if e.get("target") not in gone
+                                  and not (e.get("target") in refs and e.get("action") in CAR_STILL)]
+        notes.append(f"{sc.get('scene_id')}: {lead.get('ref')} at the wheel of a car")
+    return notes
+
+
 def lay_down_leads(scenes: list[dict], narration: dict[str, str], poses: set | None) -> list[str]:
     """Thriller styles: a scene whose narration has the lead lying in bed shows them lying (the judge rejected a
     "you lie frozen" line drawn over a figure standing next to the bed). Leaves a lead who walks or runs alone."""
@@ -1804,6 +1857,8 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
             first = next((c for c in sc.get("characters", []) if c.get("visible", True)), None)
             prev_pose = first.get("pose") if first else prev_pose
             second_beat(sc, poses, index=i)
+        if not getattr(st.traits, "canvas_continuation", False) and (poses is None or "drive" in poses):
+            seat_drivers([sc], narration, fmt, st.ground_y(fmt))  # last of the layout rules: the car and its seat win
         st.ensure_motion_density(sc, fmt)
     st.finish_film(scenes, fmt)
     if fmt == "long" and not getattr(st.traits, "fixed_camera", False) \

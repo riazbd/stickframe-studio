@@ -125,7 +125,7 @@ class CartoonStyle(StyleDefinition):
         """Practical lights emitted by props (the lighting is motivated by sources in the scene)."""
         pid = st.prop_id
         raw = st.params.get({"lamp": "on", "flashlight": "on", "candle": "lit", "tv": "on", "phone": "screen",
-                             "laptop": "screen", "streetlight": "on", "car": "lights"}.get(pid, "_none"), 0)
+                             "laptop": "screen", "streetlight": "on", "car": "lights", "car_side": "lights"}.get(pid, "_none"), 0)
         try:
             on = float(raw or 0)
         except (TypeError, ValueError):  # a word from a model ("glowing"): treat as on unless it says off
@@ -140,7 +140,8 @@ class CartoonStyle(StyleDefinition):
                               radius=ctx.design_w * 0.45, intensity=1.25, color="#ffe9b0", angle=ang, spread=30)
         spec = {"lamp": (0, -82, 0.42, 0.9, "#ffd28a"), "candle": (0, -17, 0.22, 0.7, "#ffb35c"), "tv": (0, -13, 0.3, 0.6, "#a9c8ff"),
                 "phone": (0, -6, 0.16, 0.55, "#bcd6ff"), "laptop": (0, -9, 0.22, 0.6, "#bcd6ff"),
-                "streetlight": (19, -156, 0.55, 1.0, "#ffd28a"), "car": (44, -17, 0.3, 0.8, "#fff1c4")}.get(pid)
+                "streetlight": (19, -156, 0.55, 1.0, "#ffd28a"), "car": (44, -17, 0.3, 0.8, "#fff1c4"),
+                "car_side": (103, -36, 0.35, 0.85, "#fff1c4")}.get(pid)
         if not spec:
             return None
         dx, dy, rad, inten, col = spec
@@ -290,12 +291,28 @@ class CartoonStyle(StyleDefinition):
         return opening_templates.apply(scene, fmt, setup, payoff)
 
     def ensure_motion_density(self, scene: dict, fmt: str) -> dict:
+        # people in a car and the car itself are already placed (builder.seat_drivers): the set rules for people on
+        # foot (spacing, chairs for sitters, props clear of people) would pull the car away from its driver
+        riders = [c for c in scene.get("characters", []) or [] if c.get("in_vehicle")]
+        cars = {str(c["in_vehicle"]).partition(":")[0] for c in riders}
+        rides = [p for p in scene.get("props", []) or [] if p.get("ref") in cars]
+        scene["characters"] = [c for c in scene.get("characters", []) or [] if not c.get("in_vehicle")]
+        scene["props"] = [p for p in scene.get("props", []) or [] if p.get("ref") not in cars]
         staging.space_people(scene)
         staging.tidy_set(scene)
         staging.stage_sitting(scene, fmt)
         staging.stage_lying(scene, self.ground_y(fmt), fmt)
         staging.stage_holding(scene)
         staging.float_symbols(scene, self.ground_y(fmt), fmt)
+        scene["characters"] = riders + scene["characters"]
+        scene["props"] = scene["props"] + rides
+        if riders:
+            from ...storyboard.builder import CAR_STILL
+            seated = {c.get("ref") for c in riders}
+            motion_rules.ensure_motion_density(scene)
+            scene["animation_events"] = [e for e in scene.get("animation_events", []) or []
+                                         if not (e.get("target") in seated and e.get("action") in CAR_STILL)]
+            return camera_rules.plan_shots(scene, fmt)
         motion_rules.ensure_motion_density(scene)
         return camera_rules.plan_shots(scene, fmt)
 
