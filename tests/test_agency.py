@@ -771,7 +771,7 @@ def test_a_restart_carries_the_video_on_from_its_approved_script(agency, monkeyp
             calls.append(("drop", pid))
             return 0
 
-        def _make(self, pid, fmt, log, sc, idea, storyboard=True):
+        def _make(self, pid, fmt, log, sc, idea, storyboard=True, paint=True):
             calls.append(("make", pid, storyboard, idea))
             return {"project_id": pid}
 
@@ -829,3 +829,22 @@ def test_looks_are_weighed_by_results_and_sent_to_the_studio(agency):
             sent[path] = body
     lines = strategist._weigh_looks(F(), [])
     assert sent["/settings"]["look_weights"] == w and any("punchy" in x for x in lines)
+
+
+def test_a_restart_does_not_paint_a_video_twice():
+    """2026-12-14: a Short cut off while it waited for its voice was painted again after the restart, and waited
+    another 20 minutes on Kaggle for nothing."""
+    from agency.factory import Factory
+    f = Factory()
+    jobs = [{"kind": "paint_scenes", "created_at": "2026-12-14T19:25:00"}]
+    answers = {"/projects/p/script": {"approved": {"doc": {}}}, "/projects/p": {"episode": {"idea": {"title": "t"}}},
+               "/projects/p/storyboard": {"latest": {"approved": True, "created_at": "2026-12-14T19:00:00"}}}
+    f.get = lambda path, **kw: jobs if path == "/jobs" else answers[path]
+    seen = {}
+    f._make = lambda pid, fmt, log, sc, idea, storyboard=True, paint=True: seen.update(paint=paint, storyboard=storyboard)
+    logs = []
+    f.resume("p", "short", logs.append)
+    assert seen == {"paint": False, "storyboard": False} and "from the voice" in logs[0]
+    jobs[0]["created_at"] = "2026-12-14T18:00:00"     # painted for an older storyboard: paint this one
+    f.resume("p", "short", logs.append)
+    assert seen["paint"] is True

@@ -404,14 +404,27 @@ class Factory:
         idea = {k: v for k, v in ((self.get(f"/projects/{pid}").get("episode") or {}).get("idea") or {}).items()
                 if k not in ("score", "source")}
         sb = self.get(f"/projects/{pid}/storyboard").get("latest") or {}
-        log("carrying on after a server restart" + (" from painting" if sb.get("approved") else " from the storyboard"))
-        return self._make(pid, fmt, log, sc, idea, storyboard=not sb.get("approved"))
+        painted = bool(sb.get("approved")) and self._painted_before(pid, str(sb.get("created_at") or ""))
+        log("carrying on after a server restart" + (" from the voice" if painted else " from painting" if sb.get("approved")
+                                                     else " from the storyboard"))
+        return self._make(pid, fmt, log, sc, idea, storyboard=not sb.get("approved"), paint=not painted)
 
-    def _make(self, pid: str, fmt: str, log, sc: dict, idea: dict, storyboard: bool = True) -> dict:
+    def _painted_before(self, pid: str, since: str) -> bool:
+        """The painting step already finished for this storyboard (a paint job made after it, ISO times). 2026-12-14: a Short cut off while it waited for its
+        voice went through painting again after the restart and waited another 20 minutes on Kaggle for nothing."""
+        try:
+            jobs = self.get("/jobs", params={"project_id": pid, "state": "COMPLETED"})
+        except FactoryError:
+            return False
+        return isinstance(jobs, list) and any(isinstance(j, dict) and j.get("kind") == "paint_scenes"
+                                              and str(j.get("created_at") or "") >= since for j in jobs)
+
+    def _make(self, pid: str, fmt: str, log, sc: dict, idea: dict, storyboard: bool = True, paint: bool = True) -> dict:
         if storyboard:
             self._storyboard(pid, fmt, log)
 
-        self._paint(pid, log, fmt)
+        if paint:
+            self._paint(pid, log, fmt)
 
         self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 + 5400 if fmt == "long" else 3600 + 5400)  # + Chatterbox's wait for a Kaggle GPU
         segs = self.get(f"/projects/{pid}/segments")
