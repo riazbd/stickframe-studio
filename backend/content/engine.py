@@ -222,6 +222,43 @@ def _idea_json(idea: dict) -> str:
                       ensure_ascii=False)
 
 
+# 2026-12-14: three long scripts in a row failed the story check for loops ("lines 1-30 and 31-50 repeat the same
+# tab-opening sequence almost verbatim", "the ending happens twice") and for switching narrator. Each chapter saw only the
+# four lines before it, so it re-told what earlier chapters had already told.
+CHAPTER_RULES = ("Move the story forward: every line is a new moment, never an event, action or sentence an earlier "
+                 "chapter already told. Keep the same narrator and point of view as the lines before (\"you\", no new "
+                 "\"I\"). Anyone or anything new arrives with a reason the listener hears. Times and places follow on from "
+                 "the lines before.")
+TOLD_CHARS = 2600
+REPEAT_OVERLAP = 0.7
+
+
+def _told_so_far(segs: list[dict]) -> str:
+    """What earlier chapters said: their text when it fits, else the start of each line (enough to name each event)."""
+    full = " ".join(strip_tags(x["text"]) for x in segs)
+    if len(full) <= TOLD_CHARS:
+        return full
+    heads = " / ".join(" ".join(strip_tags(x["text"]).split()[:9]) for x in segs)
+    return heads[-TOLD_CHARS:]
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z']+", strip_tags(text).lower()) if len(w) > 3}
+
+
+def drop_repeats(segs: list[dict]) -> list[dict]:
+    """A line that says again what an earlier line said (most of its words the same) is left out."""
+    out: list[dict] = []
+    seen: list[set[str]] = []
+    for x in segs:
+        w = _content_words(x["text"])
+        if len(w) >= 5 and any(len(w & s) / len(w | s) >= REPEAT_OVERLAP for s in seen):
+            continue
+        out.append(x)
+        seen.append(w)
+    return out or segs
+
+
 def write_in_chapters(idea: dict, settings: dict, direction: str, min_words: int, max_words: int):
     """A long script written as an outline, then one chapter per call, each call seeing the outline and the lines just
     before it. Returns (ScriptDoc, attempts, source). Raises GenerationFailed when no outline or too few chapters come
@@ -259,6 +296,7 @@ def write_in_chapters(idea: dict, settings: dict, direction: str, min_words: int
     for i, ch in enumerate(outline["chapters"]):
         last = i == len(outline["chapters"]) - 1
         before = " ".join(strip_tags(x["text"]) for x in segs[-4:])
+        told = _told_so_far(segs[:-4])
         role = ("Open with the hook as the very first line: \"" + outline["hook"] + "\"" if i == 0 else
                 "Carry straight on from the lines before; don't greet or recap the whole video.")
         if last:
@@ -284,7 +322,8 @@ def write_in_chapters(idea: dict, settings: dict, direction: str, min_words: int
                   f"{len(outline['chapters'])}: \"{ch['title']}\". About {want} spoken words as {max(6, want // 15)} segments "
                   "of 10-20 words each. Every segment is one new shot. \"text\" is exactly what the narrator says, like a "
                   "friend explaining: concrete, uses \"you\", and never describes the screen or camera. Put what we see "
-                  "only in \"visual\". " + role + "\n"
+                  "only in \"visual\". " + role + " " + CHAPTER_RULES + "\n"
+                  + (f"Already told in earlier chapters (never tell any of it again): \"{told}\"\n" if told else "")
                   + (f"The lines just before this chapter: \"{before[-700:]}\"\n" if before else "")
                   + 'Return ONLY JSON: {"segments": [{"beat": "build", "text": "...", "delivery": "calm, curious", '
                   '"visual": "what we see"}]}')
@@ -301,7 +340,7 @@ def write_in_chapters(idea: dict, settings: dict, direction: str, min_words: int
             done += 1
     if done < max(3, len(outline["chapters"]) * 0.6):
         raise GenerationFailed(f"only {done} of {len(outline['chapters'])} chapters came back", attempts)
-    segs = segs[:MAX_SEGMENTS]
+    segs = drop_repeats(segs)[:MAX_SEGMENTS]
     segs[0]["beat"] = "hook"
     if len(segs) > 2 and segs[-1]["beat"] not in ("payoff", "cta"):
         segs[-1]["beat"] = "cta" if len(strip_tags(segs[-1]["text"]).split()) <= 8 else "payoff"

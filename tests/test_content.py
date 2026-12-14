@@ -111,7 +111,9 @@ def test_long_script_is_written_chapter_by_chapter(monkeypatch):
             if k == 4:   # one chapter comes back far too short: asked again
                 d = {"segments": [{"text": "Too short."}]}
             else:
-                d = {"segments": [{"beat": "build", "text": f"Line {k}.{j} where you watch Maya count every single coin twice over."}
+                tag = lambda n: "".join(chr(97 + int(c)) for c in str(n)) + "qx"  # a word of its own per line
+                d = {"segments": [{"beat": "build", "text": f"Line {k}.{j} where you watch Maya count {tag(k)} {tag(j)} "
+                                   f"{tag(k * 100 + j)} {tag(k * 1000 + j)} coins twice over."}
                                   for j in range(16)]}
         try:
             return validate(d), types.SimpleNamespace(source="ai:test", attempts=[1])

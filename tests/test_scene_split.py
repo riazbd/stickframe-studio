@@ -298,3 +298,18 @@ def test_an_answer_that_stops_early_asks_for_the_rest(monkeypatch):
     covered = [sid for sc in out["storyboard"]["scenes"] for sid in sc["narration_segment_ids"]]
     assert sorted(covered) == [s["id"] for s in segs] and calls["n"] == 3
     assert any("asked for again" in n for n in out["sanitized"])
+
+
+def test_a_long_script_never_tells_the_same_moment_twice():
+    """2026-12-14: long scripts failed the story check for loops; each chapter now sees what was already told, and a
+    line that repeats an earlier one is left out."""
+    from backend.content import engine
+    segs = [{"text": "You open one tab to check the bus times, then another for the weather."},
+            {"text": "The kettle clicks off and you forget you even boiled it."},
+            {"text": "You open one tab to check the bus times and then another one for the weather."},
+            {"text": "OK."}, {"text": "OK."}]
+    out = engine.drop_repeats(segs)
+    assert [x["text"] for x in out] == [segs[0]["text"], segs[1]["text"], "OK.", "OK."]
+    long = [{"text": f"Moment number {i} happens with the blue mug on the windowsill today."} for i in range(60)]
+    told = engine._told_so_far(long)
+    assert len(told) <= engine.TOLD_CHARS and "Moment number 59" in told
