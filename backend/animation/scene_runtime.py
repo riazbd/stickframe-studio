@@ -463,7 +463,12 @@ class PropActor:
         if self.pid == "car_side":
             y -= car_bob(t, self.rt.char_unit * sc)
         att = self.attached_at(t)
-        return PropState(self.ref, self.pid, x, y, sc, rot, s["opacity"], params, s["progress"], self.layer, self.flip,
+        op = s["opacity"]
+        if att and att[0] in self.rt.chars:
+            # A thing in a hand leaves with the hand: a person who fades or is hidden takes what they hold along,
+            # instead of leaving it floating where their hand was.
+            op = min(op, self.rt.chars[att[0]].tr.sample(t)["opacity"])
+        return PropState(self.ref, self.pid, x, y, sc, rot, op, params, s["progress"], self.layer, self.flip,
                          f"{att[0]}.{att[1]}" if att else None)
 
 

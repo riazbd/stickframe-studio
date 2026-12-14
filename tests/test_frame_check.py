@@ -121,3 +121,26 @@ def test_the_face_is_measured_on_the_side_the_person_faces():
     face = _face_box(300, 800, 60, 1.0)
     assert face[0] == 300 and face[2] > 300          # the face is on the side the person looks to
     assert _overlap(face, (290, 760, 420, 900)) > 0.9 and _overlap(face, (100, 760, 290, 900)) == 0
+
+
+def test_hands_hold_one_thing_each_at_a_size_a_hand_can_hold():
+    st = get_style("CARTOON")
+    two = _scene([_sitter(pose="stand", x=0.5)], [{"ref": "cup", "prop_id": "cup", "x": 0.5, "held_by": "a.f"},
+                                                   {"ref": "ph", "prop_id": "phone", "x": 0.5, "held_by": "a.f"}])
+    assert "two_in_one_hand" in _codes(two)
+    fixed, made, left = repair(two, st, "short", W, H)
+    assert "held_in_the_other_hand" in made and not left
+    assert {q["held_by"] for q in fixed["props"]} == {"a.f", "a.b"}
+    big = _scene([_sitter(pose="stand", x=0.5)], [{"ref": "d", "prop_id": "door", "x": 0.5, "held_by": "a.f"}])
+    assert "too_big_to_hold" in _codes(big)
+    fixed, made, left = repair(big, st, "short", W, H)
+    assert "held_thing_hand_sized" in made and "too_big_to_hold" not in {i["code"] for i in left}
+
+
+def test_a_thing_in_a_hand_leaves_with_the_person():
+    from backend.animation.scene_runtime import SceneRuntime
+    sc = _scene([_sitter(pose="stand", x=0.5)], [{"ref": "cup", "prop_id": "cup", "x": 0.5, "held_by": "a.f"}],
+                events=[{"id": "e", "action": "prop_hide", "target": "a", "start": 1.0, "duration": 0.5, "params": {}}])
+    rt = SceneRuntime(sc, get_style("CARTOON"), "short", W, H, 24, 0.0)
+    assert rt.frame(0.5).props[0].opacity == 1.0
+    assert rt.frame(2.5).props[0].opacity < 0.05

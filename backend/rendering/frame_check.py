@@ -24,10 +24,11 @@ from __future__ import annotations
 import copy
 
 CODES = ("person_in_air", "person_cut_off", "off_the_seat", "thing_in_air", "wrong_place", "person_off_side",
-         "feet_on_edge", "words_on_face", "face_covered")
+         "feet_on_edge", "words_on_face", "face_covered", "two_in_one_hand", "too_big_to_hold")
 EDGE_BAND = (0.9, 1.06)   # soles on screen in this band (share of the height) read as hanging off the bottom
 FACE_COVER = 0.25          # a held thing over this share of the face (eyes to chin) hides it
 HELD_SHRINK = 0.6
+HELD_MAX = 0.55            # a held thing longer than this share of its holder's height reads as a giant in a hand
 SIDE_MARGIN = 0.13  # a person's centre stays this far inside the picture's sides, as fit_group keeps a group (arms, props)
 SIDE_KEEP = (0.3, 0.7)  # where a repaired walk ends: the middle of the stage, which every shot shows
 SEAT_DX = 0.05      # a chair's centre at most this far from the sitter, as a fraction of the frame width
@@ -71,9 +72,9 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
     sid = scene.get("scene_id", "?")
     out: list[dict] = []
 
-    def add(code: str, ref, msg: str) -> None:
+    def add(code: str, ref, msg: str, **extra) -> None:
         if not any(i["code"] == code and i["ref"] == ref for i in out):
-            out.append({"code": code, "ref": ref, "message": f"{sid}: {msg}"})
+            out.append({"code": code, "ref": ref, "message": f"{sid}: {msg}", **extra})
 
     for ref in _wrong_place(scene):
         add("wrong_place", ref, f"{ref} does not belong in a {(scene.get('background') or {}).get('template')}")
@@ -125,6 +126,14 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 sx1, sy1 = _on_screen(fs, hx + r, hy + r, w, h)
                 if _overlap(box, (sx0, sy0, sx1, sy1)) > 0.15:
                     add("words_on_face", ts.ref, f"the words \"{ts.text[:30]}\" sit over {ref}'s head")
+        hands: dict[str, str] = {}
+        for p in fs.props:
+            if p.held_by and p.opacity >= 0.5:
+                if p.held_by in hands:
+                    add("two_in_one_hand", p.ref, f"the {p.prop_id} shares {p.held_by.split('.')[0]}'s hand with "
+                        f"{hands[p.held_by]}", hand=p.held_by)
+                else:
+                    hands[p.held_by] = p.ref
         for p in fs.props:
             holder = str(p.held_by or (pspecs.get(p.ref) or {}).get("held_by") or "").split(".")[0]  # "a.f": a's front hand
             if not holder or p.opacity < 0.5 or holder not in heads:
@@ -137,6 +146,11 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
             hb = _held_box(p, fmt, hand)
             if hb is None:
                 continue
+            tall = rt.chars[holder].props.height * next((c.scale for c in fs.characters if c.ref == holder), 1.0)
+            side = max(hb[2] - hb[0], hb[3] - hb[1])
+            if tall > 0 and side > HELD_MAX * tall:
+                add("too_big_to_hold", p.ref, f"the {p.prop_id} {holder} holds is {side / tall:.2f} of their height",
+                    scale=round(p.scale * HELD_MAX * 0.8 * tall / side, 3))
             if _overlap(_face_box(*heads[holder]), hb) > FACE_COVER:
                 add("face_covered", p.ref, f"the {p.prop_id} {holder} holds covers their face")
         if k != 0.5:
@@ -273,6 +287,28 @@ def _repair(scene: dict, issues: list[dict], fmt: str) -> list[str]:
         feet_clear(scene, get_style(scene.get("style") or "CARTOON").ground_y("short"))
         if (scene.get("shots"), scene.get("texts")) != before:
             done.append("shot_keeps_feet_and_words_clear")
+    big = {i["ref"]: i.get("scale") for i in issues if i["code"] == "too_big_to_hold"}
+    for q in scene.get("props") or []:
+        if isinstance(big.get(q.get("ref")), (int, float)) and big[q["ref"]] < float(q.get("scale", 1.0) or 1.0):
+            q["scale"] = big[q["ref"]]  # drawn at the size a hand can hold
+            done.append("held_thing_hand_sized")
+    two = [i for i in issues if i["code"] == "two_in_one_hand"]
+    if two:
+        taken = {str(q.get("held_by") or "") for q in scene.get("props") or [] if q.get("held_by")}
+        for i in two:
+            q = next((q for q in scene.get("props") or [] if q.get("ref") == i["ref"]), None)
+            if q is None or not q.get("held_by"):
+                continue
+            who, _, limb = str(q["held_by"]).partition(".")
+            other = f"{who}.{'b' if (limb or 'f') == 'f' else 'f'}"
+            if other not in taken:
+                q["held_by"] = other  # into the free hand
+                taken.add(other)
+                done.append("held_in_the_other_hand")
+            else:
+                q["held_by"], q["visible"] = None, False  # both hands are full: the extra thing is not drawn
+                scene["animation_events"] = [e for e in scene.get("animation_events") or [] if e.get("target") != q.get("ref")]
+                done.append("extra_held_thing_left_out")
     for q in scene.get("props") or []:
         if ("face_covered", q.get("ref")) in refs and float(q.get("scale", 1.0) or 1.0) > HELD_SHRINK + 0.01:
             q["scale"] = HELD_SHRINK  # drawn at a hand's size, below the chin
