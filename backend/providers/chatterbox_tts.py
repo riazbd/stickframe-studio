@@ -126,6 +126,10 @@ def voice_open(fmt: str = "short") -> tuple[bool, str]:
     if stuck:
         return False, ("Orpheus has no room left today and our voice run has been stuck in Kaggle's queue since "
                        + time.strftime("%H:%M UTC", time.gmtime(stuck)))
+    cleared = kp.jammed(SLUG)
+    if cleared:
+        return False, ("Orpheus has no room left today and Kaggle started none of our voice runs; the last was "
+                       "cleared as stuck at " + time.strftime("%H:%M UTC", time.gmtime(cleared)))
     return True, "Chatterbox"
 
 

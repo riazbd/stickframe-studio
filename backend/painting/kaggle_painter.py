@@ -262,8 +262,22 @@ def clear_stuck(client: httpx.Client, slug: str) -> bool:
         return False
     forget_run(slug)
     _mark_stuck(slug, None)
+    cleared = dict(get_setting(CLEARED_KEY, {}) or {})
+    cleared[slug] = time.time()
+    set_setting(CLEARED_KEY, cleared)
     log.warning("deleted our %s kernel to drop its run stuck in Kaggle's queue; the next push makes it again", slug)
     return True
+
+
+CLEARED_KEY = "kaggle_cleared"
+JAMMED_S = 90 * 60
+
+
+def jammed(slug: str) -> float | None:
+    """When our run of this kernel was last cleared as stuck, if that was in the last JAMMED_S: Kaggle is starting
+    none of our runs, so a new video is not sent there to wait (2026-12-14: none started from 18:40 to past 20:30)."""
+    t = float((get_setting(CLEARED_KEY, {}) or {}).get(slug) or 0)
+    return t if time.time() - t < JAMMED_S else None
 
 
 def active_runs(client: httpx.Client) -> dict[str, str]:

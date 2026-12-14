@@ -199,12 +199,18 @@ def test_no_new_video_is_started_while_the_voice_run_is_stuck(monkeypatch):
     monkeypatch.setattr(cb, "enabled", lambda: True)
     monkeypatch.setattr(kp, "quota_paused_until", lambda: 0.0)
     monkeypatch.setattr(kp, "stuck_runs", lambda: {})
+    monkeypatch.setattr(kp, "jammed", lambda slug: None)
     assert cb.voice_open("short") == (True, "Chatterbox")
     monkeypatch.setattr(kp, "stuck_runs", lambda: {"stickframe-painter": 1.0})
     assert cb.voice_open("short")[0]          # a stuck painter run leaves the voice its own place
     monkeypatch.setattr(kp, "stuck_runs", lambda: {cb.SLUG: 1.0})
     ok, why = cb.voice_open("long")
     assert not ok and "stuck" in why
+    # 2026-12-14: Kaggle started none of our runs for hours; a run just cleared as stuck keeps new videos away
+    monkeypatch.setattr(kp, "stuck_runs", lambda: {})
+    monkeypatch.setattr(kp, "jammed", lambda slug: 1.0 if slug == cb.SLUG else None)
+    ok, why = cb.voice_open("short")
+    assert not ok and "cleared as stuck" in why
     monkeypatch.setattr(orpheus_tts, "fits", lambda texts: True)
     assert cb.voice_open("short") == (True, "Orpheus")
 

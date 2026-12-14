@@ -225,3 +225,19 @@ def test_a_deleted_kernel_holds_no_run(monkeypatch):
     assert k.active_runs(None) == {}
     monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (500, {}))
     assert k.own_run(None, "stickframe-voice")["status"] == "unknown"   # a server error still counts as there
+
+
+def test_a_run_cleared_as_stuck_marks_kaggle_jammed_for_a_while(monkeypatch):
+    from backend.painting import kaggle_painter as kp
+    store, now = {}, {"t": 10_000.0}
+    monkeypatch.setattr(kp, "get_setting", lambda key, default=None: store.get(key, default))
+    monkeypatch.setattr(kp, "set_setting", lambda key, val: store.__setitem__(key, val))
+    monkeypatch.setattr(kp, "_creds", lambda: ("me", "key"))
+    monkeypatch.setattr(kp, "_call", lambda *a, **k: (200, {}))
+    monkeypatch.setattr(kp, "RUNS_LOCK", "/tmp/sf-kaggle-runs-test3.lock")
+    monkeypatch.setattr(kp.time, "time", lambda: now["t"])
+    assert kp.jammed("stickframe-voice") is None
+    assert kp.clear_stuck(None, "stickframe-voice")
+    assert kp.jammed("stickframe-voice") == 10_000.0 and kp.jammed("stickframe-painter") is None
+    now["t"] += kp.JAMMED_S + 1
+    assert kp.jammed("stickframe-voice") is None
