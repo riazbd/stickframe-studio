@@ -132,7 +132,11 @@ ADHD_CARE = ("Respectful and on the viewer's side: laugh with ADHD, never at it.
              "no medication, dose or treatment advice, no cure claims, no invented statistics. A brain fact only when "
              "it is well established, said simply and without overclaiming. Owner: the channel also comforts real "
              "people with ADHD, so every video leaves them feeling understood, not broken or lazy. Real everyday moments "
-             "people recognise, told plainly: no fantasy worlds, hidden rooms, magic or mystery quests.")
+             "people recognise, told plainly: no fantasy worlds, hidden rooms, magic or mystery quests. "
+             # the channel's brand bible (2026-12-15): recognition, respect, usefulness
+             "Show the moment before explaining it, so the viewer recognises their own day within 10 seconds. "
+             "No pity and no 'ADHD is a superpower' cliché; hard parts are shown honestly. Every video leaves the "
+             "viewer with something: a name for what they feel, an explanation, or one thing to try.")
 
 NICHES = [
     {"id": "adhd_life", "name": "ADHD moments", "style": ENGINE, "pillar": "ADHD everyday life",

@@ -84,7 +84,7 @@ def build_request(pid: str, mode: str, job_id: str, scenes_override: list[dict] 
     segments = workflow.segments_for_render(pid)
     req = RenderRequest(project_id=pid, style_id=proj["style_id"], fmt=proj["format"], scenes=scenes,
                         style_variant=str(st.get("style_variant") or ""), treatment=_treatment(pid, st, segments),
-                        segments=segments, out_dir=render_dir(pid, job_id), mode=mode,
+                        segments=segments, out_dir=render_dir(pid, job_id), mode=mode, bumpers=bool(st.get("bumpers", True)),
                         burn_captions=st.get("burn_captions", True), music=music, extra_tracks=_tracks(pid),
                         auto_sfx=st.get("auto_sfx", True), auto_ambience=st.get("auto_ambience", True),
                         crf=int(rset.get("crf", 20)), preset=str(rset.get("preset", "veryfast")),

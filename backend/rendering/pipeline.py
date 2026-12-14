@@ -23,11 +23,11 @@ from ..config.settings import FORMATS
 from ..core.ids import sha256_file, sha256_json
 from ..core.logging_setup import get_logger
 from ..styles.registry import get_style
-from . import encoder, frame_check, treatment, weather
+from . import brand, encoder, frame_check, treatment, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.120"
+RENDERER_VERSION = "1.0.121"
 OPENING_SECONDS = 20.0
 
 
@@ -65,6 +65,7 @@ class RenderRequest:
     segments_dir: Path | None = None         # shared per project so identical scenes are reused across jobs
     style_variant: str = ""                  # the project's style variant ("" = the style's default)
     treatment: dict | None = None            # this video's own look: grade, caption look, camera (treatment.py)
+    bumpers: bool = False                    # the channel's intro (long, after the hook) or outro (Short): brand.py
 
 
 def _scale_for(req: RenderRequest) -> float:
@@ -310,6 +311,7 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
     total_frames = int(round(end_time * fps))
     done_frames = 0
     segments: list[Path] = []
+    seg_starts: list[float] = []
     scene_stats = []
     scenes = tl.scenes
     # every scene's layout is measured and repaired before its frames are drawn, then the film's end pictures are
@@ -361,6 +363,7 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
             if hit != seg_path:
                 hooks.checkpoint_put(key, {"scene_hash": h, "path": str(hit), "sha256": sha256_file(hit), "frames": nfr})
             segments.append(hit)
+            seg_starts.append(s0)
             done_frames += nfr
             scene_stats.append({"scene_id": key, "frames": nfr, "reused": True})
             hooks.progress("render", done_frames / max(1, total_frames), f"{key} reused from checkpoint")
@@ -395,6 +398,32 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
         scene_stats.append({"scene_id": key, "frames": nfr, "reused": False, "seconds": round(el, 2),
                             "ms_per_frame": round(el * 1000 / nfr, 1)})
         segments.append(seg_path)
+        seg_starts.append(s0)
+
+    # the channel's bumper: the logo intro after a long video's hook, the outro at the end of a Short ------------------
+    brand_info = None
+    total_time = end_time
+    tl_dict = tl.to_dict()
+    cl = brand.clip_for(req.fmt) if req.bumpers and req.mode == "final" else None
+    if cl:
+        hooks.progress("assemble", 0.96, "Adding the channel's " + cl[0])
+        kind, cpath = cl
+        at = brand.intro_at([s for s in seg_starts if s > 1e-6]) if kind == "intro" else end_time
+        if at is not None:
+            out_h = int(round(spec.height * scale)) // 2 * 2
+            bseg = brand.segment(cpath, out_w, out_h, fps, crf, preset, Path(req.cache_dir) if req.cache_dir else seg_dir)
+            bsec = brand.duration(bseg)
+            idx = next((i for i, s in enumerate(seg_starts) if s >= at - 1e-6), len(segments))
+            segments.insert(idx, bseg)
+            mix_path = brand.splice_audio(mix_path, cpath, at, bsec, out_dir / f"{mix_path.stem}_brand.wav")
+            total_time = end_time + bsec
+            cues = brand.shift_cues(cues, at, bsec)
+            (out_dir / "captions.srt").write_text(to_srt(cues), encoding="utf-8")
+            (out_dir / "captions.vtt").write_text(to_vtt(cues), encoding="utf-8")
+            (out_dir / "captions.json").write_text(json.dumps([c.to_dict() for c in cues], indent=1), encoding="utf-8")
+            tl_dict = brand.shift_timeline(tl_dict, at, bsec)
+            (out_dir / "timeline.json").write_text(json.dumps(tl_dict, indent=1), encoding="utf-8")
+            brand_info = {"kind": kind, "at": round(at, 3), "seconds": round(bsec, 3)}
 
     # assemble ------------------------------------------------------------------------------
     hooks.check()
@@ -403,16 +432,16 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
     encoder.concat_segments(segments, video_only)
     name = {"final": "final.mp4", "preview": "preview.mp4", "opening": "opening_20s.mp4"}[req.mode]
     final = out_dir / name
-    encoder.mux(video_only, mix_path, final, req.audio_bitrate, duration=end_time)
+    encoder.mux(video_only, mix_path, final, req.audio_bitrate, duration=total_time)
     video_only.unlink(missing_ok=True)
     info = encoder.probe_summary(final)
-    checks = validate_output(info, spec, scale, end_time)
+    checks = validate_output(info, spec, scale, total_time)
     elapsed = time.perf_counter() - t_start
     result = {
-        "mode": req.mode, "video": str(final), "duration": end_time, "probe": info, "checks": checks,
+        "mode": req.mode, "video": str(final), "duration": total_time, "probe": info, "checks": checks, "brand": brand_info,
         "captions": {"srt": str(out_dir / "captions.srt"), "vtt": str(out_dir / "captions.vtt"), "count": len(cues),
                      "missing_glyphs": missing_glyphs, "timing_modes": sorted({c.timing for c in cues})},
-        "audio": mix_report, "timeline": tl.to_dict(), "scenes": scene_stats, "elapsed_s": round(elapsed, 1),
+        "audio": mix_report, "timeline": tl_dict, "scenes": scene_stats, "elapsed_s": round(elapsed, 1),
         "realtime_factor": round(elapsed / max(0.1, end_time), 2),
         "flags": {"synthetic_narration": synthetic, "segments_without_audio": missing_audio,
                   "not_for_publishing": synthetic or bool(missing_audio)},

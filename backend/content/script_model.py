@@ -12,6 +12,7 @@ CLICHES = [
     "in today's video", "smash that like", "you won't believe", "let's dive in", "without further ado", "stay tuned",
     "in this video", "make sure to subscribe", "ever wondered", "buckle up", "game changer", "mind-blowing",
     "a world where", "little did they know", "in a world", "and that's not all",
+    "adhd is a superpower", "adhd superpower", "your superpower",
 ]
 
 
