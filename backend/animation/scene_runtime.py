@@ -72,6 +72,36 @@ def _seated(p: Pose) -> bool:
     return p.get("fh", 0.0) > 60 and p.get("bh", 0.0) > 55 and p.get("fk", 0.0) > 60
 
 
+# 2026-12-14, "Stop Using Time Reminders for ADHD": a man sitting at his desk was given an automatic "step back" as a
+# reaction, slid sideways off his chair still sitting, and the sheet showed him sitting on thin air. Only these
+# take a sitting person off the seat; everything else (a reach, a react, a wave, a step back) is done from the seat.
+LEAVES_SEAT = frozenset({"stand", "walk_to", "run_to", "exit", "enter", "jump", "fall", "transform", "lie_down"})
+
+
+def seated_spans(scene: dict, ref: str, dur: float) -> list[tuple[float, float]]:
+    """The times a person is sitting: from the start when their pose is "sit", or from the end of a "sit" event,
+    until an event that takes them off the seat."""
+    spec = next((c for c in scene.get("characters") or [] if c.get("ref") == ref), None) or {}
+    if spec.get("in_vehicle"):
+        return []
+    spans: list[tuple[float, float]] = []
+    start = 0.0 if spec.get("pose") == "sit" else None
+    for e in sorted(scene.get("animation_events") or [], key=lambda e: float(e.get("start", 0) or 0)):
+        if e.get("target") != ref:
+            continue
+        t0 = float(e.get("start", 0) or 0)
+        if e.get("action") == "sit":
+            if start is None:
+                start = t0 + max(0.05, float(e.get("duration", 0.6) or 0.6))
+        elif e.get("action") in LEAVES_SEAT and start is not None:
+            if t0 > start:
+                spans.append((start, t0))
+            start = None
+    if start is not None and start < dur:
+        spans.append((start, dur + 1.0))
+    return spans
+
+
 class PoseTimeline:
     def __init__(self, base: Pose):
         self.keys: list[tuple[float, Pose, str]] = [(0.0, dict(base), "linear")]
@@ -601,7 +631,21 @@ class SceneRuntime:
         self._compile_camera()
         for ev in sorted(scene.get("animation_events", []), key=lambda e: e.get("start", 0)):
             self._compile(ev)
+        self._keep_seated()
         self._impact_shake()
+
+    def _keep_seated(self) -> None:
+        """While a person sits, every gesture keeps the legs and hips of the sitting pose: they act from the seat."""
+        sit = self.style.poses().get("sit")
+        if not sit:
+            return
+        legs = {k: sit[k] for k in SEATED_KEYS if k in sit}
+        for ref, ch in self.chars.items():
+            spans = seated_spans(self.scene, ref, self.dur)
+            if not spans:
+                continue
+            ch.poses.keys = [(t, {**pz, **legs} if any(s0 - 1e-4 <= t <= s1 + 1e-4 for s0, s1 in spans) else pz, ease)
+                             for t, pz, ease in ch.poses.keys]
 
     HEAVY = {"box", "laptop", "backpack", "piggy_bank", "book", "flashlight", "bottle", "toolbox", "suitcase"}
 
@@ -762,6 +806,9 @@ class SceneRuntime:
         if cam.get("zoom", 1.0) != 1.0:
             tr.key("zoom", 0, max(1.0, float(cam["zoom"])), "linear")
 
+    def _sitting(self, ch, t: float) -> bool:
+        return any(s0 - 1e-3 <= t <= s1 for s0, s1 in seated_spans(self.scene, ch.ref, self.dur)) or _seated(ch.poses.at(t))
+
     def _compile(self, ev: dict) -> None:
         a = ev["action"]
         tgt = ev.get("target", "")
@@ -804,6 +851,11 @@ class SceneRuntime:
                 elif a == "exit":
                     side = p.get("to", "right")
                     x1 = 1.2 * self.W if side == "right" else -0.2 * self.W
+                elif a == "step_back" and self._sitting(ch, t0):
+                    x1 = x0  # recoils from the waist up and stays on the seat
+                    cur = ch.poses.at(t0)
+                    ch.poses.move(t0, t0 + d * 0.4, {**pose("step_back"), **{k: cur[k] for k in SEATED_KEYS if k in cur}}, "ease_out")
+                    ch.poses.move(t1, t1 + 0.35, cur, "ease_in_out")
                 elif a == "step_back":
                     f = ch.tr.track("facing").value_at(t0)
                     x1 = x0 - (1 if f >= 0 else -1) * self.W * float(p.get("distance", 0.045))
@@ -871,6 +923,10 @@ class SceneRuntime:
                     # person thinks, talks, shrugs and freezes from the waist up and stays on the seat
                     tgt_pose = {**tgt_pose, **{k: cur[k] for k in SEATED_KEYS if k in cur}}
                 ch.poses.move(t0, t0 + min(d, 0.45 if a not in ("sit", "stand") else d), tgt_pose, "anticipate_overshoot" if a in ("celebrate", "shrug") else ease)
+                if a == "sit":
+                    ch.base_pose_name = "sit"  # later gestures come back to the seat, not to standing
+                elif a == "stand" and ch.base_pose_name == "sit":
+                    ch.base_pose_name = "stand"
                 if a == "point" and p.get("at"):
                     tp = self._pos_of(p["at"], t0)
                     if tp:
@@ -979,7 +1035,7 @@ class SceneRuntime:
                 ch.tr.key("facing", t0 + 0.15, f, "ease_out")
                 # approach if the prop is out of reach
                 reach_len = (ch.props.upper_arm + ch.props.forearm + ch.props.spine * 0.35) * ch.height(t0)
-                if abs(gp[0] - cx) > reach_len:
+                if abs(gp[0] - cx) > reach_len and not self._sitting(ch, t0):
                     nx = gp[0] - f * reach_len * 0.7
                     ch.tr.key("x", t0, cx, "linear")
                     walk_t = min(d * 0.45, abs(nx - cx) / (self.W * 0.35))

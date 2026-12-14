@@ -85,7 +85,13 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
               if e.get("action") not in ("prop_reveal", "prop_hide", "prop_state", "prop_shake", "light_on", "light_off")}
     rt = _runtime(scene, style, fmt, w, h)
     leaving = {e.get("target") for e in scene.get("animation_events") or [] if e.get("action") in ("enter", "exit")}
-    sitters = {r for r, c in specs.items() if c.get("pose") == "sit" and not c.get("in_vehicle") and c.get("visible", True)}
+    from ..animation.scene_runtime import seated_spans
+    # every sitter at every sample while they sit, a "sit" event's too (2026-12-14: a man who sat by an event, and
+    # one who slid off his chair near the end of the scene, were never checked: only the scene's middle was)
+    seated = {r: seated_spans(scene, r, float(scene.get("duration", 1.0) or 1.0)) for r, c in specs.items()
+              if c.get("visible", True) or any(e.get("target") == r and e.get("action") == "enter"
+                                               for e in scene.get("animation_events") or [])}
+    seated = {r: sp for r, sp in seated.items() if sp}
     dur = float(scene.get("duration", 1.0) or 1.0)
     for k in SAMPLES:
         fs = rt.frame(k * dur)
@@ -153,10 +159,9 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                     scale=round(p.scale * HELD_MAX * 0.8 * tall / side, 3))
             if _overlap(_face_box(*heads[holder]), hb) > FACE_COVER:
                 add("face_covered", p.ref, f"the {p.prop_id} {holder} holds covers their face")
-        if k != 0.5:
-            continue  # a sitter is checked mid-scene: someone may sit down or stand up at the ends
         for c in fs.characters:
-            if c.ref not in sitters or c.opacity < 0.5:
+            t = k * dur
+            if c.opacity < 0.5 or not any(s0 + 0.05 <= t <= s1 - 0.05 for s0, s1 in seated.get(c.ref, ())):
                 continue
             near = [p for p in props.values() if p.prop_id in seats and not p.held_by and p.opacity >= 0.5]
             if not near:

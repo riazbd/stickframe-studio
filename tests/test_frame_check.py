@@ -144,3 +144,23 @@ def test_a_thing_in_a_hand_leaves_with_the_person():
     rt = SceneRuntime(sc, get_style("CARTOON"), "short", W, H, 24, 0.0)
     assert rt.frame(0.5).props[0].opacity == 1.0
     assert rt.frame(2.5).props[0].opacity < 0.05
+
+
+def test_a_sitter_stays_on_the_seat_through_a_step_back_and_a_sit_event_needs_a_seat():
+    """2026-12-14, "Stop Using Time Reminders for ADHD": an automatic step back slid a seated man off his chair,
+    and a man who sat by an event, with no chair, was never checked."""
+    from backend.animation.scene_runtime import _seated
+    from backend.rendering.frame_check import _runtime
+    sc = _scene([_sitter(x=0.4)], [{"ref": "seat_a", "prop_id": "chair", "x": 0.3962, "scale": 1.0, "layer": "main"}],
+                events=[{"id": "e", "action": "step_back", "target": "a", "start": 2.0, "duration": 0.7, "params": {}}])
+    stage_sitting(sc, "short")
+    rt = _runtime(sc, get_style("CARTOON"), "short", W, H)
+    xs = [rt.frame(t).characters[0].x for t in (0.5, 2.3, 2.9)]
+    assert max(xs) - min(xs) < 2 and all(_seated(rt.chars["a"].poses.at(t)) for t in (0.5, 2.3, 2.9))
+    assert "off_the_seat" not in _codes(sc)
+    ev = _scene([_sitter(pose="talk", x=0.5)], [], events=[
+        {"id": "s", "action": "sit", "target": "a", "start": 0.2, "duration": 0.5, "params": {}},
+        {"id": "r", "action": "react", "target": "a", "start": 1.5, "duration": 0.6, "params": {}}])
+    assert "off_the_seat" in _codes(ev)
+    rt = _runtime(ev, get_style("CARTOON"), "short", W, H)
+    assert _seated(rt.chars["a"].poses.at(1.7)) and _seated(rt.chars["a"].poses.at(2.9))
