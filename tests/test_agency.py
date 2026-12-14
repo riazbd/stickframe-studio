@@ -682,3 +682,20 @@ def test_a_line_about_the_face_is_seen_on_the_face():
     plain = {"duration": 3.0, "characters": [{"ref": "a", "x": 0.6}], "props": [], "texts": []}
     shorts_layout(plain, 0.78, index=0)
     assert all(s["label"] != "close" for s in plain["shots"])
+
+
+def test_a_close_shot_never_leaves_the_feet_on_the_screen_edge():
+    """Judge 2026-12-13/14: "floating in mid-air in almost every frame". A 1.9x close at focus 0.494 with a push-in
+    put the soles in the last tenth of the screen, with no floor under them."""
+    from backend.storyboard import builder as B
+    sc = {"characters": [{"ref": "a", "x": 0.4, "scale": 1.0, "visible": True}],
+          "camera": {"move": "push_in", "intensity": 0.1},
+          "shots": [{"start": 0, "zoom": 1.32, "focus_y": 0.48}, {"start": 2, "zoom": 1.9, "focus_y": 0.494, "label": "close"},
+                    {"start": 3, "zoom": 2.0, "focus_y": 0.52, "label": "insert"}]}
+    B.feet_clear(sc, 0.70)
+    for sh in sc["shots"][:2]:
+        z, f = sh["zoom"], sh["focus_y"]
+        g_start, g_end = 0.5 + (0.70 - f) * z, 0.5 + (0.70 - f) * z * 1.1
+        assert g_end <= B.FEET_SHOWN_MAX + 1e-3 or g_start >= B.FEET_CUT_MIN - 1e-3, sh
+        assert 0.5 + (0.70 - B.FIGURE_H_Y - f) * z >= B.HEAD_TOP_MIN - 1e-3, sh   # the head stays in
+    assert sc["shots"][2]["focus_y"] == 0.52   # a shot of a thing is left alone

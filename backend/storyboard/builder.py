@@ -1826,6 +1826,40 @@ def shorts_layout(scene: dict, ground_y: float, index: int = 0, poses=None, prev
     return scene
 
 
+# Judge 2026-12-13/14, five Shorts: "the character is floating in mid-air in almost every frame". The close and
+# medium shots put the soles in the last tenth of the screen (a 1.9x close at focus 0.494 left the ground at 0.89,
+# and the push-in carried it to the edge), so the floor and the shadow under the feet were cut away and the figure
+# hung in front of the painting. A shot now either shows the feet with floor beneath them or leaves them out cleanly.
+FIGURE_H_Y = 0.345          # a standing figure's height as a share of the Shorts picture at scale 1 (measured)
+FEET_SHOWN_MAX = 0.86       # soles at most this low on screen when they are in the shot
+FEET_CUT_MIN = 1.08         # or at least this low: off screen, with the cut well above them
+HEAD_TOP_MIN = 0.16         # the top of the head stays below the captions' band
+
+
+def feet_clear(scene: dict, ground_y: float) -> None:
+    vis = [c for c in scene.get("characters", []) or [] if c.get("visible", True)]
+    if not vis or not scene.get("shots"):
+        return
+    gy = max(float(c["y"]) if c.get("y") is not None else ground_y for c in vis)
+    hy = FIGURE_H_Y * max(float(c.get("scale", 1.0) or 1.0) for c in vis)
+    cam = scene.get("camera") or {}
+    k = 1.0 + float(cam.get("intensity") or 0.06) if str(cam.get("move", "static")) in ("push_in", "zoom_in") else 1.0
+    for sh in scene["shots"]:
+        if str(sh.get("label", "")) == "insert":
+            continue  # a shot of a thing, not of the person
+        z = float(sh.get("zoom", 1.0))
+        f = float(sh.get("focus_y", 0.5))
+        lo_f, hi_f = 0.5 / z, 1 - 0.5 / z          # the picture's edges limit where a shot can look
+        g0, g1 = 0.5 + (gy - f) * z, 0.5 + (gy - f) * z * k
+        if g1 <= FEET_SHOWN_MAX or g0 >= FEET_CUT_MIN:
+            continue
+        shown = gy - (FEET_SHOWN_MAX - 0.5) / (z * k)
+        if 0.5 + (gy - hy - shown) * z >= HEAD_TOP_MIN and shown <= hi_f:
+            sh["focus_y"] = round(max(lo_f, shown), 3)
+        else:
+            sh["focus_y"] = round(min(hi_f, max(lo_f, gy - (FEET_CUT_MIN - 0.5) / z)), 3)
+
+
 HOOK_PUSH = 0.12
 
 
@@ -2467,6 +2501,9 @@ def finish(storyboard: dict, style_id: str, fmt: str, setup: str | None = None, 
     if poses is None or "talk" in poses:
         populate_places(scenes, narration)  # after spacing and seating: the crowd stands clear of the cast
     st.finish_film(scenes, fmt)
+    if fmt == "short":
+        for sc in scenes:
+            feet_clear(sc, st.ground_y(fmt))
     if fmt == "long":
         for i, sc in enumerate(scenes):
             long_layout(sc, st.ground_y(fmt), index=i)
