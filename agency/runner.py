@@ -179,11 +179,43 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     try:
         out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche, fmt, plan), fmt=fmt,
                         log=lambda m: _produce_log(vid, m), storyboard_notes=strategist.storyboard_notes_for(niche, fmt),
-                        plan=plan, recent=strategist.recent_titles(niche["id"], 10))
+                        plan=plan, recent=strategist.recent_titles(niche["id"], 10),
+                        on_project=lambda pid: db.update_video(vid, project_id=pid))
     except (FactoryError, Exception) as e:  # one failed video never stops the channel
         db.update_video(vid, status="failed", error=str(e)[:1000])
         db.log("produce", f"{vid} failed: {str(e)[:300]}")
         return None
+    return _finish(f, vid, niche, plan, fmt, out)
+
+
+RESUMES = 2  # a video a restart cuts off is carried on at most this many times
+
+
+def resume_cut(f: Factory, row: dict) -> dict | None:
+    """Carry on a video a restart cut off (see Factory.resume). One with no approved script yet starts over as a
+    fresh video instead: ideas and a script take minutes, a painted and narrated video takes hours."""
+    vid, fmt, pid = row["id"], row.get("fmt") or "short", row["project_id"]
+    exp = json.loads(row.get("experiment") or "{}")
+    niche = next((n for n in strategist.niches() if n["id"] == (row.get("niche") or exp.get("niche"))), None)
+    if niche is None or int(row.get("attempts") or 1) > RESUMES:
+        db.update_video(vid, status="failed", error="interrupted (server restart)")
+        f.drop_jobs(pid)
+        return None
+    try:
+        f.drop_jobs(pid)
+        db.update_video(vid, attempts=int(row.get("attempts") or 1) + 1)
+        out = f.resume(pid, fmt, lambda m: _produce_log(vid, m))
+    except (FactoryError, Exception) as e:  # noqa: BLE001 - one failed video never stops the channel
+        db.update_video(vid, status="failed", error=str(e)[:1000])
+        db.log("produce", f"{vid} failed after the restart: {str(e)[:300]}")
+        return None
+    if out is None:
+        db.update_video(vid, status="failed", error="interrupted (server restart) before its script was approved")
+        return None
+    return _finish(f, vid, niche, exp.get("plan") or {}, fmt, out)
+
+
+def _finish(f: Factory, vid: str, niche: dict, plan: dict, fmt: str, out: dict) -> dict | None:
     if fmt == "short" and float(out.get("duration") or 0) > playbook.SHORT_MAX_S:
         # over YouTube's Short length it would go out as an ordinary vertical video
         db.update_video(vid, status="rejected", project_id=out["project_id"], error=f"too long for a Short ({out['duration']:.0f}s)")
@@ -320,14 +352,18 @@ def tick(produce: bool = True) -> None:
     _lock()
     try:
         strategist.ensure_niches()
-        # The tick holds the lock, so a row still marked "producing" was cut off (restart, deploy): close it.
-        cut = [r["project_id"] for r in db.rows("SELECT project_id FROM videos WHERE status='producing' "
-                                                 "AND project_id IS NOT NULL")]
-        db.execute("UPDATE videos SET status='failed', error='interrupted (server restart)' WHERE status='producing'")
+        # The tick holds the lock, so a row still marked "producing" was cut off (restart, deploy): it is carried on
+        # below when it got as far as an approved script, and closed otherwise.
+        cut = db.rows("SELECT * FROM videos WHERE status='producing' AND project_id IS NOT NULL")
+        db.execute("UPDATE videos SET status='failed', error='interrupted (server restart)' WHERE status='producing' "
+                   "AND project_id IS NULL")
         f = Factory()
         f.ensure_up()
-        for pid in cut:
-            f.drop_jobs(pid)
+        if cut and (not produce or db.kv_get("paused")):
+            for r in cut:
+                db.update_video(r["id"], status="failed", error="interrupted (server restart)")
+                f.drop_jobs(r["project_id"])
+            cut = []
         try:
             research.run_daily(strategist.niches())
         except Exception as e:
@@ -348,6 +384,12 @@ def tick(produce: bool = True) -> None:
             if db.kv_get("budget_alert_day") != time.strftime("%Y-%m-%d"):
                 telegram.send(f"Agency paused production: work folder is over {storage.BUDGET_MB} MB.")
                 db.kv_set("budget_alert_day", time.strftime("%Y-%m-%d"))
+        for r in cut:
+            if produce:
+                resume_cut(f, r)
+            else:  # a waiting deploy or a full disk: carrying it on now would only be cut off again
+                db.update_video(r["id"], status="failed", error="interrupted (server restart)")
+                f.drop_jobs(r["project_id"])
         if produce:
             for _ in range(playbook.MAX_PRODUCE_PER_TICK):
                 if long_due():

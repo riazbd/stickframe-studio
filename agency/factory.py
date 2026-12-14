@@ -295,7 +295,7 @@ class Factory:
 
     # ------------------------------------------------------------ production
     def produce(self, name: str, niche: dict, notes: str, fmt: str = "short", log=print, storyboard_notes: str = "",
-                plan: dict | None = None, recent: list[str] | None = None) -> dict:
+                plan: dict | None = None, recent: list[str] | None = None, on_project=None) -> dict:
         lng = fmt == "long"
         self.recent = list(recent or [])
         plan = plan or {}
@@ -311,6 +311,8 @@ class Factory:
         p = self.post("/projects", {"name": name[:190], "format": fmt, "style_id": playbook.ENGINE, "settings": settings})
         pid = p["id"]
         log(f"project {pid} ({niche['style']})")
+        if on_project:
+            on_project(pid)  # written down at once, so a restart can pick the video up again
         try:
             return self._run(pid, niche, notes, log, fmt, min_words=None if lng else max(MIN_WORDS, int(plan.get("min_s", 0) * 1.9)))
         except Exception as e:
@@ -384,8 +386,24 @@ class Factory:
             raise FactoryError("no script passed the story check after 4 attempts")
         self.post(f"/projects/{pid}/script/{sc['id']}/approve")
         log(f"script: {script_words(sc['doc'])} words")
+        return self._make(pid, fmt, log, sc, idea)
 
-        self._storyboard(pid, fmt, log)
+    def resume(self, pid: str, fmt: str, log) -> dict | None:
+        """Carry on a video a server restart cut off, from its approved script: an approved storyboard is kept, and
+        painting and narration only do what is still missing. None when the video had no approved script yet.
+        2026-12-14: every deploy that day failed the long video in production, 7 in a row, hours of work each."""
+        sc = self.get(f"/projects/{pid}/script").get("approved")
+        if not sc:
+            return None
+        idea = {k: v for k, v in ((self.get(f"/projects/{pid}").get("episode") or {}).get("idea") or {}).items()
+                if k not in ("score", "source")}
+        sb = self.get(f"/projects/{pid}/storyboard").get("latest") or {}
+        log("carrying on after a server restart" + (" from painting" if sb.get("approved") else " from the storyboard"))
+        return self._make(pid, fmt, log, sc, idea, storyboard=not sb.get("approved"))
+
+    def _make(self, pid: str, fmt: str, log, sc: dict, idea: dict, storyboard: bool = True) -> dict:
+        if storyboard:
+            self._storyboard(pid, fmt, log)
 
         self._paint(pid, log)
 

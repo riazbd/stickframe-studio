@@ -708,3 +708,47 @@ def test_words_leave_the_head_alone_in_a_close_shot():
           "shots": [{"start": 0, "zoom": 1.32, "focus_y": 0.48}, {"start": 1.96, "zoom": 1.9, "focus_y": 0.494, "label": "close"}]}
     B.feet_clear(sc, 0.70)
     assert [(t["text"], t["end"]) for t in sc["texts"]] == [("2:00", 1.66)]
+
+
+def test_a_restart_carries_the_video_on_from_its_approved_script(agency, monkeypatch):
+    """2026-12-14: every deploy that day failed the long video in production, 7 in a row. A video with an approved
+    script is carried on (storyboard kept when approved); one without starts over; one cut off twice already stops."""
+    db, _, strategist, runner = agency
+    from agency.factory import Factory
+    calls = []
+
+    class Fake(Factory):
+        def __init__(self, sb_ok):
+            self.sb_ok = sb_ok
+
+        def get(self, path, **kw):
+            if path.endswith("/script"):
+                return {"approved": None if "noscript" in path else {"id": "scr", "doc": {"segments": []}}}
+            if path.endswith("/storyboard"):
+                return {"latest": {"approved": self.sb_ok}}
+            return {"episode": {"idea": {"title": "Tab Tornado", "score": 7}}}
+
+        def drop_jobs(self, pid):
+            calls.append(("drop", pid))
+            return 0
+
+        def _make(self, pid, fmt, log, sc, idea, storyboard=True):
+            calls.append(("make", pid, storyboard, idea))
+            return {"project_id": pid}
+
+    finished = []
+    monkeypatch.setattr(runner, "_finish", lambda f, vid, niche, plan, fmt, out: finished.append((vid, out)) or out)
+    niche = strategist.niches()[0]["id"]
+    t = time.time()
+    for vid, pid, n in (("v1", "prj_a", 1), ("v2", "prj_noscript", 1), ("v3", "prj_c", 3)):
+        db.execute("INSERT INTO videos (id,niche,fmt,status,project_id,created_at,attempts) VALUES (?,?,?,?,?,?,?)",
+                   (vid, niche, "long", "producing", pid, t, n))
+    rows = {r["id"]: r for r in db.rows("SELECT * FROM videos")}
+    assert runner.resume_cut(Fake(True), rows["v1"]) == {"project_id": "prj_a"}
+    assert ("make", "prj_a", False, {"title": "Tab Tornado"}) in calls and finished[0][0] == "v1"
+    assert db.rows("SELECT attempts FROM videos WHERE id='v1'")[0]["attempts"] == 2
+    runner.resume_cut(Fake(False), rows["v2"])
+    assert db.rows("SELECT status FROM videos WHERE id='v2'")[0]["status"] == "failed"
+    runner.resume_cut(Fake(False), rows["v3"])
+    assert db.rows("SELECT error FROM videos WHERE id='v3'")[0]["error"] == "interrupted (server restart)"
+    assert not any(c[0] == "make" and c[1] in ("prj_noscript", "prj_c") for c in calls)
