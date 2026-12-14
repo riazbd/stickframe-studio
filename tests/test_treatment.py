@@ -48,7 +48,7 @@ def test_the_grade_and_caption_look_change_the_frame_and_a_handheld_camera_only_
     style = get_style("CARTOON")
     cs = style.caption_style("short", 1080, 1920)
     poster = treatment.caption_style(cs, "poster", "short", 1080, 1920)
-    assert poster.font == "anton" and poster.fill == "#ffffff"
+    assert poster.font == "anton" and poster.fill == "#EFE8DA" and poster.outline == "#0E0D0C"
     assert treatment.caption_style(cs, "rounded", "short", 1080, 1920) == cs
     for k in range(200):
         dx, dy = treatment.camera_offset("handheld", k * 0.1, "seed")
