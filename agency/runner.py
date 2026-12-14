@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from . import backup, db, judge, market, packaging, playbook, strategist, storage, telegram, youtube
-from .factory import Factory, FactoryError
+from .factory import Factory, FactoryError, VoiceWait
 
 LOCK = db.DB_PATH.parent / "agency.lock"
 HOLD = db.DB_PATH.parent / "agency.hold"  # deploy/ship.sh puts it here while it waits to swap the server
@@ -214,11 +214,55 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
                         log=lambda m: _produce_log(vid, m), storyboard_notes=strategist.storyboard_notes_for(niche, fmt),
                         plan=plan, recent=strategist.recent_titles(niche["id"], 10),
                         on_project=lambda pid: db.update_video(vid, project_id=pid))
+    except VoiceWait as e:
+        park(vid, str(e))
+        return None
     except (FactoryError, Exception) as e:  # one failed video never stops the channel
         db.update_video(vid, status="failed", error=str(e)[:1000])
         db.log("produce", f"{vid} failed: {str(e)[:300]}")
         return None
     return _finish(f, vid, niche, plan, fmt, out)
+
+
+PARK_MAX_S = 30 * 3600   # a video kept for its voice this long is let go (Orpheus's free day resets within 24 h)
+PARK_TRIES = 3           # and so is one that found no voice this many times
+
+
+def park(vid: str, why: str) -> None:
+    """Keep a video whose voice could not be had: its script, storyboard and paintings wait for a free voice.
+    2026-12-14: with Orpheus spent and Kaggle starting no run, a painted Short failed after its voice wait and all
+    of its work went with it."""
+    parked = dict(db.kv_get("parked", {}) or {})
+    rec = parked.get(vid) or {"since": time.time(), "tries": 0}
+    rec["tries"] = int(rec.get("tries", 0)) + 1
+    if rec["tries"] > PARK_TRIES or time.time() - float(rec["since"]) > PARK_MAX_S:
+        parked.pop(vid, None)
+        db.kv_set("parked", parked)
+        db.update_video(vid, status="failed", error=f"no voice to be had after {rec['tries'] - 1} waits: {why}"[:1000])
+        db.log("produce", f"{vid} failed: still no voice after {rec['tries'] - 1} waits")
+        return
+    parked[vid] = rec
+    db.kv_set("parked", parked)
+    db.update_video(vid, status="waiting_voice", error=why[:1000])
+    db.log("produce", f"{vid} kept for its voice ({why[:200]}); carried on once a voice is free")
+
+
+def unpark(f: Factory) -> bool:
+    """Carry on the oldest video kept for its voice, once a voice can be had. True when one was carried on."""
+    rows = db.rows("SELECT * FROM videos WHERE status='waiting_voice' AND project_id IS NOT NULL ORDER BY created_at")
+    parked = dict(db.kv_get("parked", {}) or {})
+    keep = {k: v for k, v in parked.items() if k in {r["id"] for r in rows}}
+    if keep != parked:
+        db.kv_set("parked", keep)
+    for r in rows:
+        fmt = r.get("fmt") or "short"
+        if not voice_open(f, fmt):
+            continue
+        db.update_video(r["id"], status="producing")
+        db.log("produce", f"{r['id']}: a voice is free again; carrying it on")
+        resume_cut(f, r, by_deploy=True)   # waiting for a voice is not the video's fault: no attempt is used
+        return True
+    return False
 
 
 RESUMES = 2  # a video a crash cuts off is carried on at most this many times (a video that crashes the server stops)
@@ -241,6 +285,9 @@ def resume_cut(f: Factory, row: dict, by_deploy: bool = False) -> dict | None:
         if not by_deploy:
             db.update_video(vid, attempts=int(row.get("attempts") or 1) + 1)
         out = f.resume(pid, fmt, lambda m: _produce_log(vid, m))
+    except VoiceWait as e:
+        park(vid, str(e))
+        return None
     except (FactoryError, Exception) as e:  # noqa: BLE001 - one failed video never stops the channel
         db.update_video(vid, status="failed", error=str(e)[:1000])
         db.log("produce", f"{vid} failed after the restart: {str(e)[:300]}")
@@ -434,6 +481,8 @@ def tick(produce: bool = True) -> None:
             else:  # a waiting deploy or a full disk: carrying it on now would only be cut off again
                 db.update_video(r["id"], status="failed", error="interrupted (server restart)")
                 f.drop_jobs(r["project_id"])
+        if produce and unpark(f):
+            produce = False   # one video per tick: new ones wait for the next
         if produce:
             for _ in range(playbook.MAX_PRODUCE_PER_TICK):
                 if long_due():

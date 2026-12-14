@@ -33,6 +33,11 @@ class FactoryError(RuntimeError):
     pass
 
 
+class VoiceWait(FactoryError):
+    """No voice could be had for a finished storyboard (Orpheus's free day spent, Kaggle starting no run). The video
+    is kept and carried on once a voice is free: its script, storyboard and paintings are not thrown away."""
+
+
 # Narration that describes the picture ("a counter appears on screen") is read aloud by the voice: reject it.
 # Kept narrow: "research shows", "the feeling fades" and a quoted rule ("Never answer") are ordinary speech, and
 # flagging them threw away good scripts (the rewrite kept the word, so whole attempts were lost).
@@ -125,6 +130,15 @@ def settle_place(notes: str, idea: dict) -> str:
 
 def script_words(doc: dict) -> int:
     return sum(len(re.sub(r"\[[^\]]*\]", " ", s.get("text", "")).split()) for s in (doc.get("segments") or []))
+
+
+# what the voice step says when it stopped for want of a voice, not because the lines were bad
+_BUSY = re.compile(r"Kaggle (stayed busy|had no free GPU)|weekly GPU quota|stuck in Kaggle|free daily allowance|"
+                   r"no room left today|rate-limit", re.I)
+
+
+def voice_busy(stopped: str) -> bool:
+    return bool(_BUSY.search(stopped or ""))
 
 
 class Factory:
@@ -426,12 +440,15 @@ class Factory:
         if paint:
             self._paint(pid, log, fmt)
 
-        self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 + 5400 if fmt == "long" else 3600 + 5400)  # + Chatterbox's wait for a Kaggle GPU
+        nj = self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 + 5400 if fmt == "long" else 3600 + 5400)  # + Chatterbox's wait for a Kaggle GPU
         segs = self.get(f"/projects/{pid}/segments")
         # 2026-12-13: Orpheus became the first voice and the Short it narrated was failed here as "missing"
         bad = [s["id"] for s in segs if s["source"] not in NARRATED]
         if bad:
-            raise FactoryError(f"narration missing for {bad}")
+            stopped = str((nj.get("result") or {}).get("stopped") or "")
+            if voice_busy(stopped):
+                raise VoiceWait(f"no voice to be had now ({stopped[:300]})")
+            raise FactoryError(f"narration missing for {bad}" + (f" ({stopped[:300]})" if stopped else ""))
 
         j = self.wait(self.post(f"/projects/{pid}/render", {"mode": "final"}), "render", 10800 if fmt == "long" else 3600)
         r = j["result"]

@@ -848,3 +848,32 @@ def test_a_restart_does_not_paint_a_video_twice():
     jobs[0]["created_at"] = "2026-12-14T18:00:00"     # painted for an older storyboard: paint this one
     f.resume("p", "short", logs.append)
     assert seen["paint"] is True
+
+
+def test_a_video_with_no_voice_to_be_had_is_kept_and_carried_on_later(agency, monkeypatch):
+    """2026-12-14: with Orpheus spent and Kaggle starting no run, a painted Short failed after its voice wait and all of
+    its work went with it. Now it waits for a voice, and is carried on (no attempt used) once one is free."""
+    db, _, strategist, runner = agency
+    from agency.factory import VoiceWait, voice_busy
+    assert voice_busy("Chatterbox could not voice it (Kaggle had no free GPU for 90 minutes); no Kokoro")
+    assert not voice_busy("Chatterbox could not voice it (the Kaggle voice run failed: CUDA error)")
+    niche = strategist.niches()[0]
+    monkeypatch.setattr(strategist, "plan_for", lambda n, fmt: {"form": "f", "setting": "s", "length": "45s"})
+
+    class F:
+        def produce(self, *a, **k):
+            k["on_project"]("prj_w")
+            raise VoiceWait("no voice to be had now (Kaggle had no free GPU for 90 minutes)")
+    assert runner.produce_one(F()) is None
+    row = db.rows("SELECT * FROM videos")[0]
+    assert row["status"] == "waiting_voice" and row["project_id"] == "prj_w"
+    resumed = []
+    monkeypatch.setattr(runner, "resume_cut", lambda f, r, by_deploy=False: resumed.append((r["id"], by_deploy)))
+    monkeypatch.setattr(runner, "voice_open", lambda f, fmt: False)
+    assert runner.unpark(F()) is False and not resumed
+    monkeypatch.setattr(runner, "voice_open", lambda f, fmt: True)
+    assert runner.unpark(F()) is True and resumed == [(row["id"], True)]
+    # one that keeps finding no voice is let go
+    for _ in range(runner.PARK_TRIES):
+        runner.park(row["id"], "still busy")
+    assert db.rows("SELECT status FROM videos")[0]["status"] == "failed"
