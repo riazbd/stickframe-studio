@@ -1,6 +1,6 @@
 """The hourly heartbeat. Each tick is idempotent and safe to interrupt:
 
-1. research what is hot (once a day)
+1. read the market: what ADHD viewers watch on YouTube now, by topic (once a day); every video takes its topic from it
 2. measure every published video (YouTube stats + Analytics)
 3. mark scheduled videos that went live, and pin their engagement comment
 4. keep a backlog of finished videos (produce one per tick at most)
@@ -16,7 +16,7 @@ import re
 import time
 from pathlib import Path
 
-from . import backup, db, judge, packaging, playbook, research, strategist, storage, telegram, youtube
+from . import backup, db, judge, market, packaging, playbook, strategist, storage, telegram, youtube
 from .factory import Factory, FactoryError
 
 LOCK = db.DB_PATH.parent / "agency.lock"
@@ -207,7 +207,8 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     plan = strategist.plan_for(niche, fmt)
     db.update_video(vid, experiment={"niche": niche["id"], "plan": plan})
     db.log("produce", f"{vid}: making a {niche['name']} {'long video' if fmt == 'long' else plan.get('length', '') + ' short'} "
-                      f"({plan['form']}, {plan['setting']})")
+                      f"({plan['form']}, {plan['setting']}; market topic: {plan.get('topic_name') or 'none'})")
+    niche = strategist.with_topic(niche, plan)
     try:
         out = f.produce(f"Agency {vid} - {niche['name']}", niche, strategist.notes_for(niche, fmt, plan), fmt=fmt,
                         log=lambda m: _produce_log(vid, m), storyboard_notes=strategist.storyboard_notes_for(niche, fmt),
@@ -256,7 +257,7 @@ def _finish(f: Factory, vid: str, niche: dict, plan: dict, fmt: str, out: dict) 
         db.update_video(vid, status="rejected", project_id=out["project_id"], error=f"too long for a Short ({out['duration']:.0f}s)")
         db.log("produce", f"{vid} rejected: {out['duration']:.0f}s is too long for a Short")
         return None
-    meta = packaging.build(f.ask_json, niche, out["idea"], out["script"], research.inspiration(niche["id"]), out["meta"],
+    meta = packaging.build(f.ask_json, niche, out["idea"], out["script"], market.titles(fmt, plan.get("topic")), out["meta"],
                            series=strategist.series_for(niche["id"]), fmt=fmt)
     title = meta["title"]
     out["idea"]["comment"] = meta["pinned_comment"]
@@ -362,6 +363,9 @@ def daily_report() -> str:
     if dropped:
         lines.append(f"Quality filter: {dropped} drafts did not meet the bar and were discarded. Only videos that pass go out.")
     lines.append(f"Shorts passed in a row: {streak()} (goal: 10).")
+    wanted = market.report_line("short")
+    if wanted:
+        lines.append(f"What ADHD viewers watch most now: {wanted}.")
     top = []
     for v in live:
         s = strategist.latest_snapshot(v["id"])
@@ -401,9 +405,13 @@ def tick(produce: bool = True) -> None:
                 f.drop_jobs(r["project_id"])
             cut = []
         try:
-            research.run_daily(strategist.niches())
+            market.run_daily()
         except Exception as e:
-            db.log("research", f"skipped: {e}")
+            db.log("market", f"scan failed: {str(e)[:300]}")
+        if produce and not market.ready():
+            # owner 2026-12-15: topics come from what viewers watch now, always; with no fresh map that would be a guess
+            produce = False
+            db.log("tick", "no market scan from the last 3 days: not starting new videos")
         measure()
         if db.kv_get("paused"):
             db.log("tick", "paused: measuring only")

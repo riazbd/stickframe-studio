@@ -1,6 +1,7 @@
 """Agency logic without the network: slots, scoring, niche exploration, notes."""
 from tests.rule_storyboard import build_rule_based
 import importlib
+import json
 import time
 
 import pytest
@@ -11,8 +12,8 @@ def agency(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENCY_DB", str(tmp_path / "agency.db"))
     from agency import db
     importlib.reload(db)
-    from agency import playbook, research, runner, strategist
-    for m in (research, strategist, runner):
+    from agency import market, playbook, runner, strategist
+    for m in (market, strategist, runner):
         importlib.reload(m)
     strategist.ensure_niches()
     return db, playbook, strategist, runner
@@ -414,13 +415,51 @@ def test_judge_looks_at_each_scene_finished():
     assert len(judge.sample_times(30.0, None)) == 12  # no timeline: evenly spaced as before
 
 
-def test_research_keeps_only_titles_on_the_niche():
-    from agency import research
-    assert not research.on_topic("GTA V gulli bulli #cartoon #gta5 #short", {"id": "adhd_life"})
-    assert research.on_topic("POV: your ADHD brain at 3 AM", {"id": "adhd_life"})
-    assert research.on_topic("Why hyperfocus happens", {"id": "adhd_brain"})
-    assert not research.on_topic("The Fastest Gunman Never Draws First!", {"id": "adhd_hacks"})
-    assert research.on_topic("anything at all", {"id": "unknown"})
+def test_market_ranks_topics_by_proven_demand_and_keeps_the_channels_line():
+    from agency import market
+    now = time.time()
+    vids = [
+        {"title": "My ADHD brain when the task is due by 3pm", "views": 99_701, "subs": 308, "t": now - 3 * 86400,
+         "channel": "a"},
+        {"title": "When your ADHD brain opens 27 tabs at once", "views": 29_280, "subs": 111, "t": now - 12 * 86400,
+         "channel": "b"},
+        {"title": "ADHD racing thoughts at 3am", "views": 9_000, "subs": 200, "t": now - 4 * 86400, "channel": "c"},
+        {"title": "ADHD and running late again", "views": 20_000, "subs": 900, "t": now - 2 * 86400, "channel": "d"},
+        {"title": "The ADHD Leash Trend!", "views": 4_343_507, "subs": 99_000, "t": now - 5 * 86400, "channel": "e"},
+        {"title": "This ADHD Leash is loud", "views": 1_404_432, "subs": 11_000, "t": now - 3 * 86400, "channel": "e"},
+        {"title": "2 Hour ADHD Focus Music timer", "views": 500_000, "subs": 900, "t": now - 3 * 86400, "channel": "f"},
+        {"title": "5 Signs of ADHD in adults", "views": 900_000, "subs": 50, "t": now - 86400},     # a self-test
+        {"title": "ADHD at work: the meeting", "views": 1_500, "subs": 90_000, "t": now - 86400},  # no breakout
+    ]
+    ranked = market.rank(vids, now)
+    # one channel's viral pair proves nothing; focus music is not a story; a self-test is off the channel's line
+    assert [t["id"] for t in ranked] == ["time", "thoughts"]
+    assert ranked[0]["count"] == 2 and ranked[0]["proof"][0]["title"].startswith("My ADHD brain")
+    assert market.clean_title("I&#39;m lazy 😭 #shorts #adhd") == "I'm lazy"
+    assert not market.english("Warum ich niemals stillsitzen kann") and not market.english("Cómo hacer TDAH")
+    assert market.english("POV: When ADHD strikes right before he leaves")
+
+
+def test_every_video_takes_the_most_wanted_topic_it_has_not_just_covered(agency):
+    db, playbook, strategist, runner = agency
+    from agency import market
+    assert not market.ready()                     # no scan: no new video starts on a guess
+    db.kv_set(market.KEY, {"day": time.strftime("%Y-%m-%d"), "short": [
+        {"id": "time", "name": "time blindness and deadlines", "score": 9, "count": 3,
+         "proof": [{"title": "My ADHD brain when the task is due by 3pm", "views": 99701, "days": 3, "subs": 308}]},
+        {"id": "thoughts", "name": "a busy mind", "score": 5, "count": 2,
+         "proof": [{"title": "27 tabs at once", "views": 29280, "days": 12, "subs": 111}]}]})
+    assert market.ready()
+    niche = strategist.niches()[0]
+    plan = strategist.plan_for(niche)
+    assert plan["topic"] == "time"
+    notes = strategist.notes_for(niche, "short", plan)
+    assert notes.startswith("TOPIC FROM THE MARKET") and "99,701 views in 3 days" in notes
+    assert "time blindness" in strategist.with_topic(niche, plan)["topic"]
+    db.execute("INSERT INTO videos (id,niche,status,created_at,experiment) VALUES (?,?,?,?,?)",
+               ("v1", niche["id"], "ready", time.time(), json.dumps({"plan": plan})))
+    assert strategist.plan_for(niche)["topic"] == "thoughts"    # just covered: the next most wanted
+
 
 
 def test_every_series_has_one_recurring_host():

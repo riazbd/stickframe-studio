@@ -1,6 +1,6 @@
 """python -m agency <command>
 
-  tick          one heartbeat (research, measure, produce, publish, report) - the scheduler runs this hourly
+  tick          one heartbeat (market scan, measure, produce, publish, report) - the scheduler runs this hourly
   status        niches, backlog, recent videos and log
   import-keys   copy the retired studio project's credentials into the keyring (names printed, never values)
   check         verify YouTube, Telegram and the StickFrame server

@@ -12,7 +12,7 @@ import math
 import random
 import time
 
-from . import db, playbook, research
+from . import db, market, playbook
 from .factory import Factory
 
 
@@ -157,13 +157,24 @@ def pick_setting() -> str:
 
 
 def plan_for(niche: dict, fmt: str = "short") -> dict:
-    """What makes this video different from the last ones: its length (Shorts), story form and main setting."""
+    """What makes this video different from the last ones: its market topic, length (Shorts), story form and main
+    setting. The topic is the most wanted one on YouTube now that our last few videos didn't cover (market.pick)."""
     form = pick_form(niche["id"])
     plan = {"form": form["id"], "setting": pick_setting()}
+    topic = market.pick(fmt, [p.get("topic") for p in _recent_plans(None, market.FRESH) if p.get("topic")])
+    if topic:
+        plan.update(topic=topic["id"], topic_name=topic["name"])
     if fmt == "short":
         L = pick_length()
         plan.update(length=L["id"], min_s=L["min_s"], max_s=L["max_s"])
     return plan
+
+
+def with_topic(niche: dict, plan: dict) -> dict:
+    """The niche as this video's writer and story check see it: its topic is the market's, inside the series."""
+    if not plan.get("topic_name"):
+        return niche
+    return {**niche, "topic": f"{playbook.CHANNEL_TOPIC}: {plan['topic_name']}"}
 
 
 def recent_titles(niche_id: str, n: int = 25) -> list[str]:
@@ -187,11 +198,13 @@ def recent_titles(niche_id: str, n: int = 25) -> list[str]:
 
 def notes_for(niche: dict, fmt: str = "short", plan: dict | None = None) -> str:
     lessons = db.kv_get("lessons", []) or []
-    hot = research.inspiration(niche["id"])
     plan = plan or {}
+    topic = next((t for t in market.topics(fmt) if t["id"] == plan.get("topic")), None)
     length = next((L for L in playbook.SHORT_LENGTHS if L["id"] == plan.get("length")), None)
-    parts = [playbook.LONG_RULES if fmt == "long" else playbook.shorts_rules(length), playbook.AUDIENCE_RULES,
-             f"NICHE DIRECTION: {niche['direction']}"]
+    # the market's topic goes first: the notes are cut at 4,000 characters, and nothing outranks what viewers watch
+    parts = ([market.brief(topic, fmt)] if topic else []) + [
+        playbook.LONG_RULES if fmt == "long" else playbook.shorts_rules(length), playbook.AUDIENCE_RULES,
+        f"NICHE DIRECTION: {niche['direction']}"]
     form = next((f for f in playbook.STORY_FORMS if f["id"] == plan.get("form")), None)
     if form:
         parts.append(f"STORY FORM FOR THIS EPISODE: {form['text']}")
@@ -210,9 +223,6 @@ def notes_for(niche: dict, fmt: str = "short", plan: dict | None = None) -> str:
     made = recent_titles(niche["id"], 25)
     if made:
         parts.append("ALREADY MADE - pick a clearly different topic and effect:\n- " + "\n- ".join(t[:80] for t in made))
-    if hot:
-        parts.append("Titles getting views in this niche right now (for angle inspiration only, never copy):\n- " +
-                     "\n- ".join(t[:90] for t in hot))
     return "\n\n".join(parts)
 
 
