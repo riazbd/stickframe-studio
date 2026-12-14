@@ -335,6 +335,35 @@ def _overlap(a: tuple, b: tuple) -> float:
     return ix * iy / area
 
 
+WORDS_ASIDE_X = (0.78, 0.22)   # where short words go when a close shot lifts a head into them
+WORDS_ASIDE_LEN = 14           # longer words would run off the side of the picture
+
+
+def _words_aside(scene: dict, issues: list[dict], style, fmt: str, w: int, h: int) -> bool:
+    """Words over a head move to the side away from the people, at the same height. Each side is measured with the
+    whole check, so the words are moved only to a place where no head comes under them in this scene."""
+    xs = [float(c.get("x", 0.5) or 0.5) for c in scene.get("characters") or [] if c.get("visible", True)]
+    people = sum(xs) / len(xs) if xs else 0.5
+    moved = False
+    for ref in {i["ref"] for i in issues if i["code"] == "words_on_face"}:
+        t = next((t for t in scene.get("texts") or [] if t.get("ref") == ref), None)
+        if t is None or len(str(t.get("text") or "")) > WORDS_ASIDE_LEN:
+            continue
+        for x in sorted(WORDS_ASIDE_X, key=lambda v: -abs(v - people)):
+            trial = copy.deepcopy(scene)
+            tt = next(q for q in trial["texts"] if q.get("ref") == ref)
+            tt["x"] = x
+            try:
+                left = check(trial, style, fmt, w, h)
+            except Exception:  # noqa: BLE001 - a side that cannot be measured is not used
+                continue
+            if not any(i["code"] == "words_on_face" and i["ref"] == ref for i in left):
+                t["x"] = x
+                moved = True
+                break
+    return moved
+
+
 def _repair(scene: dict, issues: list[dict], fmt: str, style=None, w: int = 0, h: int = 0) -> list[str]:
     from ..storyboard.builder import indoor_things_inside
     from ..styles.cartoon.staging import stage_sitting
@@ -412,6 +441,9 @@ def _repair(scene: dict, issues: list[dict], fmt: str, style=None, w: int = 0, h
     if "feet_on_edge" in codes and "shot_keeps_feet_and_words_clear" not in done and style is not None \
             and _frame_feet(scene, style, fmt, w, h):
         done.append("shot_frames_the_feet")
+    if "words_on_face" in codes and "shot_keeps_feet_and_words_clear" not in done and style is not None \
+            and _words_aside(scene, issues, style, fmt, w, h):
+        done.append("words_moved_off_the_head")
     big = {i["ref"]: i.get("scale") for i in issues if i["code"] == "too_big_to_hold"}
     for q in scene.get("props") or []:
         if isinstance(big.get(q.get("ref")), (int, float)) and big[q["ref"]] < float(q.get("scale", 1.0) or 1.0):

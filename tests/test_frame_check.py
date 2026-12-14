@@ -189,3 +189,18 @@ def test_a_long_video_shot_frames_the_feet_and_keeps_a_walker_in():
     assert "person_off_side" in codes(walk)
     fixed, made, left = repair(walk, st, "long", 1920, 1080)
     assert "person_off_side" not in {i["code"] for i in left}
+
+
+def test_a_long_video_moves_short_words_off_a_head_in_a_close_shot():
+    """2026-12-14, "Stop Using Time Reminders for ADHD": a close shot lifted the man's head under the number "2"
+    at the top middle; nothing moved it, because only Shorts had a rule for words over a head."""
+    st = get_style("CARTOON")
+    sc = {"scene_id": "n", "duration": 4.5, "background": {"template": "street"}, "camera": {"move": "static"},
+          "characters": [{"ref": "a", "character_id": "rowan", "x": 0.5, "facing": "right", "pose": "stand"}],
+          "props": [], "animation_events": [],
+          "texts": [{"ref": "t1", "text": "2", "role": "number", "x": 0.5, "y": 0.14, "size": 1.0, "start": 0.3}],
+          "shots": [{"start": 0.0, "focus_x": 0.5, "focus_y": 0.553, "zoom": 1.9, "label": "close"}]}
+    assert "words_on_face" in {i["code"] for i in check(sc, st, "long", 1920, 1080)}
+    fixed, made, left = repair(sc, st, "long", 1920, 1080)
+    assert "words_moved_off_the_head" in made and "words_on_face" not in {i["code"] for i in left}
+    assert fixed["texts"][0]["x"] in (0.78, 0.22) and fixed["texts"][0]["y"] == 0.14
