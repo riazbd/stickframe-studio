@@ -707,4 +707,4 @@ def test_words_leave_the_head_alone_in_a_close_shot():
           "texts": [{"text": "2:00", "y": 0.3, "start": 0.2}, {"text": "later", "y": 0.3, "start": 2.5, "end": 3.0}],
           "shots": [{"start": 0, "zoom": 1.32, "focus_y": 0.48}, {"start": 1.96, "zoom": 1.9, "focus_y": 0.494, "label": "close"}]}
     B.feet_clear(sc, 0.70)
-    assert [(t["text"], t["end"]) for t in sc["texts"]] == [("2:00", 1.96)]
+    assert [(t["text"], t["end"]) for t in sc["texts"]] == [("2:00", 1.66)]

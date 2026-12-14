@@ -1863,7 +1863,7 @@ def feet_clear(scene: dict, ground_y: float) -> None:
     gy = max(float(c["y"]) if c.get("y") is not None else ground_y for c in vis)
     hy = FIGURE_H_Y * max(float(c.get("scale", 1.0) or 1.0) for c in vis)
     cam = scene.get("camera") or {}
-    k = 1.0 + float(cam.get("intensity") or 0.06) if str(cam.get("move", "static")) in ("push_in", "zoom_in") else 1.0
+    k = 1.0 + float(cam.get("intensity") or 0.06) if str(cam.get("move", "static")) not in ("static", "shake", "") else 1.0
     for sh in scene["shots"]:
         if str(sh.get("label", "")) == "insert":
             continue  # a shot of a thing, not of the person
@@ -1907,7 +1907,7 @@ def clear_words_off_heads(scene: dict, gy: float, hy: float) -> None:
             if s0 <= a < s1:
                 a = s1      # starts inside a close: wait for the wider shot after it
             if a < s0 < b:
-                b = s0      # runs into a close: ends where it starts
+                b = s0 - 0.3  # runs into a close: gone before the cut, fade included
         if b - a >= 0.6:
             t["start"], t["end"] = round(a, 2), round(b, 2)
             keep.append(t)

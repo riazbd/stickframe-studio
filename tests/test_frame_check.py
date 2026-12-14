@@ -101,3 +101,23 @@ def test_a_film_of_one_pose_gets_varied_end_pictures():
     for i, lk in enumerate(looks):
         assert sum(same_look(lk, o) for o in looks) <= 2
     assert not {r["gesture"] for r in report} & LOW_GESTURES
+
+
+def test_feet_on_the_screen_edge_and_words_on_the_head_are_caught_and_repaired():
+    """Judge 2026-12-13/14: "floating in mid-air"; a close at 1.9x with a push left the soles on the bottom edge, and
+    the close lifted the head into the words' line."""
+    sc = _scene([_sitter(pose="stand", x=0.4)], [])
+    sc.update(duration=4.0, camera={"move": "push_in", "intensity": 0.1},
+              shots=[{"start": 0.0, "zoom": 1.32, "focus_x": 0.45, "focus_y": 0.48},
+                     {"start": 1.6, "zoom": 1.9, "focus_x": 0.42, "focus_y": 0.494, "label": "close"}],
+              texts=[{"ref": "t1", "text": "2:00", "role": "headline", "x": 0.5, "y": 0.3, "start": 0.2}])
+    assert "feet_on_edge" in _codes(sc)
+    fixed, made, left = repair(sc, get_style("CARTOON"), "short", W, H)
+    assert left == [] and "shot_keeps_feet_and_words_clear" in made, (made, left)
+
+
+def test_the_face_is_measured_on_the_side_the_person_faces():
+    from backend.rendering.frame_check import _face_box, _overlap
+    face = _face_box(300, 800, 60, 1.0)
+    assert face[0] == 300 and face[2] > 300          # the face is on the side the person looks to
+    assert _overlap(face, (290, 760, 420, 900)) > 0.9 and _overlap(face, (100, 760, 290, 900)) == 0

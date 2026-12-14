@@ -12,6 +12,10 @@ after the video was made, by the visual judge or by eye. This check measures the
   wrong_place      a campfire or a tree in a room, a bed or a TV outdoors
   person_off_side  a person walked or placed past the side of the picture the camera shows (Three-Trip Short,
                    2026-12-13: a walk to x 0.9 left her half out of a Short's frame)
+  feet_on_edge     a close or medium shot leaves a standing person's soles in the last strip of the screen, with
+                   no floor under them: the judge's "floating in mid-air" on five Shorts (2026-12-13/14)
+  words_on_face    words on screen over a person's head
+  face_covered     a held thing over most of the holder's face (a worksheet held up hid her face, 2026-12-13)
 
 Each fault has a repair; the scene is repaired and checked again, and whatever is left is reported with the render.
 """
@@ -19,7 +23,11 @@ from __future__ import annotations
 
 import copy
 
-CODES = ("person_in_air", "person_cut_off", "off_the_seat", "thing_in_air", "wrong_place", "person_off_side")
+CODES = ("person_in_air", "person_cut_off", "off_the_seat", "thing_in_air", "wrong_place", "person_off_side",
+         "feet_on_edge", "words_on_face", "face_covered")
+EDGE_BAND = (0.9, 1.06)   # soles on screen in this band (share of the height) read as hanging off the bottom
+FACE_COVER = 0.25          # a held thing over this share of the face (eyes to chin) hides it
+HELD_SHRINK = 0.6
 SIDE_MARGIN = 0.13  # a person's centre stays this far inside the picture's sides, as fit_group keeps a group (arms, props)
 SIDE_KEEP = (0.3, 0.7)  # where a repaired walk ends: the middle of the stage, which every shot shows
 SEAT_DX = 0.05      # a chair's centre at most this far from the sitter, as a fraction of the frame width
@@ -90,6 +98,11 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 add("person_in_air", c.ref, f"{c.ref}'s feet are above the floor ({c.y / h:.2f} of the frame, floor from {rt.horizon:.2f})")
             if c.y > h * 0.995:
                 add("person_cut_off", c.ref, f"{c.ref}'s feet are below the frame")
+            if fs.camera and spec.get("pose") != "sit" and not _insert_at(scene, k * dur):
+                _cx, cy, z, _ox, oy = fs.camera
+                sy = ((c.y - cy + oy) * z + h / 2) / h
+                if z > 1.05 and EDGE_BAND[0] < sy < EDGE_BAND[1] and c.y <= h * 0.995:
+                    add("feet_on_edge", c.ref, f"{c.ref}'s feet sit at {sy:.2f} of the screen's height, on its bottom edge")
             if k > 0.05 and c.ref not in leaving and fs.camera:
                 cx, _cy, z, ox, _oy = fs.camera
                 sx = ((c.x - cx + ox) * z + w / 2) / w
@@ -102,6 +115,30 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 continue
             if p.y < horizon - AIR_SLACK * h:
                 add("thing_in_air", p.ref, f"the {p.prop_id} stands above the floor")
+        heads = _heads(rt, fs, k * dur)
+        for ts in fs.texts:
+            if ts.opacity < 0.5 or not ts.text.strip():
+                continue
+            box = _text_box(ts, fmt)
+            for ref, (hx, hy, r, _f) in heads.items():
+                sx0, sy0 = _on_screen(fs, hx - r, hy - r, w, h)
+                sx1, sy1 = _on_screen(fs, hx + r, hy + r, w, h)
+                if _overlap(box, (sx0, sy0, sx1, sy1)) > 0.15:
+                    add("words_on_face", ts.ref, f"the words \"{ts.text[:30]}\" sit over {ref}'s head")
+        for p in fs.props:
+            holder = str(p.held_by or (pspecs.get(p.ref) or {}).get("held_by") or "").split(".")[0]  # "a.f": a's front hand
+            if not holder or p.opacity < 0.5 or holder not in heads:
+                continue
+            limb = str(p.held_by or "").split(".")[1] if "." in str(p.held_by or "") else "f"
+            try:
+                hand = rt.chars[holder].hand(k * dur, limb)
+            except Exception:  # noqa: BLE001 - no hand to measure from
+                hand = None
+            hb = _held_box(p, fmt, hand)
+            if hb is None:
+                continue
+            if _overlap(_face_box(*heads[holder]), hb) > FACE_COVER:
+                add("face_covered", p.ref, f"the {p.prop_id} {holder} holds covers their face")
         if k != 0.5:
             continue  # a sitter is checked mid-scene: someone may sit down or stand up at the ends
         for c in fs.characters:
@@ -116,6 +153,71 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 add("off_the_seat", c.ref, f"{c.ref}'s {p.prop_id} is not under them "
                     f"({abs(p.x - c.x) / w:.2f} across, {abs(p.y - c.y) / h:.2f} down)")
     return out
+
+
+def _insert_at(scene: dict, t: float) -> bool:
+    """A shot of a thing (an insert) may cut through a person; only shots of people keep their feet clear."""
+    cur = [sh for sh in scene.get("shots") or [] if float(sh.get("start", 0) or 0) <= t]
+    return bool(cur) and str(max(cur, key=lambda sh: float(sh.get("start", 0) or 0)).get("label", "")) == "insert"
+
+
+def _heads(rt, fs, t: float) -> dict[str, tuple[float, float, float]]:
+    """Each visible person's head: centre and radius, in design pixels."""
+    out = {}
+    for c in fs.characters:
+        actor = rt.chars.get(c.ref)
+        if actor is None or c.opacity < 0.5:
+            continue
+        try:
+            sk = actor.skeleton(t)
+        except Exception:  # noqa: BLE001 - a pose that cannot be solved is not measured
+            continue
+        hx, hy = sk["head"]
+        out[c.ref] = (hx, hy, actor.props.head_r * actor.props.height * c.scale, float(c.facing))
+    return out
+
+
+def _face_box(hx: float, hy: float, r: float, facing: float) -> tuple[float, float, float, float]:
+    """Eyes to chin, on the side the person faces (all of the head's width when they face the camera)."""
+    if abs(facing) < 0.35:
+        return hx - r * 0.8, hy - r * 0.45, hx + r * 0.8, hy + r * 0.9
+    return (hx, hy - r * 0.45, hx + r * 1.15, hy + r * 0.9) if facing > 0 else (hx - r * 1.15, hy - r * 0.45, hx, hy + r * 0.9)
+
+
+def _on_screen(fs, x: float, y: float, w: int, h: int) -> tuple[float, float]:
+    cx, cy, z, ox, oy = fs.camera
+    return (x - cx + ox) * z + w / 2, (y - cy + oy) * z + h / 2
+
+
+def _text_box(ts, fmt: str) -> tuple[float, float, float, float]:
+    from ..styles.cartoon import typography
+    _font, ps, ls, _c = typography.ROLE.get(ts.role, typography.ROLE["headline"])
+    px = max((ps if fmt == "short" else ls) * ts.size, typography.MIN_SIZE[fmt == "short"])
+    wd = min(len(ts.text) * px * 0.55, ts.max_width or 1e9)
+    x0 = ts.x - wd / 2 if ts.align == "center" else (ts.x - wd if ts.align == "right" else ts.x)
+    return x0, ts.y - px * 0.6, x0 + wd, ts.y + px * 0.6
+
+
+def _held_box(p, fmt: str, hand=None) -> tuple[float, float, float, float] | None:
+    """A held thing is drawn around the hand that holds it (measured on renders: a held worksheet spans about as
+    far above the fist as below it)."""
+    from ..assets.prop_geometry import PROPS
+    from ..styles.cartoon.character_system import BASE_HEIGHT
+    d = PROPS.get(p.prop_id)
+    if d is None:
+        return None
+    u = BASE_HEIGHT.get(fmt, 560.0) / 100 * p.scale
+    w, hh = d.size[0] * u, d.size[1] * u
+    cx, cy = hand if hand else (p.x, p.y)
+    return cx - w / 2, cy - hh / 2, cx + w / 2, cy + hh / 2
+
+
+def _overlap(a: tuple, b: tuple) -> float:
+    """The share of box a that box b covers."""
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+    return ix * iy / area
 
 
 def _repair(scene: dict, issues: list[dict], fmt: str) -> list[str]:
@@ -164,6 +266,17 @@ def _repair(scene: dict, issues: list[dict], fmt: str) -> list[str]:
     if "off_the_seat" in codes:
         stage_sitting(scene, fmt)
         done.append("seat_under_sitter")
+    if fmt == "short" and ("feet_on_edge" in codes or "words_on_face" in codes):
+        from ..storyboard.builder import feet_clear
+        from ..styles.registry import get_style
+        before = (copy.deepcopy(scene.get("shots")), copy.deepcopy(scene.get("texts")))
+        feet_clear(scene, get_style(scene.get("style") or "CARTOON").ground_y("short"))
+        if (scene.get("shots"), scene.get("texts")) != before:
+            done.append("shot_keeps_feet_and_words_clear")
+    for q in scene.get("props") or []:
+        if ("face_covered", q.get("ref")) in refs and float(q.get("scale", 1.0) or 1.0) > HELD_SHRINK + 0.01:
+            q["scale"] = HELD_SHRINK  # drawn at a hand's size, below the chin
+            done.append("held_thing_smaller")
     return done
 
 
