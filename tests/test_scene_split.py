@@ -272,3 +272,29 @@ def test_a_cancelled_storyboard_job_stops_before_the_next_part(monkeypatch):
 def test_the_agency_gives_a_storyboard_in_parts_enough_time():
     from agency import factory
     assert factory.STORYBOARD_LIMIT_S["short"] >= 2400 and factory.STORYBOARD_LIMIT_S["long"] >= 7200
+
+
+def test_an_answer_that_stops_early_asks_for_the_rest(monkeypatch):
+    """2026-12-14: the writer stopped five lines before a part's end and the whole long video failed."""
+    import re as _re
+    import types
+    from backend.storyboard import builder
+    from tests.rule_storyboard import build_rule_based
+    segs = [{"id": f"seg_{i:03d}", "text": f"Line {i} tells one more small step of the morning routine at home.",
+             "beat": "build"} for i in range(1, 21)]
+    script = {"title": "Long", "hook": "Mornings", "segments": segs}
+    calls = {"n": 0}
+
+    def fake(prompt, kind, max_tokens, validate=None, use_cache=False):
+        calls["n"] += 1
+        ids = _re.findall(r'"id": "(seg_\d+)"', prompt)
+        if calls["n"] == 2:
+            ids = ids[:-5]          # stopped short
+        data = build_rule_based({"title": "x", "hook": "x", "segments": [s for s in segs if s["id"] in ids]}, "B1", "long")["storyboard"]
+        return validate(data), types.SimpleNamespace(source="ai:test", attempts=[1])
+
+    monkeypatch.setattr(builder, "_ask_json", fake)
+    out = builder.generate_ai(script, "B1", "long")
+    covered = [sid for sc in out["storyboard"]["scenes"] for sid in sc["narration_segment_ids"]]
+    assert sorted(covered) == [s["id"] for s in segs] and calls["n"] == 3
+    assert any("asked for again" in n for n in out["sanitized"])

@@ -247,17 +247,18 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "", check=No
     # Shorts run to 28 lines now (story band): 24 lines in one answer dropped the first 17 (2026-12-12), so they are
     # asked for in parts too once they pass SHORT_CHUNK_AFTER.
     limit = LONG_CHUNK_SEGMENTS * 1.5 if fmt == "long" else SHORT_CHUNK_AFTER
-    if len(segs_all) <= limit:
-        return _generate_ai_part(script, style_id, fmt, notes)
-    parts = _chunks(segs_all, LONG_CHUNK_SEGMENTS)
+    parts = [segs_all] if len(segs_all) <= limit else _chunks(segs_all, LONG_CHUNK_SEGMENTS)
     same = ("the same cast, look and recurring host as the other parts; start fresh places and shots of your own"
             if fmt == "long" else "the same cast, look and main setting as the other parts; vary the shots")
     scenes, sanitized, sources, attempts = [], [], [], []
-    for k, part in enumerate(parts, start=1):
+    k, tails = 0, 0
+    while k < len(parts):
+        k += 1
+        part = parts[k - 1]
         sub = {**script, "segments": part}
         before = " ".join(strip_tags(x["text"]) for p in parts[:k - 1] for x in p)[-1200:]
-        cue = (f"This is part {k} of {len(parts)} of one {'long video' if fmt == 'long' else 'Short'}. Keep {same}."
-               + (f" Story so far: {before}" if before else ""))
+        cue = ((f"This is part {k} of {len(parts)} of one {'long video' if fmt == 'long' else 'Short'}. Keep {same}."
+                + (f" Story so far: {before}" if before else "")) if len(parts) > 1 or before else "")
         got = None
         for tries in range(2):  # a part the model cannot do is asked once more; then the whole storyboard fails
             if check:
@@ -271,11 +272,21 @@ def generate_ai(script: dict, style_id: str, fmt: str, notes: str = "", check=No
                 sanitized.append(f"part {k}: asked again ({str(e)[:120]})")
         attempts += list(got.get("attempts") or [])
         sources.append(got["source"])
+        left = set(got.get("left") or [])
+        if left and tails < 3:
+            # the answer stopped early: its last lines become a part of their own, asked for next
+            tails += 1
+            parts.insert(k, [x for x in part if x["id"] in left])
+            parts[k - 1] = [x for x in part if x["id"] not in left]
+        elif left:
+            raise GenerationFailed(f"part {k} of {len(parts)} kept stopping before its last lines", attempts=attempts)
         part_scenes = got["storyboard"]["scenes"]
         if scenes:
             match_lead(scenes, part_scenes, style_id)
         scenes += part_scenes
         sanitized += got.get("sanitized") or []
+    if len(parts) == 1:
+        return {**got, "sanitized": sanitized, "attempts": attempts}
     renumber_scenes(scenes)
     sb = validate({"schema_version": SCHEMA_VERSION, "style": style_id, "format": fmt, "scenes": scenes})
     return {"storyboard": sb.model_dump(), "source": f"{sources[0]} ({len(parts)} parts)", "sanitized": sanitized,
@@ -298,8 +309,10 @@ def _generate_ai_part(script: dict, style_id: str, fmt: str, notes: str = "") ->
         prompt += ("\n\nDirection notes (follow them unless they conflict with the rules and vocabulary above):\n"
                    + str(notes).strip()[:3000])
     notes_holder: list[str] = []
+    left_holder: list[str] = []
 
     def _validate(d):
+        left_holder[:] = []
         clean, notes = sanitize(d if isinstance(d, dict) else {"scenes": d}, style_id, fmt)
         notes += fill_void_places(clean.get("scenes") or [], {s["id"]: s["text"] for s in segs},
                                   [t for t in st.background_templates() if t != "blank"])
@@ -335,13 +348,20 @@ def _generate_ai_part(script: dict, style_id: str, fmt: str, notes: str = "") ->
                 host["narration_segment_ids"] = sorted(ids, key=lambda x: order.index(x) if x in order else 999)
             notes_holder.append(f"attached dropped narration segments {missing} to neighbouring scenes")
             missing = []
+        if missing and len(missing) < len(order) and missing == order[len(order) - len(missing):]:
+            # 2026-12-14: the writer stopped five lines short of a part's end and the whole long video failed. A
+            # missing tail is asked for on its own as the next part instead
+            left_holder[:] = missing
+            notes_holder.append(f"the answer stopped before {missing[0]}: the last {len(missing)} lines are asked for again")
+            missing = []
         if missing:
             raise ValueError(f"every narration segment must be in a scene's narration_segment_ids; missing: {missing}")
         return validate(clean)
     # ~450 tokens per scene; a 3000 cap cut 8-scene Shorts mid-array and the JSON repair returned no scenes
     cap = 12000 if fmt == "long" else min(14000, max(9000, 520 * len(segs) + 1500))
     sb, res = _ask_json(prompt, "storyboard", cap, validate=_validate, use_cache=False)
-    return {"storyboard": sb.model_dump(), "source": res.source, "sanitized": notes_holder, "attempts": res.attempts}
+    return {"storyboard": sb.model_dump(), "source": res.source, "sanitized": notes_holder, "attempts": res.attempts,
+            "left": list(left_holder)}
 
 
 EXPLAINER_PROP_SCALE = 1.9      # props that carry the idea fill a phone screen; at 1.0 a brain was a speck on the floor
