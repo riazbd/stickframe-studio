@@ -125,7 +125,7 @@ def _clauses(words: list[Word]) -> list[list[Word]]:
             out.append(cur)
             cur = []
         cur.append(w)
-        if w.text[-1] in ".!?;:":
+        if w.text.rstrip("'\"")[-1:] in tuple(".!?;:"):   # "this.'" ends a sentence too
             out.append(cur)
             cur = []
     if cur:
@@ -179,6 +179,8 @@ def phrase_cues(words: list[Word], max_chars: int, max_words: int, segment_id: s
             merged[-1] = Cue(m.start, c.end, m.text + " " + c.text, m.words + c.words, m.segment_id, m.timing)
         else:
             merged.append(c)
+    for c in merged:
+        c.text = balance_quotes(c.text)
     # minimum on-screen time without overlapping the next cue
     for i, c in enumerate(merged):
         nxt = merged[i + 1].start if i + 1 < len(merged) else None
@@ -187,6 +189,41 @@ def phrase_cues(words: list[Word], max_chars: int, max_words: int, segment_id: s
             end = min(end, nxt - 0.02)
         c.end = round(max(c.end, end), 3)
     return merged
+
+
+_QUOTES = "'\""
+
+
+def balance_quotes(text: str) -> str:
+    """A quote that opens or closes in another cue leaves a lone mark on screen: 2026-12-14 Short "Cereal Aisle" showed
+    "Really.' Walks off." and "you seem to know these.'". Quote marks at a word's edge are kept only in pairs within
+    the cue; an apostrophe inside a word (don't, you're) is left alone."""
+    toks = text.split(" ")
+    opens: list[tuple[int, str]] = []
+    pairs: set[tuple[int, str]] = set()
+    for i, t in enumerate(toks):
+        core = t.rstrip(".,!?;:")
+        if t[:1] in _QUOTES and len(t) > 1:
+            opens.append((i, t[0]))
+        if len(core) > 1 and core[-1] in _QUOTES and not (core[-1] == "'" and core[-2:-1] == "s" and t[:1] != "'"
+                                                          and not any(q == "'" for _, q in opens)):
+            q = core[-1]
+            for k in range(len(opens) - 1, -1, -1):
+                if opens[k][1] == q and (opens[k][0] < i or (opens[k][0] == i and len(core) > 2)):
+                    pairs.add(opens.pop(k))
+                    pairs.add((i, "end"))
+                    break
+            else:
+                pairs.add((i, "lone_end"))
+    out = []
+    for i, t in enumerate(toks):
+        if t[:1] in _QUOTES and len(t) > 1 and (i, t[0]) not in pairs:
+            t = t[1:]
+        if (i, "lone_end") in pairs:
+            core = t.rstrip(".,!?;:")
+            t = core[:-1] + t[len(core):]
+        out.append(t)
+    return " ".join(out)
 
 
 def limits_for(fmt: str) -> tuple[int, int]:

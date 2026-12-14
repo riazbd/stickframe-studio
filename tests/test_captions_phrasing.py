@@ -18,3 +18,17 @@ def test_no_caption_ends_on_a_word_that_leans_on_the_next():
         assert all(len(c.text) <= mc and len(c.words) <= mw for c in cues), [c.text for c in cues]
         assert not any(c.text.split()[-1].lower().strip(",.") in ENDS_BADLY for c in cues), [c.text for c in cues]
         assert not any(len(c.words) == 1 for c in cues), [c.text for c in cues]  # no "rule." or "move." alone
+
+
+def test_a_cue_shows_no_lone_quote_mark():
+    """2026-12-14 Short "Cereal Aisle": dialogue split over cues showed "Really.' Walks off." on screen."""
+    from backend.captions.engine import Word, balance_quotes, phrase_cues
+    assert balance_quotes("Really.' Walks off.") == "Really. Walks off."
+    assert balance_quotes("'Not this") == "Not this"
+    assert balance_quotes("She said 'go' now, don't stop") == "She said 'go' now, don't stop"
+    assert balance_quotes('"Hi," she says') == '"Hi," she says'
+    text = "She says 'Not this.' The words fly out."
+    ws = [Word(w, i * 0.3, i * 0.3 + 0.25) for i, w in enumerate(text.split())]
+    cues = phrase_cues(ws, 30, 6)
+    assert cues[0].text == "She says 'Not this.'"        # a quoted sentence end is a sentence end
+    assert all(c.text.count("'") % 2 == 0 for c in cues)
