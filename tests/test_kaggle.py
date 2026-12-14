@@ -32,9 +32,18 @@ def test_kernel_source_compiles_and_loads_no_peft():
     assert "sdxl_lightning_8step_unet.safetensors" in src
 
 
+def _runs_in_memory(monkeypatch):
+    store = {}
+    monkeypatch.setattr(k, "get_setting", lambda key, default=None: store.get(key, default))
+    monkeypatch.setattr(k, "set_setting", lambda key, val: store.__setitem__(key, val))
+    monkeypatch.setattr(k, "RUNS_LOCK", "/tmp/sf-kaggle-runs-test.lock")
+    return store
+
+
 def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkeypatch):
     """2026-12-12: runs we stopped waiting for stayed queued and held both of Kaggle's GPU places, so every later job
     was refused. A run given up in the queue deletes nothing on Kaggle; a refusal for the session count pauses."""
+    _runs_in_memory(monkeypatch)
     calls = []
     monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
     monkeypatch.setattr(k, "KERNEL_TEMPLATE", "x")
@@ -59,6 +68,7 @@ def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkey
     assert "SaveKernel" in calls and "DeleteKernel" not in calls
     assert paused["h"] == k.NO_GPU_PAUSE_H  # a run that never got a GPU: the next videos don't wait 20 minutes too
     monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (400, {"error": {"message": "Maximum batch GPU session count of 2 reached."}}))
+    k.forget_run(k.KERNEL_SLUG)  # as if Kaggle had since ended that run
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
     assert paused["h"] == k.SLOTS_BUSY_PAUSE_H and "session count" in paused["why"]
@@ -66,6 +76,8 @@ def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkey
 
 def test_a_run_still_going_is_not_stacked(monkeypatch):
     import pytest
+    _runs_in_memory(monkeypatch)
+    k.record_push(k.KERNEL_SLUG, "other-batch")
     monkeypatch.setattr(k, "available", lambda: True)
     monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
     monkeypatch.setattr(k, "LOCK_PATH", "/tmp/sf-kaggle-test.lock")
@@ -94,3 +106,60 @@ def test_a_push_asks_for_a_gpu_but_no_machine_shape(monkeypatch):
     monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (seen.update(b), (200, {}))[1])
     k._push("src", None)
     assert seen["enableGpu"] is True and "machineShape" not in seen
+
+
+def _fake_kaggle(monkeypatch, statuses):
+    """Kaggle with runs per kernel: statuses[slug] is what GetKernelSessionStatus says; SaveKernel queues the run."""
+    calls = []
+
+    def call(client, name, body, timeout=60):
+        calls.append((name, body.get("kernelSlug") or body.get("newTitle")))
+        if name == "SaveKernel":
+            statuses[body["newTitle"]] = "QUEUED"
+            return 200, {}
+        if name == "GetKernelSessionStatus":
+            st = statuses.get(body["kernelSlug"], "COMPLETE")
+            return 200, ({} if st == "QUEUED" else {"status": st})
+        return 200, {}
+    monkeypatch.setattr(k, "_call", call)
+    monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
+    return calls
+
+
+def test_the_painter_leaves_a_place_for_the_voice(monkeypatch):
+    """2026-12-14: a painter run and a voice run, both given up in Kaggle's queue and left there, held the account's
+    two GPU places for hours. While any run of ours is still on Kaggle, the painter paints elsewhere."""
+    import pytest
+    _runs_in_memory(monkeypatch)
+    statuses = {}
+    calls = _fake_kaggle(monkeypatch, statuses)
+    monkeypatch.setattr(k, "available", lambda: True)
+    monkeypatch.setattr(k, "LOCK_PATH", "/tmp/sf-kaggle-test.lock")
+    k._push("voice lines", None, "stickframe-voice")
+    with pytest.raises(k.PainterUnavailable, match="voice keeps a GPU place"):
+        k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
+    assert [c for c in calls if c[0] == "SaveKernel"] == [("SaveKernel", "stickframe-voice")]
+    statuses["stickframe-voice"] = "COMPLETE"   # once the voice run ends, its note goes and Kaggle paints again
+    assert k.active_runs(None) == {}
+
+
+def test_the_same_batch_asked_again_takes_its_queued_run(monkeypatch):
+    _runs_in_memory(monkeypatch)
+    statuses = {}
+    calls = _fake_kaggle(monkeypatch, statuses)
+    monkeypatch.setattr(k, "available", lambda: True)
+    monkeypatch.setattr(k, "LOCK_PATH", "/tmp/sf-kaggle-test.lock")
+    monkeypatch.setattr(k, "build_source", lambda jobs: "same batch")
+    monkeypatch.setattr(k, "_outputs", lambda c: ({}, {}))
+    monkeypatch.setattr(k.time, "sleep", lambda s: statuses.__setitem__(k.KERNEL_SLUG, "COMPLETE"))
+    k._push("same batch", None)
+    res = k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
+    assert sum(1 for c in calls if c[0] == "SaveKernel") == 1 and res["images"] == [None]
+    assert k.active_runs(None) == {}
+
+
+def test_a_stale_note_is_dropped(monkeypatch):
+    store = _runs_in_memory(monkeypatch)
+    _fake_kaggle(monkeypatch, {"stickframe-painter": "RUNNING"})
+    store[k.RUNS_KEY] = {"stickframe-painter": {"t": k.time.time() - k.RUN_FORGET_S - 5, "key": "x"}}
+    assert k.active_runs(None) == {} and store[k.RUNS_KEY] == {}

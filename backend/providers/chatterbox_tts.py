@@ -222,17 +222,27 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
     with open("/tmp/stickframe-kaggle-voice.lock", "w") as lock, httpx.Client() as c:
         fcntl.flock(lock, fcntl.LOCK_EX)
         deadline = t0 + wait_s
+        src = build_source(flat, ref)
+        pushed = None
         while True:
-            left_paused = kp.paused_until() - time.time()
+            left_paused = kp.quota_paused_until() - time.time()
+            mine = kp.own_run(c, SLUG)
+            if mine and mine.get("key") == kp.work_key(src):
+                # our own earlier run of these same lines is still in Kaggle's queue or running: take it, never
+                # push a second one beside it (that is how two forgotten runs once held both GPU places for hours)
+                log.info("chatterbox takes over its own earlier run of the same lines (%s)", mine["status"])
+                pushed = float(mine.get("t") or time.time())
+                break
             if left_paused > 0:
-                why = f"Kaggle is paused ({kp._state().get('why') or 'busy'})"
+                why = f"Kaggle's weekly GPU quota is spent ({kp._state().get('why') or 'quota'})"
                 if time.time() + left_paused > deadline:
                     raise ChatterboxBusy(why)
-            elif kp._status(c, SLUG) == "running":
-                why = "an earlier voice run is still going on Kaggle"
+            elif mine:
+                why = f"our earlier voice run is still {mine['status']} on Kaggle; it is waited for, not stacked"
             else:
                 try:
-                    kp._push(build_source(flat, ref), c, SLUG)
+                    kp._push(src, c, SLUG)
+                    pushed = time.time()
                     break
                 except kp.PainterUnavailable as e:
                     why = str(e)
@@ -241,9 +251,7 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
             if time.time() + BUSY_RETRY_S > deadline:
                 raise ChatterboxBusy(f"Kaggle stayed busy for {wait_s / 60:.0f} minutes ({why[:160]})")
             log.info("chatterbox waits for a Kaggle GPU place: %s", why[:160])
-            sleep(max(1.0, min(BUSY_RETRY_S, kp.paused_until() - time.time()) if kp.paused_until() > time.time()
-                      else BUSY_RETRY_S))
-        pushed = time.time()
+            sleep(max(1.0, min(BUSY_RETRY_S, left_paused)) if left_paused > 0 else BUSY_RETRY_S)
         sleep(POLL_S)
         st, started = "queued", False
         # the run is ours and already in Kaggle's queue: leaving it there would hold one of the two GPU places
@@ -251,10 +259,12 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
         queue_limit = max(QUEUE_LIMIT_S, deadline - pushed)
         while time.time() - pushed < MAX_WAIT_S + queue_limit:
             st = kp._status(c, SLUG)
-            if st in ("complete", "error", "cancelacknowledged", "cancelrequested"):
+            if st in kp.ENDED:
+                kp.forget_run(SLUG)
                 break
             started = started or st == "running"
             if not started and time.time() - pushed > queue_limit:
+                # still written down: the next try of these lines takes this run, and no other voice run is stacked
                 raise ChatterboxBusy(f"Kaggle had no free GPU for {queue_limit // 60:.0f} minutes")
             sleep(POLL_S)
         if st != "complete":

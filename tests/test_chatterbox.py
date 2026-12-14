@@ -152,3 +152,40 @@ def test_chatterbox_gives_up_once_the_wait_is_over(monkeypatch):
     with pytest.raises(chatterbox_tts.ChatterboxBusy):
         chatterbox_tts.narrate(["Hello there."], "Kore", sleep=lambda s: state.__setitem__("slept", state["slept"] + s))
     assert state["slept"] <= chatterbox_tts.BUSY_WAIT_S
+
+
+def test_chatterbox_never_stacks_a_second_voice_run(monkeypatch):
+    """2026-12-14: a voice run given up in Kaggle's queue stayed there; the next one pushed beside it. Now a voice run
+    of other lines still on Kaggle is waited for, and one of the same lines is taken over instead of pushed again."""
+    from backend.painting import kaggle_painter as kp
+    store, state = {}, {"slept": 0.0, "pushes": 0}
+    monkeypatch.setattr(kp, "get_setting", lambda key, default=None: store.get(key, default))
+    monkeypatch.setattr(kp, "set_setting", lambda key, val: store.__setitem__(key, val))
+    monkeypatch.setattr(kp, "RUNS_LOCK", "/tmp/sf-kaggle-runs-test.lock")
+    monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
+    monkeypatch.setattr(chatterbox_tts, "reference_clip", lambda v: b"RIFFfake")
+    monkeypatch.setattr(kp, "quota_paused_until", lambda: 0.0)
+    monkeypatch.setattr(kp, "_creds", lambda: ("me", "key"))
+    monkeypatch.setattr(kp, "_call", lambda *a, **k: (500, {}))
+    monkeypatch.setattr(chatterbox_tts.time, "time", lambda: 1000.0 + state["slept"])
+    kp.record_push(chatterbox_tts.SLUG, "older lines")
+    status = {"s": "queued"}
+    monkeypatch.setattr(kp, "_status", lambda c, slug=None: status["s"])
+
+    def push(src, c, slug=None):
+        state["pushes"] += 1
+        kp.record_push(slug, kp.work_key(src))
+
+    monkeypatch.setattr(kp, "_push", push)
+
+    def sleep(sec):
+        state["slept"] += sec
+        if state["slept"] > 600 and status["s"] == "queued" and state["pushes"] == 0:
+            status["s"] = "complete"    # the older run finally ends
+    with pytest.raises(chatterbox_tts.ChatterboxBusy):
+        chatterbox_tts.narrate(["Hello there."], "Kore", wait_s=20 * 60, sleep=lambda s: (sleep(s), status.__setitem__("s", "queued") if state["pushes"] else None))
+    assert state["pushes"] == 1   # pushed only once the older run had ended, and never a second time
+    t_before = state["slept"]
+    with pytest.raises(chatterbox_tts.ChatterboxBusy):
+        chatterbox_tts.narrate(["Hello there."], "Kore", wait_s=20 * 60, sleep=sleep)
+    assert state["pushes"] == 1 and state["slept"] > t_before   # same lines: it waited on the queued run it had

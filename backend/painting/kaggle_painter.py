@@ -144,11 +144,79 @@ NO_GPU_PAUSE_H = 1.0       # a run sat in Kaggle's queue past QUEUE_LIMIT_S
 SLOTS_BUSY_PAUSE_H = 0.25   # "Maximum batch GPU session count of 2 reached"
 
 
-def _pause(hours: float, why: str) -> None:
+def _pause(hours: float, why: str, kind: str = "busy") -> None:
     st = _state()
     st["paused_until"] = time.time() + hours * 3600
     st["why"] = why[:200]
+    st["kind"] = kind
     set_setting("kaggle_painter", st)
+
+
+def quota_paused_until() -> float:
+    """Only a spent weekly GPU quota stops the voice; a painter's own pause (no GPU, places full) does not."""
+    st = _state()
+    return float(st.get("paused_until", 0.0)) if st.get("kind") == "quota" else 0.0
+
+
+# ---------------------------------------------------------------- our own runs on Kaggle
+# 2026-12-14: Kaggle lets the account hold two GPU runs at once, queued ones included, and its API gives no way to
+# cancel a run (the stop call needs a session id that no answer carries). Runs given up on in Kaggle's queue were
+# left there, a new one was pushed beside them, and two forgotten runs then held both places for hours, so the voice
+# was turned away all morning. So every push is written down here, with a key for what it was asked to do, until
+# Kaggle reports it ended: a kernel never pushes while its own run is still queued or running (it waits for that run,
+# and takes its output when the run was asked for the same work), and the painter only uses Kaggle when no run of
+# ours is there at all, which always leaves one place for the voice.
+RUNS_KEY = "kaggle_runs"
+RUNS_LOCK = "/tmp/stickframe-kaggle-runs.lock"
+RUN_FORGET_S = 24 * 3600   # Kaggle never keeps a run queued this long; an older note is stale
+ENDED = ("complete", "error", "cancelacknowledged", "cancelrequested")
+
+
+def _edit_runs(fn) -> dict:
+    import fcntl
+    with open(RUNS_LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        runs = dict(get_setting(RUNS_KEY, {}) or {})
+        fn(runs)
+        set_setting(RUNS_KEY, runs)
+        return runs
+
+
+def work_key(src: str) -> str:
+    import hashlib
+    return hashlib.sha1(src.encode()).hexdigest()[:16]
+
+
+def record_push(slug: str, key: str) -> None:
+    _edit_runs(lambda runs: runs.__setitem__(slug, {"t": time.time(), "key": key}))
+
+
+def forget_run(slug: str) -> None:
+    _edit_runs(lambda runs: runs.pop(slug, None))
+
+
+def own_run(client: httpx.Client, slug: str) -> dict | None:
+    """Our last run of this kernel while Kaggle still has it queued or running: {t, key, status}; else None."""
+    note = (get_setting(RUNS_KEY, {}) or {}).get(slug)
+    if not note:
+        return None
+    if time.time() - float(note.get("t", 0)) > RUN_FORGET_S:
+        forget_run(slug)
+        return None
+    st = _status(client, slug)
+    if st in ENDED:
+        forget_run(slug)
+        return None
+    return {**note, "status": st}   # "unknown" (Kaggle did not answer) counts as still there
+
+
+def active_runs(client: httpx.Client) -> dict[str, str]:
+    out = {}
+    for slug in list((get_setting(RUNS_KEY, {}) or {}).keys()):
+        r = own_run(client, slug)
+        if r:
+            out[slug] = r["status"]
+    return out
 
 
 def _next_quota_reset(now: datetime | None = None) -> float:
@@ -263,9 +331,12 @@ def _push(src: str, client: httpx.Client, slug: str = KERNEL_SLUG) -> None:
         err = err.get("message") or str(err)
     if not err and code >= 400:
         err = f"HTTP {code}"
+    if not err:
+        record_push(slug, work_key(src))
+        return
     if err:
         if "quota" in str(err).lower():
-            _pause(_next_quota_reset(), str(err))
+            _pause(_next_quota_reset(), str(err), "quota")
         elif "session count" in str(err).lower():
             # earlier runs still hold Kaggle's two GPU places; they finish within minutes, so look again soon
             _pause(SLOTS_BUSY_PAUSE_H, str(err))
@@ -319,20 +390,27 @@ def paint(jobs: list[dict]) -> dict:
     with open(LOCK_PATH, "w") as lock, httpx.Client() as c:
         fcntl.flock(lock, fcntl.LOCK_EX)
         t0 = time.time()
-        prev = _status(c)
-        if prev == "running":
-            # a run we gave up on is still going: a new push would stack a second GPU session beside it
-            # (a missing status also reads as queued, so only an explicit running run counts)
-            raise PainterUnavailable(f"An earlier Kaggle run is still {prev}; painting elsewhere this time.")
-        _push(build_source(jobs), c)
-        time.sleep(POLL_S)
+        src = build_source(jobs)
+        mine = own_run(c, KERNEL_SLUG)
+        if mine and mine.get("key") == work_key(src):
+            log.info("kaggle painter takes over its own earlier run of the same batch (%s)", mine["status"])
+        else:
+            busy = active_runs(c)
+            if busy:
+                # one run of ours already holds a place: the other place stays free for the voice
+                raise PainterUnavailable("Kaggle already has our " + ", ".join(f"{k} run {v}" for k, v in busy.items())
+                                         + "; painting elsewhere so the voice keeps a GPU place.")
+            _push(src, c)
+            time.sleep(POLL_S)
         st, started = "queued", False
         while time.time() - t0 < MAX_WAIT_S:
             st = _status(c)
-            if st in ("complete", "error", "cancelacknowledged", "cancelrequested"):
+            if st in ENDED:
+                forget_run(KERNEL_SLUG)
                 break
             started = started or st == "running"
             if not started and time.time() - t0 > QUEUE_LIMIT_S:
+                # the run stays written down: no painter pushes beside it, and the same batch asked again takes it
                 # 2026-12-13: Kaggle queued every run from 01:18 on; each video then waited 20 minutes for nothing.
                 # After a run that never started, skip Kaggle for a while and let the next painter work at once
                 _pause(NO_GPU_PAUSE_H, f"Kaggle had no free GPU for {QUEUE_LIMIT_S // 60} minutes")
