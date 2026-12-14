@@ -164,3 +164,28 @@ def test_a_sitter_stays_on_the_seat_through_a_step_back_and_a_sit_event_needs_a_
     assert "off_the_seat" in _codes(ev)
     rt = _runtime(ev, get_style("CARTOON"), "short", W, H)
     assert _seated(rt.chars["a"].poses.at(1.7)) and _seated(rt.chars["a"].poses.at(2.9))
+
+
+def test_a_long_video_shot_frames_the_feet_and_keeps_a_walker_in():
+    """2026-12-14, "Stop Using Time Reminders for ADHD": 46 of 89 scenes put the feet on the screen's bottom edge
+    (the Shorts rule never ran for a long video), and a close shot aimed at where a walk ends lost the walker."""
+    st = get_style("CARTOON")
+    def codes(sc):
+        return {i["code"] for i in check(sc, st, "long", 1920, 1080)}
+    feet = {"scene_id": "f", "duration": 4.0, "background": {"template": "street",
+            "painting": {"floor": {"feet_y": 0.93, "person_h": 0.45, "horizon": 0.55}}}, "camera": {"move": "static"},
+            "characters": [{"ref": "a", "character_id": "juno", "x": 0.5, "facing": "right", "pose": "stand"}],
+            "props": [], "texts": [], "animation_events": [],
+            "shots": [{"start": 0.0, "focus_x": 0.5, "focus_y": 0.553, "zoom": 1.32, "label": "medium"}]}
+    assert "feet_on_edge" in codes(feet)
+    fixed, made, left = repair(feet, st, "long", 1920, 1080)
+    assert "shot_frames_the_feet" in made and "feet_on_edge" not in {i["code"] for i in left}
+    walk = {"scene_id": "w", "duration": 4.5, "background": {"template": "street"}, "camera": {"move": "static"},
+            "characters": [{"ref": "a", "character_id": "juno", "x": 0.3, "facing": "right", "pose": "stand"}],
+            "props": [], "texts": [],
+            "animation_events": [{"id": "w", "action": "walk_to", "target": "a", "start": 0.2, "duration": 3.5,
+                                  "params": {"x": 0.7}}],
+            "shots": [{"start": 0.0, "focus_x": 0.7, "focus_y": 0.5, "zoom": 1.9, "label": "close"}]}
+    assert "person_off_side" in codes(walk)
+    fixed, made, left = repair(walk, st, "long", 1920, 1080)
+    assert "person_off_side" not in {i["code"] for i in left}

@@ -34,7 +34,7 @@ SIDE_KEEP = (0.3, 0.7)  # where a repaired walk ends: the middle of the stage, w
 SEAT_DX = 0.05      # a chair's centre at most this far from the sitter, as a fraction of the frame width
 SEAT_DY = 0.015     # and its feet line at most this far from the sitter's, as a fraction of the frame height
 AIR_SLACK = 0.005   # feet this far above the horizon still count as on the floor (rounding)
-SAMPLES = (0.05, 0.5, 0.95)
+SAMPLES = (0.05, 0.25, 0.5, 0.75, 0.95)
 
 
 def _runtime(scene: dict, style, fmt: str, w: int, h: int):
@@ -73,7 +73,7 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
     out: list[dict] = []
 
     def add(code: str, ref, msg: str, **extra) -> None:
-        if not any(i["code"] == code and i["ref"] == ref for i in out):
+        if not any(i["code"] == code and i["ref"] == ref and i.get("shot") == extra.get("shot") for i in out):
             out.append({"code": code, "ref": ref, "message": f"{sid}: {msg}", **extra})
 
     for ref in _wrong_place(scene):
@@ -109,7 +109,8 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 _cx, cy, z, _ox, oy = fs.camera
                 sy = ((c.y - cy + oy) * z + h / 2) / h
                 if z > 1.05 and EDGE_BAND[0] < sy < EDGE_BAND[1] and c.y <= h * 0.995:
-                    add("feet_on_edge", c.ref, f"{c.ref}'s feet sit at {sy:.2f} of the screen's height, on its bottom edge")
+                    add("feet_on_edge", c.ref, f"{c.ref}'s feet sit at {sy:.2f} of the screen's height, on its bottom edge",
+                        shot=_shot_at(scene, k * dur))
             if k > 0.05 and c.ref not in leaving and fs.camera:
                 cx, _cy, z, ox, _oy = fs.camera
                 sx = ((c.x - cx + ox) * z + w / 2) / w
@@ -172,6 +173,101 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 add("off_the_seat", c.ref, f"{c.ref}'s {p.prop_id} is not under them "
                     f"({abs(p.x - c.x) / w:.2f} across, {abs(p.y - c.y) / h:.2f} down)")
     return out
+
+
+def _shot_at(scene: dict, t: float) -> int | None:
+    """The index, in the scene's shots by start, of the shot on screen at t."""
+    shots = sorted(range(len(scene.get("shots") or [])), key=lambda i: float(scene["shots"][i].get("start", 0) or 0))
+    cur = None
+    for i in shots:
+        if float(scene["shots"][i].get("start", 0) or 0) <= t + 1e-6:
+            cur = i
+    return cur
+
+
+def _fit_dy(scene: dict, rt, i: int | None) -> float:
+    """How far the floor fitting moved this shot's aim up or down (floor_fit shifts every shot with the painted floor)."""
+    if i is None:
+        return 0.0
+    sh = scene["shots"][i]
+    a = float(sh.get("start", 0) or 0)
+    fit = next((x for x in rt.shots if abs(float(x.get("start", 0) or 0) - a) < 1e-6), None)
+    try:
+        return round(float(fit["focus_y"]) - float(sh["focus_y"]), 4) if fit else 0.0
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def _shot_span(scene: dict, i: int | None, dur: float) -> tuple[float, float]:
+    shots = sorted(float(sh.get("start", 0) or 0) for sh in scene.get("shots") or [])
+    if i is None or not shots:
+        return 0.0, dur
+    a = float(scene["shots"][i].get("start", 0) or 0)
+    return a, min([x for x in shots if x > a + 1e-6] + [dur])
+
+
+FIT_FOCUS = (0.30, 0.75)  # floor_fit.FOCUS_MIN, FOCUS_MAX
+FEET_SHOW = 0.86   # soles this low on screen when a shot shows them
+FEET_CUT = 1.08    # or this low: off screen, the cut well above them
+HEAD_ROOM = 0.06   # the top of the head stays this far below the top of the screen
+
+
+def _frame_feet(scene: dict, style, fmt: str, w: int, h: int) -> bool:
+    """2026-12-14, "Stop Using Time Reminders for ADHD": 46 of the long video's 89 scenes had a medium or close shot
+    that put the feet on the bottom edge of the screen; the Shorts rule that fixes it reads a Short's layout. This one
+    measures every closer shot through its whole length (people walk deeper, a push-in grows the zoom) and aims it so
+    the feet stay up in the picture, or are cut well above the edge, with the head in; when no aim does both, the shot
+    opens to the wide picture."""
+    rt = _runtime(scene, style, fmt, w, h)
+    dur = float(scene.get("duration", 1.0) or 1.0)
+    specs = {c.get("ref"): c for c in scene.get("characters") or []}
+    changed = False
+    for i, sh in enumerate(scene.get("shots") or []):
+        if str(sh.get("label", "")) == "insert" or not isinstance(sh.get("focus_y"), (int, float)):
+            continue
+        a, b = _shot_span(scene, i, dur)
+        show_lo, head_hi, cut_hi, bound_lo, bound_hi = 0.0, 9.0, 9.0, 0.0, 1.0
+        on_edge, zmin, seen = False, 9.0, False
+        for j in range(9):
+            t = a + (b - a) * (0.03 + 0.94 * j / 8)
+            fs = rt.frame(t)
+            if not fs.camera:
+                continue
+            _cx, cy, z, _ox, oy = fs.camera
+            zmin = min(zmin, z)
+            bound_lo, bound_hi = max(bound_lo, 0.5 / z), min(bound_hi, 1 - 0.5 / z)
+            for c in fs.characters:
+                spec = specs.get(c.ref) or {}
+                if c.opacity < 0.5 or spec.get("in_vehicle") or spec.get("pose") in ("lying", "sit") or not c.grounded:
+                    continue
+                actor = rt.chars.get(c.ref)
+                if actor is None:
+                    continue
+                seen = True
+                feet, head = c.y / h, (c.y - actor.height(t)) / h
+                sy = ((c.y - cy + oy) * z + h / 2) / h
+                on_edge = on_edge or (z > 1.05 and EDGE_BAND[0] < sy < EDGE_BAND[1])
+                show_lo = max(show_lo, feet - (FEET_SHOW - 0.5) / z)
+                cut_hi = min(cut_hi, feet - (FEET_CUT - 0.5) / z)
+                head_hi = min(head_hi, head + (0.5 - HEAD_ROOM) / z)
+        if not seen or not on_edge:
+            continue
+        dy = _fit_dy(scene, rt, i)
+        cur = float(sh["focus_y"]) + dy
+        lo_b, hi_b = max(bound_lo, FIT_FOCUS[0]), min(bound_hi, FIT_FOCUS[1])
+        pick = None
+        for lo, hi in ((max(show_lo, lo_b), min(head_hi, hi_b)), (lo_b, min(cut_hi, head_hi, hi_b))):
+            if lo <= hi:
+                pick = min(max(cur, lo), hi)
+                break
+        if pick is not None:
+            sh["focus_y"] = round(pick - dy, 3)
+        else:
+            sh["zoom"], sh["focus_y"] = 1.0, 0.5
+            if str(sh.get("label", "")) in ("close", "medium"):
+                sh["label"] = "wide"
+        changed = True
+    return changed
 
 
 def _insert_at(scene: dict, t: float) -> bool:
@@ -239,7 +335,7 @@ def _overlap(a: tuple, b: tuple) -> float:
     return ix * iy / area
 
 
-def _repair(scene: dict, issues: list[dict], fmt: str) -> list[str]:
+def _repair(scene: dict, issues: list[dict], fmt: str, style=None, w: int = 0, h: int = 0) -> list[str]:
     from ..storyboard.builder import indoor_things_inside
     from ..styles.cartoon.staging import stage_sitting
     done: list[str] = []
@@ -267,19 +363,40 @@ def _repair(scene: dict, issues: list[dict], fmt: str) -> list[str]:
             p = e.get("params") or {}
             if e.get("target") == c.get("ref") and e.get("action") in ("walk_to", "run_to") and isinstance(p.get("x"), (int, float)):
                 p["x"] = round(min(hi, max(lo, float(p["x"]))), 3)
-        walks = sorted((float(e.get("start", 0) or 0), float(e["params"]["x"])) for e in scene.get("animation_events") or []
+        walks = sorted((float(e.get("start", 0) or 0), max(0.05, float(e.get("duration", 1.0) or 1.0)), float(e["params"]["x"]))
+                       for e in scene.get("animation_events") or []
                        if e.get("target") == c.get("ref") and e.get("action") in ("walk_to", "run_to")
                        and isinstance((e.get("params") or {}).get("x"), (int, float)))
+
+        def x_at(t: float, x0: float = float(c["x"]), walks=walks) -> float:
+            # where she is at t: her mark, moved along each walk as far as it has gone (2026-12-14: a close shot
+            # aimed at where a walk ends showed the start of it with her at the picture's left edge)
+            x = x0
+            for ws, wd, wx in walks:
+                if t >= ws + wd:
+                    x = wx
+                elif t > ws:
+                    return x + (wx - x) * (t - ws) / wd
+            return x
+
+        starts = sorted(float(sh.get("start", 0) or 0) for sh in scene.get("shots") or [])
+        dur = float(scene.get("duration", 1.0) or 1.0)
         for sh in scene.get("shots") or []:
-            # where she stands when the shot starts: her mark, or where her last walk before it took her
-            x = next((wx for ws, wx in reversed(walks) if ws <= float(sh.get("start", 0) or 0) + 0.3), float(c["x"]))
-            # a close shot aimed elsewhere (an insert of the cat, the judge's "frame with nobody in it") turns to take
-            # her in: halfway when the two are close, on her when they are not
             if not isinstance(sh.get("focus_x"), (int, float)):
                 continue
+            a = float(sh.get("start", 0) or 0)
+            b = min([x for x in starts if x > a + 1e-6] + [dur])
+            xs = [x_at(a + (b - a) * j / 6) for j in range(7)]
+            x, spread = (min(xs) + max(xs)) / 2, max(xs) - min(xs)
+            z = float(sh.get("zoom", 1.0) or 1.0)
             fx = float(sh["focus_x"])
-            if float(sh.get("zoom", 1.0) or 1.0) > 1.15:
-                fx = (fx + x) / 2 if abs(fx - x) < 0.2 else x
+            if z > 1.15:
+                # a close shot aimed elsewhere (an insert of the cat, the judge's "frame with nobody in it") turns
+                # to take her in: halfway when the two are close, on her when they are not; a walk through the shot
+                # is kept whole, the shot opening as far as it must
+                fx = (fx + x) / 2 if abs(fx - x) < 0.2 and spread < 0.1 else x
+                if spread > 0 and z * spread > 0.74:
+                    sh["zoom"] = round(max(1.0, 0.74 / spread), 3)
             sh["focus_x"] = round(min(0.7, max(0.3, fx)), 3)
         done.append("person_in_frame")
     if "off_the_seat" in codes:
@@ -292,6 +409,9 @@ def _repair(scene: dict, issues: list[dict], fmt: str) -> list[str]:
         feet_clear(scene, get_style(scene.get("style") or "CARTOON").ground_y("short"))
         if (scene.get("shots"), scene.get("texts")) != before:
             done.append("shot_keeps_feet_and_words_clear")
+    if "feet_on_edge" in codes and "shot_keeps_feet_and_words_clear" not in done and style is not None \
+            and _frame_feet(scene, style, fmt, w, h):
+        done.append("shot_frames_the_feet")
     big = {i["ref"]: i.get("scale") for i in issues if i["code"] == "too_big_to_hold"}
     for q in scene.get("props") or []:
         if isinstance(big.get(q.get("ref")), (int, float)) and big[q["ref"]] < float(q.get("scale", 1.0) or 1.0):
@@ -333,7 +453,7 @@ def repair(scene: dict, style, fmt: str, w: int, h: int, rounds: int = 2) -> tup
         if not issues:
             break
         sc = copy.deepcopy(sc)
-        did = _repair(sc, issues, fmt)
+        did = _repair(sc, issues, fmt, style, w, h)
         if not did:
             break
         made += did
