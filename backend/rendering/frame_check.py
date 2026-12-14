@@ -111,11 +111,12 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 if z > 1.05 and EDGE_BAND[0] < sy < EDGE_BAND[1] and c.y <= h * 0.995:
                     add("feet_on_edge", c.ref, f"{c.ref}'s feet sit at {sy:.2f} of the screen's height, on its bottom edge",
                         shot=_shot_at(scene, k * dur))
-            if k > 0.05 and c.ref not in leaving and fs.camera:
+            if k > 0.05 and c.ref not in leaving and fs.camera and not _mid_insert_at(scene, k * dur):
                 cx, _cy, z, ox, _oy = fs.camera
                 sx = ((c.x - cx + ox) * z + w / 2) / w
                 if not SIDE_MARGIN <= sx <= 1 - SIDE_MARGIN:
-                    add("person_off_side", c.ref, f"{c.ref} stands at {sx:.2f} of the picture's width, at its edge")
+                    add("person_off_side", c.ref, f"{c.ref} stands at {sx:.2f} of the picture's width, at its edge",
+                        shot=_shot_at(scene, k * dur))
         for p in fs.props:
             spec = pspecs.get(p.ref) or {}
             if p.opacity < 0.5 or p.held_by or spec.get("held_by") or p.layer != "main" or p.prop_id not in floor_things \
@@ -276,6 +277,12 @@ def _insert_at(scene: dict, t: float) -> bool:
     return bool(cur) and str(max(cur, key=lambda sh: float(sh.get("start", 0) or 0)).get("label", "")) == "insert"
 
 
+def _mid_insert_at(scene: dict, t: float) -> bool:
+    """An insert with a shot of people after it: it may leave a person out. A scene that ends on an insert may not,
+    because its last picture is the one the judge sees (2026-12-13: an insert on the cat left nobody in it)."""
+    return _insert_at(scene, t) and any(float(sh.get("start", 0) or 0) > t + 1e-6 for sh in scene.get("shots") or [])
+
+
 def _heads(rt, fs, t: float) -> dict[str, tuple[float, float, float]]:
     """Each visible person's head: centre and radius, in design pixels."""
     out = {}
@@ -335,8 +342,59 @@ def _overlap(a: tuple, b: tuple) -> float:
     return ix * iy / area
 
 
+PAN_CALM = 0.05               # a whole-scene pan this small keeps a person inside a wide shot
 WORDS_ASIDE_X = (0.78, 0.22)   # where short words go when a close shot lifts a head into them
 WORDS_ASIDE_LEN = 14           # longer words would run off the side of the picture
+
+
+PEOPLE_SPAN = 0.74  # the share of the picture's width two people far apart may fill, each kept inside its sides
+
+
+def _frame_people(scene: dict, style, fmt: str, w: int, h: int) -> bool:
+    """A shot that still leaves someone at the side after the quick fix, measured: the camera operator follows the
+    people a shot starts on, so the aim is tried on the real runtime. Each shot is aimed at the middle of everyone
+    it shows, opening as far as they need, and opens to the wide picture when nothing else keeps them in.
+    2026-12-14, long video: two people at 0.25 and 0.75 in one medium shot; a walker and her dog in a close shot."""
+    try:
+        left = check(scene, style, fmt, w, h)
+    except Exception:  # noqa: BLE001 - a scene that cannot be measured is left as it is
+        return False
+    bad = sorted({i.get("shot") for i in left if i["code"] == "person_off_side" and i.get("shot") is not None})
+    if not bad:
+        return False
+    dur = float(scene.get("duration", 1.0) or 1.0)
+    specs = {c.get("ref"): c for c in scene.get("characters") or []}
+    rt = _runtime(scene, style, fmt, w, h)
+    changed = False
+    for i in bad:
+        sh = scene["shots"][i]
+        if _mid_insert_at(scene, float(sh.get("start", 0) or 0)):
+            continue
+        a, b = _shot_span(scene, i, dur)
+        xs = []
+        for j in range(7):
+            fs = rt.frame(a + (b - a) * (0.03 + 0.94 * j / 6))
+            xs += [c.x / w for c in fs.characters if c.opacity >= 0.5 and (specs.get(c.ref) or {}).get("visible", True)]
+        if not xs:
+            continue
+        mid, spread = (min(xs) + max(xs)) / 2, max(xs) - min(xs)
+        z = float(sh.get("zoom", 1.0) or 1.0)
+        tries = [(mid, z), (mid, min(z, PEOPLE_SPAN / spread) if spread > 1e-3 else z), (0.5, 1.0)]
+        for fx, zz in tries:
+            trial = copy.deepcopy(scene)
+            ts = trial["shots"][i]
+            ts["focus_x"], ts["zoom"] = round(min(0.7, max(0.3, fx)), 3), round(max(1.0, zz), 3)
+            if ts["zoom"] <= 1.0 and ts.get("label") in ("close", "medium"):
+                ts["label"] = "wide"
+            try:
+                still = check(trial, style, fmt, w, h)
+            except Exception:  # noqa: BLE001
+                continue
+            if not any(q["code"] == "person_off_side" and q.get("shot") == i for q in still):
+                scene["shots"][i] = ts
+                changed = True
+                break
+    return changed
 
 
 def _words_aside(scene: dict, issues: list[dict], style, fmt: str, w: int, h: int) -> bool:
@@ -411,8 +469,8 @@ def _repair(scene: dict, issues: list[dict], fmt: str, style=None, w: int = 0, h
         starts = sorted(float(sh.get("start", 0) or 0) for sh in scene.get("shots") or [])
         dur = float(scene.get("duration", 1.0) or 1.0)
         for sh in scene.get("shots") or []:
-            if not isinstance(sh.get("focus_x"), (int, float)):
-                continue
+            if not isinstance(sh.get("focus_x"), (int, float)) or _mid_insert_at(scene, float(sh.get("start", 0) or 0)):
+                continue  # an insert in the middle is a shot of a thing, never turned to a person
             a = float(sh.get("start", 0) or 0)
             b = min([x for x in starts if x > a + 1e-6] + [dur])
             xs = [x_at(a + (b - a) * j / 6) for j in range(7)]
@@ -428,6 +486,22 @@ def _repair(scene: dict, issues: list[dict], fmt: str, style=None, w: int = 0, h
                     sh["zoom"] = round(max(1.0, 0.74 / spread), 3)
             sh["focus_x"] = round(min(0.7, max(0.3, fx)), 3)
         done.append("person_in_frame")
+    if "person_off_side" in codes and any(float(sh.get("zoom", 1.0) or 1.0) <= 1.15 for sh in scene.get("shots") or []):
+        # a wide shot cannot turn to follow: a pan across the scene carried a walker to the picture's side (2026-12-14,
+        # long video: a camera pan left put the woman at 0.92, a pan right left the walker at 0.12). The pan is calmed.
+        cam = scene.get("camera") or {}
+        calmed = False
+        if cam.get("move") in ("pan_left", "pan_right") and float(cam.get("intensity", 0.06) or 0.06) > PAN_CALM:
+            cam["intensity"] = PAN_CALM
+            calmed = True
+        evs = scene.get("animation_events") or []
+        if any(e.get("action") == "camera_pan" for e in evs):
+            scene["animation_events"] = [e for e in evs if e.get("action") != "camera_pan"]
+            calmed = True
+        if calmed:
+            done.append("camera_pan_calmed")
+    if "person_off_side" in codes and style is not None and _frame_people(scene, style, fmt, w, h):
+        done.append("shot_frames_everyone")
     if "off_the_seat" in codes:
         stage_sitting(scene, fmt)
         done.append("seat_under_sitter")

@@ -204,3 +204,22 @@ def test_a_long_video_moves_short_words_off_a_head_in_a_close_shot():
     fixed, made, left = repair(sc, st, "long", 1920, 1080)
     assert "words_moved_off_the_head" in made and "words_on_face" not in {i["code"] for i in left}
     assert fixed["texts"][0]["x"] in (0.78, 0.22) and fixed["texts"][0]["y"] == 0.14
+
+
+def test_a_shot_frames_two_people_far_apart_and_an_insert_may_leave_them_out():
+    """2026-12-14, long video: a medium shot aimed at one of two people stood the other at the picture's edge, and
+    each person's quick fix undid the other's; the shots are now measured with both in them. An insert in the
+    middle of a scene may leave people out (the scene's last picture may not)."""
+    st = get_style("CARTOON")
+    sc = {"scene_id": "p", "duration": 6.0, "background": {"template": "street"}, "camera": {"move": "static"},
+          "characters": [{"ref": "a1", "character_id": "rowan", "x": 0.25, "facing": "right", "pose": "stand"},
+                         {"ref": "a2", "character_id": "mara", "x": 0.75, "facing": "left", "pose": "stand"}],
+          "props": [], "texts": [], "animation_events": [],
+          "shots": [{"start": 0.0, "focus_x": 0.25, "focus_y": 0.553, "zoom": 1.32, "label": "medium"},
+                    {"start": 3.0, "focus_x": 0.7, "focus_y": 0.6, "zoom": 2.0, "label": "insert"},
+                    {"start": 4.5, "focus_x": 0.5, "focus_y": 0.5, "zoom": 1.0, "label": "wide"}]}
+    issues = check(sc, st, "long", 1920, 1080)
+    assert [i.get("shot") for i in issues if i["code"] == "person_off_side"] == [0]   # the insert is a thing's shot
+    fixed, made, left = repair(sc, st, "long", 1920, 1080)
+    assert "person_off_side" not in {i["code"] for i in left}
+    assert fixed["shots"][1]["focus_x"] == 0.7      # the insert still shows its thing
