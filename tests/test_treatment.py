@@ -9,7 +9,7 @@ from backend.styles.registry import get_style
 def test_the_look_never_repeats_the_last_videos_and_follows_the_story():
     recent = [{"grade": "warm_film", "captions": "poster", "camera": "handheld"},
               {"grade": "golden_hour", "captions": "marker", "camera": "steady"},
-              {"grade": "punchy", "captions": "sunny", "camera": "steady"}]
+              {"grade": "punchy", "captions": "cobalt", "camera": "steady"}]
     for i in range(30):
         t = treatment.choose("I laughed at my sunny kitchen and the happy dog", recent, f"p{i}")
         assert t["grade"] in treatment.LIGHT_GRADES and t["grade"] not in {"warm_film", "golden_hour", "punchy"}
@@ -21,7 +21,7 @@ def test_the_look_never_repeats_the_last_videos_and_follows_the_story():
 
 def test_looks_that_score_worse_are_picked_less_and_the_last_videos_are_never_copied():
     rows = ([{"treatment": {"grade": "moody", "captions": "poster", "camera": "steady"}, "score": 4.0}] * 3
-            + [{"treatment": {"grade": "punchy", "captions": "sunny", "camera": "handheld"}, "score": 8.5}] * 3)
+            + [{"treatment": {"grade": "punchy", "captions": "cobalt", "camera": "handheld"}, "score": 8.5}] * 3)
     w = treatment.learn(rows)
     assert w["grade"]["punchy"] > 1.0 > w["grade"]["moody"] >= treatment.MIN_W
     picks = [treatment.choose("a calm day", [], f"s{i}", {"grade": {"punchy": 3.0, "clean": 0.25}})["grade"]

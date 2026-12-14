@@ -1,5 +1,10 @@
 """Palette: legible night color fields (never crushed black), warm practical accents,
-cream-white and coral typography."""
+cream-white and coral typography.
+
+Type follows the channel's brand bible (ADHD RIOT, 2026-12-15): Paper #EFE8DA letters with Ink #0E0D0C outlines, and
+Riot red #FF3A1F only for the word that carries the attention. The pictures keep their own colours (owner's choice).
+"""
+PAPER, INK, RIOT, COBALT = "#EFE8DA", "#0E0D0C", "#FF3A1F", "#2340FF"
 
 CONTOUR = "#15161d"
 HEAD_WHITE = "#f3f0e7"
@@ -8,16 +13,16 @@ GLOVE_WHITE = "#f6f3ec"
 GLOVE_SHADE = "#d2cdc1"
 LIMB = "#17181f"
 
-CREAM = "#fff3df"          # landscape hook setup
-CORAL = "#ee695b"          # landscape hook payoff
-POSTER_CREAM = "#f9edd3"   # portrait poster setup
-POSTER_CORAL = "#ea6f5b"   # portrait poster payoff
-TYPE_OUTLINE = "#21212c"
+CREAM = "#EFE8DA"          # landscape hook setup
+CORAL = "#FF3A1F"          # landscape hook payoff
+POSTER_CREAM = "#EFE8DA"   # portrait poster setup
+POSTER_CORAL = "#FF3A1F"   # portrait poster payoff
+TYPE_OUTLINE = "#0E0D0C"
 TYPE_SHADOW = "#11121c"
 POSTER_SHADOW = "#04090e"
 
-CAPTION_FILL = "#fff3df"
-CAPTION_OUTLINE = "#2a2a33"
+CAPTION_FILL = "#EFE8DA"
+CAPTION_OUTLINE = "#0E0D0C"
 
 NIGHT = {
     "sky_top": "#16203a", "sky_bottom": "#2b3a5c", "far": "#25314d", "mid": "#33405f", "near": "#3b4763",

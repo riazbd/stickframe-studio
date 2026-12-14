@@ -47,8 +47,9 @@ TENSE_GRADES = ("moody", "cool_dawn", "faded_noir", "teal_orange")
 # they differ in typeface, colour and size, so the words feel part of each film, not a preset.
 CAPTIONS: dict[str, dict] = {
     "rounded": {},                                                       # the engine's own: Nunito, cream
-    "poster":  {"font": "anton", "weight": None, "size_k": 1.08, "fill": "#ffffff", "outline": "#111111"},
-    "sunny":   {"font": "nunito", "size_k": 1.0, "fill": "#ffe45c", "outline": "#141414"},
+    # brand bible colours only: Paper letters, Ink or Cobalt outline (Riot red is kept for attention)
+    "poster":  {"font": "anton", "weight": None, "size_k": 1.08, "fill": "#EFE8DA", "outline": "#0E0D0C"},
+    "cobalt":  {"font": "nunito", "size_k": 1.0, "fill": "#EFE8DA", "outline": "#2340FF"},
 }
 # How the camera is held: steady on a tripod, or a hand-held operator's slight living drift.
 CAMERAS = ("steady", "handheld")
