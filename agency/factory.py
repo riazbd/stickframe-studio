@@ -107,6 +107,9 @@ STORYBOARD_TRIES = 2
 # A storyboard is asked for in parts of 10 lines (a story Short has 3, a long video 8-12), and on a day the fast free
 # models are used up each part takes about 5 minutes: the $5 Habit Short's 3 parts ran past 15 minutes (2026-12-13).
 STORYBOARD_LIMIT_S = {"short": 2400, "long": 7200}
+# 2026-12-14: a long video stopped waiting for its paintings after 30 min, when Kaggle's GPU wait alone takes 20
+# (kaggle_painter.QUEUE_LIMIT_S); the wait ran out and cancelled the painting, so places were drawn by hand.
+PAINT_LIMIT_S = {"short": 3000, "long": 5400}
 
 
 def settle_place(notes: str, idea: dict) -> str:
@@ -264,14 +267,14 @@ class Factory:
         sb = self.get(f"/projects/{pid}/storyboard")["latest"]
         self.post(f"/projects/{pid}/storyboard/{sb['id']}/approve")
 
-    def _paint(self, pid: str, log) -> None:
+    def _paint(self, pid: str, log, fmt: str = "short") -> None:
         """Paint the project's places (GPU painters, budget-guarded). Never blocks a video: without paintings the
         style's hand-built backgrounds render as before."""
         try:
             info = self.get(f"/projects/{pid}/paintings")
             if not info.get("paintable") or not info.get("places"):
                 return
-            j = self.wait(self.post(f"/projects/{pid}/paintings/paint", {}), "painting", 1800)
+            j = self.wait(self.post(f"/projects/{pid}/paintings/paint", {}), "painting", PAINT_LIMIT_S[fmt])
             res = j.get("result") or {}
             n, left = len(res.get("painted") or []), len(res.get("unpainted") or [])
             log(f"painted {n} place(s)" + (f", {left} hand-built" if left else "")
@@ -405,7 +408,7 @@ class Factory:
         if storyboard:
             self._storyboard(pid, fmt, log)
 
-        self._paint(pid, log)
+        self._paint(pid, log, fmt)
 
         self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 + 5400 if fmt == "long" else 3600 + 5400)  # + Chatterbox's wait for a Kaggle GPU
         segs = self.get(f"/projects/{pid}/segments")
