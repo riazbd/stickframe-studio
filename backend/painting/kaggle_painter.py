@@ -419,9 +419,9 @@ def _status(client: httpx.Client, slug: str = KERNEL_SLUG) -> str:
     return _norm_status(data.get("status"))
 
 
-def _outputs(client: httpx.Client) -> tuple[dict[str, bytes], dict]:
+def _outputs(client: httpx.Client, slug: str = KERNEL_SLUG) -> tuple[dict[str, bytes], dict]:
     user = _creds()[0]
-    code, data = _call(client, "ListKernelSessionOutput", {"userName": user, "kernelSlug": KERNEL_SLUG, "pageSize": 100})
+    code, data = _call(client, "ListKernelSessionOutput", {"userName": user, "kernelSlug": slug, "pageSize": 100})
     if code >= 400:
         raise httpx.HTTPError(f"Kaggle output list failed: HTTP {code}")
     files, meta = {}, {}
@@ -545,26 +545,21 @@ print(json.dumps(out)[:5000])
 
 
 def probe() -> dict:
-    """Run PROBE_TEMPLATE on Kaggle and return its report."""
-    global KERNEL_SLUG
+    """Run PROBE_TEMPLATE on Kaggle and return its report. Every call names the probe's own kernel: the helpers'
+    default slug is the painter's, so a probe that relied on it would have pushed into the painter kernel."""
     if not _creds():
         raise PainterUnavailable("Kaggle is not connected.")
-    saved = KERNEL_SLUG
-    KERNEL_SLUG = PROBE_SLUG
     t0 = time.time()
-    try:
-        with httpx.Client() as c:
-            _push(PROBE_TEMPLATE, c)
+    with httpx.Client() as c:
+        _push(PROBE_TEMPLATE, c, PROBE_SLUG)
+        time.sleep(POLL_S)
+        st = "queued"
+        while time.time() - t0 < 30 * 60:
+            st = _status(c, PROBE_SLUG)
+            if st in ("complete", "error", "cancelacknowledged", "cancelrequested"):
+                break
             time.sleep(POLL_S)
-            st = "queued"
-            while time.time() - t0 < 30 * 60:
-                st = _status(c)
-                if st in ("complete", "error", "cancelacknowledged", "cancelrequested"):
-                    break
-                time.sleep(POLL_S)
-            files, meta = _outputs(c) if st in ("complete", "error") else ({}, {})
-    finally:
-        KERNEL_SLUG = saved
+        files, meta = _outputs(c, PROBE_SLUG) if st in ("complete", "error") else ({}, {})
     return {"status": st, "wall_s": round(time.time() - t0, 1), "report": meta}
 
 
