@@ -313,3 +313,24 @@ def test_a_long_script_never_tells_the_same_moment_twice():
     long = [{"text": f"Moment number {i} happens with the blue mug on the windowsill today."} for i in range(60)]
     told = engine._told_so_far(long)
     assert len(told) <= engine.TOLD_CHARS and "Moment number 59" in told
+
+
+def test_an_outline_that_plans_one_moment_twice_is_asked_again(monkeypatch):
+    import pytest
+    import types
+    from backend.content import engine
+    asked = []
+
+    def fake(prompt, kind, max_tokens, validate=None, use_cache=False):
+        asked.append(kind)
+        same = {"title": "x", "point": "your friend sits quietly in the passenger seat while you finally start the taxes",
+                "example": "the parked car in the garage"}
+        d = {"chapters": [dict(same, title=f"c{i}") for i in range(6)]}
+        try:
+            return validate(d), types.SimpleNamespace(source="t", attempts=[1])
+        except ValueError as e:
+            raise engine.GenerationFailed(str(e), [1])
+
+    monkeypatch.setattr(engine, "_ask_json", fake)
+    with pytest.raises(engine.GenerationFailed, match="same moment"):
+        engine.write_in_chapters({"title": "Body double"}, {}, "calm", 1100, 1300)

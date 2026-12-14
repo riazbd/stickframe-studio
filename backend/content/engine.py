@@ -225,11 +225,12 @@ def _idea_json(idea: dict) -> str:
 # 2026-12-14: three long scripts in a row failed the story check for loops ("lines 1-30 and 31-50 repeat the same
 # tab-opening sequence almost verbatim", "the ending happens twice") and for switching narrator. Each chapter saw only the
 # four lines before it, so it re-told what earlier chapters had already told.
-CHAPTER_RULES = ("Move the story forward: every line is a new moment, never an event, action or sentence an earlier "
-                 "chapter already told. Keep the same narrator and point of view as the lines before (\"you\", no new "
+CHAPTER_RULES = ("Show only this chapter's own event and leave the other chapters' events to them. Move the story "
+                 "forward: every line is a new moment, never an event, action or sentence an earlier chapter already told. Keep the same narrator and point of view as the lines before (\"you\", no new "
                  "\"I\"). Anyone or anything new arrives with a reason the listener hears. Times and places follow on from "
                  "the lines before.")
 TOLD_CHARS = 2600
+OUTLINE_OVERLAP = 0.5  # two chapter plans sharing half their words plan the same moment twice
 REPEAT_OVERLAP = 0.7
 
 
@@ -280,12 +281,19 @@ def write_in_chapters(idea: dict, settings: dict, direction: str, min_words: int
                 "example": str(c.get("example") or "")[:300]} for c in ch[:n] if isinstance(c, dict) and c.get("point")]
         if len(out) < max(3, n - 2):
             raise ValueError("every chapter needs a point")
+        pts = [_content_words(c["point"] + " " + c["example"]) for c in out]
+        for i in range(len(pts)):
+            for j in range(i):
+                if len(pts[i]) >= 4 and len(pts[i] & pts[j]) / len(pts[i] | pts[j]) >= OUTLINE_OVERLAP:
+                    raise ValueError(f"chapters {j + 1} and {i + 1} show the same moment; every chapter needs a new event")
         return {"title": str(d.get("title") or idea.get("title") or "Untitled")[:110],
                 "hook": str(d.get("hook") or idea.get("hook") or "")[:290], "chapters": out}
     outline, res = _ask_json(
         head + f"\nPlan the video as exactly {n} chapters that build to one payoff. Chapter 1 opens on the hook; the last "
         "chapter lands the payoff. Each chapter makes one sub-point with its own concrete mini story or worked example "
-        "(a person, a place, an object we can draw) and ends on a question the next chapter answers.\n"
+        "(a person, a place, an object we can draw) and ends on a question the next chapter answers. The chapters follow "
+        "one another in time, and each one is a new event that changes something: a new place, a new person, a new "
+        "problem or a new try. No chapter shows again what another chapter shows, not even in other words.\n"
         'Return ONLY JSON: {"title": "...", "hook": "the first spoken line", "chapters": [{"title": "...", '
         '"point": "what this chapter shows", "example": "the mini story or example"}]}',
         "script:outline", 1800, validate=_outline, use_cache=False)
