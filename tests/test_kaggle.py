@@ -210,3 +210,18 @@ def test_a_stopped_run_clears_its_stuck_mark(monkeypatch):
 
 def test_clearing_stuck_runs_is_on_by_the_owners_word():
     assert k.CLEAR_STUCK_DEFAULT is True   # owner 2026-12-14: "Yes, clear stuck runs"
+
+
+def test_a_deleted_kernel_holds_no_run(monkeypatch):
+    """2026-12-14 17:44: after clear_stuck deleted our kernels, Kaggle answered 403 for them; read as "unknown" that
+    counted as a run still there, so the voice waited behind a kernel that no longer existed."""
+    store = _runs_in_memory(monkeypatch)
+    monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
+    denied = (403, {"error": {"code": 403, "message": "Permission 'kernels.get' was denied"}})
+    monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: denied)
+    assert k.own_run(None, "stickframe-voice") is None          # no note, kernel gone
+    k.record_push(k.KERNEL_SLUG, "batch")
+    assert k.own_run(None, k.KERNEL_SLUG) is None and k.KERNEL_SLUG not in store[k.RUNS_KEY]
+    assert k.active_runs(None) == {}
+    monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (500, {}))
+    assert k.own_run(None, "stickframe-voice")["status"] == "unknown"   # a server error still counts as there

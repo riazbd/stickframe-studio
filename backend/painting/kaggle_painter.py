@@ -219,7 +219,7 @@ def own_run(client: httpx.Client, slug: str) -> dict | None:
     if not note and slug not in OUR_SLUGS:
         return None
     st = _status(client, slug)
-    if st in ENDED:
+    if st in ENDED or st == "missing":
         if note:
             forget_run(slug)
         _mark_stuck(slug, None)
@@ -410,6 +410,10 @@ def _norm_status(raw) -> str:
 def _status(client: httpx.Client, slug: str = KERNEL_SLUG) -> str:
     user = _creds()[0]
     code, data = _call(client, "GetKernelSessionStatus", {"userName": user, "kernelSlug": slug}, 30)
+    if code in (403, 404):
+        # 2026-12-14: once our kernel is deleted (clear_stuck), Kaggle answers 403 "Permission 'kernels.get' was
+        # denied" for it, not 404. Either way the kernel isn't there, so neither is any run of it.
+        return "missing"
     if code >= 400:
         return "unknown"
     return _norm_status(data.get("status"))
