@@ -45,6 +45,10 @@ touch "$HOLD"
 trap 'rm -f "$HOLD"' EXIT
 [ -e "$LOCKF" ] && echo "-- a video was being made: it is cut off and made again after the swap"
 
+# read by the startup tick: a video this swap cuts off was cut by a deploy, not a crash, and is carried on whatever
+# its count of restarts (agency/runner.py cut_by_deploy)
+date +%s > "$D/work/data/agency.deployed"
+
 echo "-- swap"
 docker tag stickframe:latest stickframe:previous 2>/dev/null || true
 docker tag stickframe:candidate stickframe:latest

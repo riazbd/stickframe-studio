@@ -752,3 +752,22 @@ def test_a_restart_carries_the_video_on_from_its_approved_script(agency, monkeyp
     runner.resume_cut(Fake(False), rows["v3"])
     assert db.rows("SELECT error FROM videos WHERE id='v3'")[0]["error"] == "interrupted (server restart)"
     assert not any(c[0] == "make" and c[1] in ("prj_noscript", "prj_c") for c in calls)
+    # a deploy is not the video's fault: one cut off by a deploy is carried on whatever its count, and the count stays
+    db.execute("INSERT INTO videos (id,niche,fmt,status,project_id,created_at,attempts) VALUES (?,?,?,?,?,?,?)",
+               ("v4", niche, "short", "producing", "prj_d", t, 3))
+    row = db.rows("SELECT * FROM videos WHERE id='v4'")[0]
+    assert runner.resume_cut(Fake(True), row, by_deploy=True) == {"project_id": "prj_d"}
+    assert db.rows("SELECT attempts FROM videos WHERE id='v4'")[0]["attempts"] == 3
+
+
+def test_a_deploy_mark_is_read_once_and_only_when_fresh(agency, monkeypatch, tmp_path):
+    db, _, _, runner = agency
+    monkeypatch.setattr(runner, "DEPLOYED", tmp_path / "agency.deployed")
+    assert not runner.cut_by_deploy()          # no mark: a crash
+    runner.DEPLOYED.write_text("1")
+    assert runner.cut_by_deploy()              # the swap just happened
+    assert not runner.cut_by_deploy()          # read once: the next restart without a new mark is a crash
+    db.kv_set("deploy_seen", 0)
+    old = time.time() - runner.DEPLOY_CUT_S - 60
+    __import__("os").utime(runner.DEPLOYED, (old, old))
+    assert not runner.cut_by_deploy()          # an old mark says nothing about this restart

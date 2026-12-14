@@ -22,6 +22,8 @@ from .factory import Factory, FactoryError
 LOCK = db.DB_PATH.parent / "agency.lock"
 HOLD = db.DB_PATH.parent / "agency.hold"  # deploy/ship.sh puts it here while it waits to swap the server
 HOLD_MAX_AGE = 2 * 3600
+DEPLOYED = db.DB_PATH.parent / "agency.deployed"  # deploy/ship.sh writes it just before it swaps the server
+DEPLOY_CUT_S = 1800  # a mark this fresh means the restart the startup tick sees was that deploy
 
 
 def deploy_hold() -> bool:
@@ -30,6 +32,19 @@ def deploy_hold() -> bool:
         return time.time() - HOLD.stat().st_mtime < HOLD_MAX_AGE
     except OSError:
         return False
+
+
+def cut_by_deploy() -> bool:
+    """The restart that just cut a video off was a deploy (ship.sh marks each swap), not a crash. Each mark is
+    read once, so a later crash is never taken for it."""
+    try:
+        m = DEPLOYED.stat().st_mtime
+    except OSError:
+        return False
+    if m <= float(db.kv_get("deploy_seen") or 0):
+        return False
+    db.kv_set("deploy_seen", m)
+    return time.time() - m < DEPLOY_CUT_S
 
 
 class Busy(Exception):
@@ -188,22 +203,25 @@ def produce_one(f: Factory, fmt: str = "short") -> dict | None:
     return _finish(f, vid, niche, plan, fmt, out)
 
 
-RESUMES = 2  # a video a restart cuts off is carried on at most this many times
+RESUMES = 2  # a video a crash cuts off is carried on at most this many times (a video that crashes the server stops)
 
 
-def resume_cut(f: Factory, row: dict) -> dict | None:
+def resume_cut(f: Factory, row: dict, by_deploy: bool = False) -> dict | None:
     """Carry on a video a restart cut off (see Factory.resume). One with no approved script yet starts over as a
-    fresh video instead: ideas and a script take minutes, a painted and narrated video takes hours."""
+    fresh video instead: ideas and a script take minutes, a painted and narrated video takes hours.
+    2026-12-14: three deploys in an hour cut one Short off three times, and the third failed it while its voice
+    waited in Kaggle's queue. A deploy is not the video's fault: only crashes count toward RESUMES."""
     vid, fmt, pid = row["id"], row.get("fmt") or "short", row["project_id"]
     exp = json.loads(row.get("experiment") or "{}")
     niche = next((n for n in strategist.niches() if n["id"] == (row.get("niche") or exp.get("niche"))), None)
-    if niche is None or int(row.get("attempts") or 1) > RESUMES:
+    if niche is None or (not by_deploy and int(row.get("attempts") or 1) > RESUMES):
         db.update_video(vid, status="failed", error="interrupted (server restart)")
         f.drop_jobs(pid)
         return None
     try:
         f.drop_jobs(pid)
-        db.update_video(vid, attempts=int(row.get("attempts") or 1) + 1)
+        if not by_deploy:
+            db.update_video(vid, attempts=int(row.get("attempts") or 1) + 1)
         out = f.resume(pid, fmt, lambda m: _produce_log(vid, m))
     except (FactoryError, Exception) as e:  # noqa: BLE001 - one failed video never stops the channel
         db.update_video(vid, status="failed", error=str(e)[:1000])
@@ -355,6 +373,7 @@ def tick(produce: bool = True) -> None:
         # The tick holds the lock, so a row still marked "producing" was cut off (restart, deploy): it is carried on
         # below when it got as far as an approved script, and closed otherwise.
         cut = db.rows("SELECT * FROM videos WHERE status='producing' AND project_id IS NOT NULL")
+        by_deploy = cut_by_deploy()
         db.execute("UPDATE videos SET status='failed', error='interrupted (server restart)' WHERE status='producing' "
                    "AND project_id IS NULL")
         f = Factory()
@@ -386,7 +405,7 @@ def tick(produce: bool = True) -> None:
                 db.kv_set("budget_alert_day", time.strftime("%Y-%m-%d"))
         for r in cut:
             if produce:
-                resume_cut(f, r)
+                resume_cut(f, r, by_deploy)
             else:  # a waiting deploy or a full disk: carrying it on now would only be cut off again
                 db.update_video(r["id"], status="failed", error="interrupted (server restart)")
                 f.drop_jobs(r["project_id"])
