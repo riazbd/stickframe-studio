@@ -175,7 +175,10 @@ ENDED = ("complete", "error", "cancelacknowledged", "cancelrequested")
 # about why (the status is empty while a run waits). A run still waiting this long is stuck, not waiting its turn.
 STUCK_S = 40 * 60
 STUCK_KEY = "kaggle_stuck"
-CLEAR_STUCK_KEY = "kaggle_clear_stuck"   # owner's yes: delete and remake our own kernel to drop its stuck run
+CLEAR_STUCK_KEY = "kaggle_clear_stuck"   # delete and remake our own kernel to drop its stuck run
+# owner 2026-12-14 23:40 Dhaka, asked whether the system may delete and remake our Kaggle scripts when a run gets
+# stuck: "Yes, clear stuck runs". On unless the setting is turned off.
+CLEAR_STUCK_DEFAULT = True
 
 
 def _edit_runs(fn) -> dict:
@@ -251,7 +254,7 @@ def clear_stuck(client: httpx.Client, slug: str) -> bool:
     """Kaggle's API can't stop a queued run (its stop call needs a session id no answer carries), but a run goes
     with its kernel. With the owner's yes, our own kernel whose run is stuck is deleted; the next push makes it
     again (its old versions go with it). Only our own kernels, and only a run that never started."""
-    if slug not in OUR_SLUGS or not get_setting(CLEAR_STUCK_KEY, False):
+    if slug not in OUR_SLUGS or not get_setting(CLEAR_STUCK_KEY, CLEAR_STUCK_DEFAULT):
         return False
     code, data = _call(client, "DeleteKernel", {"userName": _creds()[0], "kernelSlug": slug})
     if code >= 400 or data.get("errorMessage") or data.get("error"):

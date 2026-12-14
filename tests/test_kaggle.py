@@ -183,12 +183,13 @@ def test_a_run_stuck_in_the_queue_is_named_and_dropped_only_with_the_owners_yes(
         calls.append(name)
         return 200, {}          # still queued: Kaggle leaves the status out
     monkeypatch.setattr(k, "_call", call)
+    store[k.CLEAR_STUCK_KEY] = False
     k.record_push(k.KERNEL_SLUG, "batch")
     assert k.own_run(None, k.KERNEL_SLUG)["status"] == "queued"
     assert k.stuck_runs() == {}
     store[k.RUNS_KEY][k.KERNEL_SLUG]["t"] -= k.STUCK_S + 60
     assert k.own_run(None, k.KERNEL_SLUG)["status"] == "stuck"
-    assert k.KERNEL_SLUG in k.stuck_runs() and "DeleteKernel" not in calls   # no yes: nothing deleted
+    assert k.KERNEL_SLUG in k.stuck_runs() and "DeleteKernel" not in calls   # turned off: nothing deleted
     store[k.CLEAR_STUCK_KEY] = True
     assert k.own_run(None, k.KERNEL_SLUG) is None
     assert "DeleteKernel" in calls and k.stuck_runs() == {} and k.KERNEL_SLUG not in store[k.RUNS_KEY]
@@ -196,6 +197,7 @@ def test_a_run_stuck_in_the_queue_is_named_and_dropped_only_with_the_owners_yes(
 
 def test_a_stopped_run_clears_its_stuck_mark(monkeypatch):
     store = _runs_in_memory(monkeypatch)
+    store[k.CLEAR_STUCK_KEY] = False
     monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
     k.record_push(k.KERNEL_SLUG, "batch")
     store[k.RUNS_KEY][k.KERNEL_SLUG]["t"] -= k.STUCK_S + 60
@@ -204,3 +206,7 @@ def test_a_stopped_run_clears_its_stuck_mark(monkeypatch):
     assert k.KERNEL_SLUG in k.stuck_runs()
     monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (200, {"status": "CANCEL_ACKNOWLEDGED"}))
     assert k.own_run(None, k.KERNEL_SLUG) is None and k.stuck_runs() == {}
+
+
+def test_clearing_stuck_runs_is_on_by_the_owners_word():
+    assert k.CLEAR_STUCK_DEFAULT is True   # owner 2026-12-14: "Yes, clear stuck runs"

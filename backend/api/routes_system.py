@@ -100,7 +100,8 @@ def doctor():
 
 SETTING_KEYS = {"provider_order", "openrouter_limits", "nvidia_limits", "cloudflare_limits", "gemini_limits", "gemini_tts_model",
                 "gemini_tts_consent", "default_voice", "tts_fallback_kokoro", "kokoro_voice_female",
-                "kokoro_voice_male", "render", "request_timeout_s", "reviewer_name", "creation_presets", "painter"}
+                "kokoro_voice_male", "render", "request_timeout_s", "reviewer_name", "creation_presets", "painter",
+                "kaggle_clear_stuck"}
 LIMIT_CAPS = {"openrouter_limits": {"requests_per_day": 1000, "requests_per_minute": 20, "concurrency": 2},
               "nvidia_limits": {"requests_per_day": 5000, "requests_per_minute": 40, "concurrency": 2},
               "cloudflare_limits": {"neurons_per_day": 10000, "requests_per_day": 5000, "requests_per_minute": 60, "concurrency": 2},
