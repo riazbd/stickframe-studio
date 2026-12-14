@@ -105,6 +105,29 @@ def kokoro_allowed() -> bool:
     return bool(get_setting("tts_kokoro_last_resort", False)) or not enabled()
 
 
+WORDS_FOR = {"short": 330, "long": 1100}   # the longest script of each format (playbook "story", a long video)
+
+
+def voice_open(fmt: str = "short") -> tuple[bool, str]:
+    """Can a new video of this format get its voice now? Orpheus when the longest such script fits what is left of
+    today's free allowance, else Chatterbox on Kaggle, unless the weekly GPU quota is spent or our own voice run is
+    stuck in Kaggle's queue (the voice never runs beside it). 2026-12-14: with Orpheus spent and the voice run stuck,
+    a Short was still started, and spent its storyboard, paintings and an hour and a half before failing."""
+    from ..painting import kaggle_painter as kp
+    from . import orpheus_tts
+    if fmt == "short" and orpheus_tts.fits(["Word word word word word word word word, word word." ] * (WORDS_FOR["short"] // 10)):
+        return True, "Orpheus"
+    if not enabled():
+        return False, "Orpheus has no room left today and Kaggle is not set up"
+    if kp.quota_paused_until() > time.time():
+        return False, "Orpheus has no room left today and Kaggle's weekly GPU quota is spent"
+    stuck = kp.stuck_runs().get(SLUG)
+    if stuck:
+        return False, ("Orpheus has no room left today and our voice run has been stuck in Kaggle's queue since "
+                       + time.strftime("%H:%M UTC", time.gmtime(stuck)))
+    return True, "Chatterbox"
+
+
 def pieces(text: str) -> list[str]:
     from .orpheus_tts import chunks
     return chunks(clean_text(text or ""), MAX_CHUNK)
@@ -227,7 +250,7 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
         while True:
             left_paused = kp.quota_paused_until() - time.time()
             mine = kp.own_run(c, SLUG)
-            if mine and mine.get("key") == kp.work_key(src):
+            if mine and mine.get("key") == kp.work_key(src) and mine["status"] != "stuck":
                 # our own earlier run of these same lines is still in Kaggle's queue or running: take it, never
                 # push a second one beside it (that is how two forgotten runs once held both GPU places for hours)
                 log.info("chatterbox takes over its own earlier run of the same lines (%s)", mine["status"])
@@ -237,6 +260,8 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
                 why = f"Kaggle's weekly GPU quota is spent ({kp._state().get('why') or 'quota'})"
                 if time.time() + left_paused > deadline:
                     raise ChatterboxBusy(why)
+            elif mine and mine["status"] == "stuck":
+                why = "our earlier voice run is stuck in Kaggle's queue; it is waited for until it is stopped on Kaggle"
             elif mine:
                 why = f"our earlier voice run is still {mine['status']} on Kaggle; it is waited for, not stacked"
             else:

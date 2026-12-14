@@ -170,6 +170,12 @@ RUNS_KEY = "kaggle_runs"
 RUNS_LOCK = "/tmp/stickframe-kaggle-runs.lock"
 RUN_FORGET_S = 24 * 3600   # Kaggle never keeps a run queued this long; an older note is stale
 ENDED = ("complete", "error", "cancelacknowledged", "cancelrequested")
+# 2026-12-14: a painter run pushed at 13:40 never left Kaggle's queue, while a voice run pushed at 14:14 started at
+# once and finished in 6 minutes; a voice run pushed at 15:49 then never started either. Kaggle's API says nothing
+# about why (the status is empty while a run waits). A run still waiting this long is stuck, not waiting its turn.
+STUCK_S = 40 * 60
+STUCK_KEY = "kaggle_stuck"
+CLEAR_STUCK_KEY = "kaggle_clear_stuck"   # owner's yes: delete and remake our own kernel to drop its stuck run
 
 
 def _edit_runs(fn) -> dict:
@@ -213,8 +219,48 @@ def own_run(client: httpx.Client, slug: str) -> dict | None:
     if st in ENDED:
         if note:
             forget_run(slug)
+        _mark_stuck(slug, None)
         return None
+    if note and st == "queued" and time.time() - float(note.get("t", 0)) > STUCK_S:
+        if clear_stuck(client, slug):
+            return None
+        _mark_stuck(slug, float(note.get("t", 0)))
+        st = "stuck"
     return {"t": None, "key": None, **(note or {}), "status": st}   # "unknown" (no answer) counts as still there
+
+
+def _mark_stuck(slug: str, since: float | None) -> None:
+    """Which of our runs are stuck in Kaggle's queue, and since when: read by the voice check and the daily report."""
+    cur = dict(get_setting(STUCK_KEY, {}) or {})
+    if since is None:
+        if cur.pop(slug, None) is not None:
+            set_setting(STUCK_KEY, cur)
+        return
+    if (cur.get(slug) or {}).get("since") != since:
+        log.warning("our %s run has waited in Kaggle's queue since %s: stuck", slug,
+                    time.strftime("%H:%M UTC", time.gmtime(since)))
+        cur[slug] = {"since": since}
+        set_setting(STUCK_KEY, cur)
+
+
+def stuck_runs() -> dict[str, float]:
+    return {k: float(v.get("since", 0)) for k, v in (get_setting(STUCK_KEY, {}) or {}).items()}
+
+
+def clear_stuck(client: httpx.Client, slug: str) -> bool:
+    """Kaggle's API can't stop a queued run (its stop call needs a session id no answer carries), but a run goes
+    with its kernel. With the owner's yes, our own kernel whose run is stuck is deleted; the next push makes it
+    again (its old versions go with it). Only our own kernels, and only a run that never started."""
+    if slug not in OUR_SLUGS or not get_setting(CLEAR_STUCK_KEY, False):
+        return False
+    code, data = _call(client, "DeleteKernel", {"userName": _creds()[0], "kernelSlug": slug})
+    if code >= 400 or data.get("errorMessage") or data.get("error"):
+        log.warning("could not delete the %s kernel to drop its stuck run: HTTP %s %s", slug, code, str(data)[:200])
+        return False
+    forget_run(slug)
+    _mark_stuck(slug, None)
+    log.warning("deleted our %s kernel to drop its run stuck in Kaggle's queue; the next push makes it again", slug)
+    return True
 
 
 def active_runs(client: httpx.Client) -> dict[str, str]:

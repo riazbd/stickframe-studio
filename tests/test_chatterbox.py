@@ -189,3 +189,21 @@ def test_chatterbox_never_stacks_a_second_voice_run(monkeypatch):
     with pytest.raises(chatterbox_tts.ChatterboxBusy):
         chatterbox_tts.narrate(["Hello there."], "Kore", wait_s=20 * 60, sleep=sleep)
     assert state["pushes"] == 1 and state["slept"] > t_before   # same lines: it waited on the queued run it had
+
+
+def test_no_new_video_is_started_while_the_voice_run_is_stuck(monkeypatch):
+    from backend.painting import kaggle_painter as kp
+    from backend.providers import chatterbox_tts as cb
+    from backend.providers import orpheus_tts
+    monkeypatch.setattr(orpheus_tts, "fits", lambda texts: False)
+    monkeypatch.setattr(cb, "enabled", lambda: True)
+    monkeypatch.setattr(kp, "quota_paused_until", lambda: 0.0)
+    monkeypatch.setattr(kp, "stuck_runs", lambda: {})
+    assert cb.voice_open("short") == (True, "Chatterbox")
+    monkeypatch.setattr(kp, "stuck_runs", lambda: {"stickframe-painter": 1.0})
+    assert cb.voice_open("short")[0]          # a stuck painter run leaves the voice its own place
+    monkeypatch.setattr(kp, "stuck_runs", lambda: {cb.SLUG: 1.0})
+    ok, why = cb.voice_open("long")
+    assert not ok and "stuck" in why
+    monkeypatch.setattr(orpheus_tts, "fits", lambda texts: True)
+    assert cb.voice_open("short") == (True, "Orpheus")

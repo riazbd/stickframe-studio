@@ -57,6 +57,14 @@ def voices(live: bool = False):
             "models": ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]}
 
 
+@router.get("/tts/open")
+def tts_open(fmt: str = "short"):
+    """Whether a new video of this format can get its voice now, and how (the agency asks before it starts one)."""
+    from ..providers.chatterbox_tts import voice_open
+    ok, how = voice_open("long" if fmt == "long" else "short")
+    return {"open": ok, "how": how}
+
+
 class AuditionIn(BaseModel):
     voice: str
     text: str | None = None

@@ -169,3 +169,38 @@ def test_a_stale_note_is_dropped(monkeypatch):
     # a server restart has no note and still holds a place); it is waited for, never taken over
     assert k.active_runs(None) == {"stickframe-painter": "running"} and store[k.RUNS_KEY] == {}
     assert k.own_run(None, "stickframe-painter")["key"] is None
+
+
+def test_a_run_stuck_in_the_queue_is_named_and_dropped_only_with_the_owners_yes(monkeypatch):
+    """2026-12-14: a painter run pushed at 13:40 never left Kaggle's queue while a voice run pushed at 14:14 started
+    at once. A run still queued after STUCK_S is marked stuck (the voice check reads it); with the owner's yes our
+    own kernel is deleted, which drops the run, and the next push makes it again."""
+    store = _runs_in_memory(monkeypatch)
+    monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
+    calls = []
+
+    def call(client, name, body, timeout=60):
+        calls.append(name)
+        return 200, {}          # still queued: Kaggle leaves the status out
+    monkeypatch.setattr(k, "_call", call)
+    k.record_push(k.KERNEL_SLUG, "batch")
+    assert k.own_run(None, k.KERNEL_SLUG)["status"] == "queued"
+    assert k.stuck_runs() == {}
+    store[k.RUNS_KEY][k.KERNEL_SLUG]["t"] -= k.STUCK_S + 60
+    assert k.own_run(None, k.KERNEL_SLUG)["status"] == "stuck"
+    assert k.KERNEL_SLUG in k.stuck_runs() and "DeleteKernel" not in calls   # no yes: nothing deleted
+    store[k.CLEAR_STUCK_KEY] = True
+    assert k.own_run(None, k.KERNEL_SLUG) is None
+    assert "DeleteKernel" in calls and k.stuck_runs() == {} and k.KERNEL_SLUG not in store[k.RUNS_KEY]
+
+
+def test_a_stopped_run_clears_its_stuck_mark(monkeypatch):
+    store = _runs_in_memory(monkeypatch)
+    monkeypatch.setattr(k, "_creds", lambda: ("u", "t"))
+    k.record_push(k.KERNEL_SLUG, "batch")
+    store[k.RUNS_KEY][k.KERNEL_SLUG]["t"] -= k.STUCK_S + 60
+    monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (200, {}))
+    k.own_run(None, k.KERNEL_SLUG)
+    assert k.KERNEL_SLUG in k.stuck_runs()
+    monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (200, {"status": "CANCEL_ACKNOWLEDGED"}))
+    assert k.own_run(None, k.KERNEL_SLUG) is None and k.stuck_runs() == {}

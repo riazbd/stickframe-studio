@@ -34,6 +34,23 @@ def deploy_hold() -> bool:
         return False
 
 
+def voice_open(f: Factory, fmt: str) -> bool:
+    """A video is started only when it can get its voice: Orpheus or Chatterbox on Kaggle, never left waiting on a
+    run stuck in Kaggle's queue. 2026-12-14: a Short started with no voice to be had, painted, waited an hour and a
+    half and failed. Logged once an hour at most."""
+    try:
+        r = f.get("/tts/open", params={"fmt": fmt})
+    except Exception:  # noqa: BLE001 - a check that cannot run never stops the channel
+        return True
+    if r.get("open", True):
+        return True
+    if time.time() - float(db.kv_get("voice_closed_logged") or 0) > 3000:
+        db.log("tick", f"not starting a {'long video' if fmt == 'long' else 'Short'}: no voice to be had now "
+                       f"({str(r.get('how', ''))[:200]})")
+        db.kv_set("voice_closed_logged", time.time())
+    return False
+
+
 def cut_by_deploy() -> bool:
     """The restart that just cut a video off was a deploy (ship.sh marks each swap), not a crash. Each mark is
     read once, so a later crash is never taken for it."""
@@ -412,7 +429,10 @@ def tick(produce: bool = True) -> None:
         if produce:
             for _ in range(playbook.MAX_PRODUCE_PER_TICK):
                 if long_due():
-                    produce_one(f, "long")  # its own slot and attempts: doesn't wait for room in the Shorts queue
+                    if voice_open(f, "long"):
+                        produce_one(f, "long")  # its own slot and attempts: doesn't wait for room in the Shorts queue
+                    break
+                if not voice_open(f, "short"):
                     break
                 day = attempts_today()
                 if (day["good"] or 0) >= playbook.MAX_PRODUCE_PER_DAY or day["n"] >= playbook.MAX_ATTEMPTS_PER_DAY:
