@@ -207,3 +207,47 @@ def test_no_new_video_is_started_while_the_voice_run_is_stuck(monkeypatch):
     assert not ok and "stuck" in why
     monkeypatch.setattr(orpheus_tts, "fits", lambda texts: True)
     assert cb.voice_open("short") == (True, "Orpheus")
+
+
+def test_a_voice_run_stuck_in_kaggles_queue_is_cleared_and_pushed_again_while_the_video_waits(monkeypatch):
+    """2026-12-14: a Short's voice run sat queued from 18:40 for over 50 minutes: the wait only read its status, so the
+    stuck-run rule never ran. Now the wait itself clears the stuck run and pushes the same lines again."""
+    from backend.painting import kaggle_painter as kp
+    store, state = {}, {"slept": 0.0, "pushes": 0, "cleared": 0}
+    monkeypatch.setattr(kp, "get_setting", lambda key, default=None: store.get(key, default))
+    monkeypatch.setattr(kp, "set_setting", lambda key, val: store.__setitem__(key, val))
+    monkeypatch.setattr(kp, "RUNS_LOCK", "/tmp/sf-kaggle-runs-test2.lock")
+    monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
+    monkeypatch.setattr(chatterbox_tts, "reference_clip", lambda v: b"RIFFfake")
+    monkeypatch.setattr(kp, "quota_paused_until", lambda: 0.0)
+    monkeypatch.setattr(kp, "_creds", lambda: ("me", "key"))
+    monkeypatch.setattr(kp, "_call", lambda *a, **k: (500, {}))
+    monkeypatch.setattr(chatterbox_tts.time, "time", lambda: 1000.0 + state["slept"])
+    monkeypatch.setattr(kp.time, "time", lambda: 1000.0 + state["slept"])
+
+    def clear(c, slug):
+        state["cleared"] += 1
+        kp.forget_run(slug)
+        return True
+
+    def push(src, c, slug=None):
+        state["pushes"] += 1
+        kp.record_push(slug, kp.work_key(src))
+
+    def status(c, slug=None):
+        # nothing of ours before the first push; that run never leaves the queue; the next one finishes
+        if state["pushes"] == 0:
+            return "complete"
+        return "complete" if state["pushes"] >= 2 and state["slept"] > state.get("t2", 1e18) + 120 else "queued"
+
+    monkeypatch.setattr(kp, "clear_stuck", clear)
+    monkeypatch.setattr(kp, "_push", push)
+    monkeypatch.setattr(kp, "_status", status)
+
+    def sleep(sec):
+        state["slept"] += sec
+        if state["pushes"] >= 2 and "t2" not in state:
+            state["t2"] = state["slept"]
+    with pytest.raises(chatterbox_tts.ChatterboxUnavailable, match="output list failed"):
+        chatterbox_tts.narrate(["Hello there."], "Kore", wait_s=90 * 60, sleep=sleep)
+    assert state["cleared"] == 1 and state["pushes"] == 2

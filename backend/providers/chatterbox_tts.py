@@ -35,6 +35,7 @@ SR = 24000
 MAX_CHUNK = 280          # characters a generation is asked to read; longer lines are cut at sentence breaks
 MAX_PIECES = 400
 JOIN_PAUSE_S = 0.12
+MAX_REPUSH = 2       # stuck runs cleared and pushed again within one video's wait
 POLL_S = 20
 MAX_WAIT_S = 50 * 60
 QUEUE_LIMIT_S = 15 * 60
@@ -282,12 +283,22 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
         # the run is ours and already in Kaggle's queue: leaving it there would hold one of the two GPU places
         # for nothing, so it is waited for until the video's wait is over
         queue_limit = max(QUEUE_LIMIT_S, deadline - pushed)
+        repushes = 0
         while time.time() - pushed < MAX_WAIT_S + queue_limit:
             st = kp._status(c, SLUG)
             if st in kp.ENDED:
                 kp.forget_run(SLUG)
                 break
             started = started or st == "running"
+            if not started and time.time() - pushed > kp.STUCK_S and repushes < MAX_REPUSH:
+                # 2026-12-14: a voice run sat in Kaggle's queue from 18:40 and this wait only read its status, so the
+                # stuck-run rule (own_run: delete our kernel, push again) never ran while a Short waited on it
+                if kp.own_run(c, SLUG) is None:      # it was cleared (or ended): push the same lines again at once
+                    kp._push(src, c, SLUG)
+                    pushed, repushes = time.time(), repushes + 1
+                    log.info("chatterbox pushed its lines again after clearing a run stuck in Kaggle's queue")
+                    sleep(POLL_S)
+                    continue
             if not started and time.time() - pushed > queue_limit:
                 # still written down: the next try of these lines takes this run, and no other voice run is stacked
                 raise ChatterboxBusy(f"Kaggle had no free GPU for {queue_limit // 60:.0f} minutes")
