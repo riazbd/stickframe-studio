@@ -699,3 +699,12 @@ def test_a_close_shot_never_leaves_the_feet_on_the_screen_edge():
         assert g_end <= B.FEET_SHOWN_MAX + 1e-3 or g_start >= B.FEET_CUT_MIN - 1e-3, sh
         assert 0.5 + (0.70 - B.FIGURE_H_Y - f) * z >= B.HEAD_TOP_MIN - 1e-3, sh   # the head stays in
     assert sc["shots"][2]["focus_y"] == 0.52   # a shot of a thing is left alone
+
+
+def test_words_leave_the_head_alone_in_a_close_shot():
+    from backend.storyboard import builder as B
+    sc = {"duration": 4.0, "characters": [{"ref": "a", "x": 0.4, "scale": 1.0, "visible": True}], "camera": {"move": "push_in", "intensity": 0.1},
+          "texts": [{"text": "2:00", "y": 0.3, "start": 0.2}, {"text": "later", "y": 0.3, "start": 2.5, "end": 3.0}],
+          "shots": [{"start": 0, "zoom": 1.32, "focus_y": 0.48}, {"start": 1.96, "zoom": 1.9, "focus_y": 0.494, "label": "close"}]}
+    B.feet_clear(sc, 0.70)
+    assert [(t["text"], t["end"]) for t in sc["texts"]] == [("2:00", 1.96)]

@@ -1858,6 +1858,40 @@ def feet_clear(scene: dict, ground_y: float) -> None:
             sh["focus_y"] = round(max(lo_f, shown), 3)
         else:
             sh["focus_y"] = round(min(hi_f, max(lo_f, gy - (FEET_CUT_MIN - 0.5) / z)), 3)
+    clear_words_off_heads(scene, gy, hy)
+
+
+def clear_words_off_heads(scene: dict, gy: float, hy: float) -> None:
+    """A close shot lifts the head to the words' line ("2:00" sat on the forehead): words end where such a shot
+    starts, and words that would start inside it wait for the next wider shot or are left out."""
+    shots = sorted(scene.get("shots") or [], key=lambda x: float(x.get("start", 0)))
+    dur = float(scene.get("duration") or 0) or 1e9
+    spans = []
+    for i, sh in enumerate(shots):
+        z, f = float(sh.get("zoom", 1.0)), float(sh.get("focus_y", 0.5))
+        if str(sh.get("label", "")) == "insert":
+            continue
+        if 0.5 + (gy - hy - f) * z < SHORTS_TEXT_MIN_Y - 0.03:   # the head rises past the words' line
+            end = float(shots[i + 1]["start"]) if i + 1 < len(shots) else dur
+            spans.append((float(sh.get("start", 0)), end))
+    if not spans:
+        return
+    keep = []
+    for t in scene.get("texts", []) or []:
+        if float(t.get("y", 0.5)) > SHORTS_FACE_BAND_END or str(t.get("ref", "")).startswith("open_"):
+            keep.append(t)   # words low on the screen are not on the head; the opening question stays whole
+            continue
+        a = float(t.get("start", 0))
+        b = float(t["end"]) if t.get("end") is not None else dur
+        for s0, s1 in spans:
+            if s0 <= a < s1:
+                a = s1      # starts inside a close: wait for the wider shot after it
+            if a < s0 < b:
+                b = s0      # runs into a close: ends where it starts
+        if b - a >= 0.6:
+            t["start"], t["end"] = round(a, 2), round(b, 2)
+            keep.append(t)
+    scene["texts"] = keep
 
 
 HOOK_PUSH = 0.12
