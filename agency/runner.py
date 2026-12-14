@@ -264,14 +264,14 @@ def _finish(f: Factory, vid: str, niche: dict, plan: dict, fmt: str, out: dict) 
     db.update_video(vid, status="ready", project_id=out["project_id"], title=title, idea=out["idea"],
                     video_path=out["video"], thumb_path=out["thumb"], meta=meta,
                     experiment={"niche": niche["id"], "style": niche["style"], "duration": out.get("duration"),
-                                "lessons": len(db.kv_get("lessons", []) or []), "plan": plan})
+                                "lessons": len(db.kv_get("lessons", []) or []), "plan": plan, "look": out.get("look")})
     storage.slim_render(out["project_id"], Path(out["video"]))
     script_text = " ".join(s.get("text", "") for s in out["script"].get("segments") or [])
     verdict = judge.judge(Path(out["video"]), script_text, float(out.get("duration") or 0), keep_sheet=storage.sheet_path(vid),
                           fmt=fmt)
     db.update_video(vid, experiment={"niche": niche["id"], "style": niche["style"], "duration": out.get("duration"),
                                      "lessons": len(db.kv_get("lessons", []) or []), "judge": verdict, "plan": plan,
-                                     "story": getattr(f, "story", None)})
+                                     "story": getattr(f, "story", None), "look": out.get("look")})
     if verdict.get("verdict") == "unjudged":  # nothing unchecked reaches the channel
         db.update_video(vid, status="rejected", error="held: the visual judge could not run (" + str(verdict.get("reason", ""))[:300] + ")")
         db.log("produce", f"{vid} held back: the visual judge could not run: {title}")

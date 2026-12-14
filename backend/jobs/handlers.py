@@ -9,7 +9,7 @@ from ..config.settings import FORMATS
 from ..core.ids import new_id, sha256_file
 from ..core.paths import CACHE_DIR, RENDERS_DIR, rel_to_root, render_dir, resolve_inside
 from ..database.db import session_scope
-from ..database.models import AudioTrack, QualityReport, RenderOutput
+from ..database.models import AudioTrack, Project, QualityReport, RenderOutput
 from ..database.repo import get_setting, log_activity
 from ..providers import chatterbox_tts, kokoro_tts, orpheus_tts
 from ..providers.base import QuotaExhausted, RateLimited
@@ -33,6 +33,33 @@ def _tracks(pid: str) -> list[dict]:
     return out
 
 
+RECENT_LOOKS = 6
+
+
+def _treatment(pid: str, st: dict, segments: dict) -> dict:
+    """This video's look (rendering/treatment.py). Chosen once, by the system, from the story's tone, what the last
+    videos looked like (never repeated, never copied) and the look weights learned from results; then kept in the
+    project's settings so every later render of this video looks the same."""
+    from ..rendering import treatment
+    have = treatment.valid(st.get("treatment"))
+    if have:
+        return have
+    recent: list[dict] = []
+    with session_scope() as s:
+        rows = s.execute(select(Project.settings).where(Project.id != pid).order_by(Project.created_at.desc())
+                         .limit(40)).scalars()
+        for row in rows:
+            t = treatment.valid((row or {}).get("treatment"))
+            if t:
+                recent.append(t)
+            if len(recent) >= RECENT_LOOKS:
+                break
+    text = " ".join(str((seg or {}).get("text") or "") for seg in segments.values())
+    look = treatment.choose(text, recent, pid, get_setting("look_weights", {}) or {})
+    projects.update_project(pid, {"settings": {"treatment": look}})
+    return look
+
+
 def build_request(pid: str, mode: str, job_id: str, scenes_override: list[dict] | None = None) -> tuple[RenderRequest, dict, list[dict]]:
     proj = projects.get_project(pid)
     sb = workflow.latest_storyboard(pid, approved_only=(mode == "final")) or workflow.latest_storyboard(pid)
@@ -54,9 +81,10 @@ def build_request(pid: str, mode: str, job_id: str, scenes_override: list[dict] 
         music = {"enabled": False}
     elif st.get("music_volume_db") is not None:
         music = {"volume_db": float(st["music_volume_db"])}
+    segments = workflow.segments_for_render(pid)
     req = RenderRequest(project_id=pid, style_id=proj["style_id"], fmt=proj["format"], scenes=scenes,
-                        style_variant=str(st.get("style_variant") or ""),
-                        segments=workflow.segments_for_render(pid), out_dir=render_dir(pid, job_id), mode=mode,
+                        style_variant=str(st.get("style_variant") or ""), treatment=_treatment(pid, st, segments),
+                        segments=segments, out_dir=render_dir(pid, job_id), mode=mode,
                         burn_captions=st.get("burn_captions", True), music=music, extra_tracks=_tracks(pid),
                         auto_sfx=st.get("auto_sfx", True), auto_ambience=st.get("auto_ambience", True),
                         crf=int(rset.get("crf", 20)), preset=str(rset.get("preset", "veryfast")),

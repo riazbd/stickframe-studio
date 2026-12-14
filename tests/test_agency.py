@@ -810,3 +810,22 @@ def test_a_deploy_mark_is_read_once_and_only_when_fresh(agency, monkeypatch, tmp
     old = time.time() - runner.DEPLOY_CUT_S - 60
     __import__("os").utime(runner.DEPLOYED, (old, old))
     assert not runner.cut_by_deploy()          # an old mark says nothing about this restart
+
+
+def test_looks_are_weighed_by_results_and_sent_to_the_studio(agency):
+    db, _, strategist, _ = agency
+    good = {"grade": "punchy", "captions": "sunny", "camera": "handheld"}
+    bad = {"grade": "moody", "captions": "poster", "camera": "steady"}
+    for i, (look, sc) in enumerate([(good, 8.6), (good, 8.2), (bad, 5.0), (bad, 5.4), (good, 7.9)]):
+        db.execute("INSERT INTO videos (id,niche,status,experiment,created_at) VALUES (?,?,?,?,?)",
+                   (f"l{i}", "psych", "ready", json.dumps({"look": look, "judge": {"score": sc}}), time.time() + i))
+    w = strategist.look_weights([])
+    assert w["grade"]["punchy"] > 1.0 > w["grade"]["moody"]
+    assert w["captions"]["sunny"] > w["captions"]["poster"]
+    sent = {}
+
+    class F:
+        def put(self, path, body):
+            sent[path] = body
+    lines = strategist._weigh_looks(F(), [])
+    assert sent["/settings"]["look_weights"] == w and any("punchy" in x for x in lines)

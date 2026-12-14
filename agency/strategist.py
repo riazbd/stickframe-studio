@@ -288,6 +288,7 @@ def review(factory: Factory) -> str:
             db.execute("UPDATE niches SET weight=?, status=? WHERE id=?", (w, status, n["id"]))
             lines.append(f"{n['name']}: {len(s)} videos, score {avg:.1f} -> weight {w}, {status}")
     lines += _weigh_lengths(perf)
+    lines += _weigh_looks(factory, perf)
     lines += _tune_slots(perf)
     lessons = _learn(factory, perf)
     if lessons:
@@ -360,6 +361,53 @@ def _weigh_lengths(perf: list[dict]) -> list[str]:
     w = {k: round(max(0.08, top * math.exp((avg - best) / 1.5)), 3) for k, avg in ready.items()}
     db.kv_set("length_weights", {**(db.kv_get("length_weights", {}) or {}), **w})
     return [f"Short length {k}: {len(by[k])} videos, score {ready[k]:.1f} -> weight {w[k]}" for k in sorted(ready)]
+
+
+LOOK_SAMPLE = 2    # videos with a look before its weight moves
+
+
+def _exp(v: dict) -> dict:
+    try:
+        return json.loads(v.get("experiment") or "{}") or {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def look_weights(perf: list[dict]) -> dict:
+    """How likely each look (grade, caption look, camera) is to be chosen next, from results, not from what the last
+    videos happened to look like: every judged video's score, and once Shorts have been out 48 h their YouTube score
+    (views, how much was watched, subscribers). A look that keeps scoring under the average is chosen less, one that
+    scores over it more; neither ever drops out, so a change of taste can still show."""
+    from backend.rendering import treatment
+    judged = []
+    for v in db.rows("SELECT experiment FROM videos WHERE experiment LIKE '%\"look\"%' ORDER BY created_at DESC LIMIT 300"):
+        e = _exp(v)
+        sc = (e.get("judge") or {}).get("score")
+        if isinstance(sc, (int, float)) and not isinstance(sc, bool):
+            judged.append({"treatment": e.get("look"), "score": float(sc)})
+    watched = [{"treatment": _exp(p).get("look"), "score": p["score"]} for p in perf]
+    by_judge = treatment.learn(judged, LOOK_SAMPLE)
+    by_views = treatment.learn(watched, LOOK_SAMPLE)
+    out: dict = {}
+    for part in ("grade", "captions", "camera"):
+        names = set((by_judge.get(part) or {})) | set((by_views.get(part) or {}))
+        w = {k: round(min(treatment.MAX_W, max(treatment.MIN_W, (by_judge.get(part) or {}).get(k, 1.0)
+                                                * (by_views.get(part) or {}).get(k, 1.0))), 3) for k in sorted(names)}
+        if w:
+            out[part] = w
+    return out
+
+
+def _weigh_looks(factory: Factory, perf: list[dict]) -> list[str]:
+    w = look_weights(perf)
+    if not w:
+        return []
+    try:
+        factory.put("/settings", {"look_weights": w})
+    except Exception as e:  # noqa: BLE001 - the studio keeps its last weights
+        db.log("review", f"look weights not saved: {e}")
+        return []
+    return [f"Looks ({part}): " + ", ".join(f"{k} {v}" for k, v in sorted(ws.items())) for part, ws in w.items()]
 
 
 def _learn(factory: Factory, perf: list[dict]) -> list[str]:

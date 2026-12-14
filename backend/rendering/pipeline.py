@@ -23,11 +23,11 @@ from ..config.settings import FORMATS
 from ..core.ids import sha256_file, sha256_json
 from ..core.logging_setup import get_logger
 from ..styles.registry import get_style
-from . import encoder, frame_check, weather
+from . import encoder, frame_check, treatment, weather
 from .compositor import SceneRenderer
 
 log = get_logger("pipeline")
-RENDERER_VERSION = "1.0.119"
+RENDERER_VERSION = "1.0.120"
 OPENING_SECONDS = 20.0
 
 
@@ -64,6 +64,7 @@ class RenderRequest:
     cache_dir: Path | None = None
     segments_dir: Path | None = None         # shared per project so identical scenes are reused across jobs
     style_variant: str = ""                  # the project's style variant ("" = the style's default)
+    treatment: dict | None = None            # this video's own look: grade, caption look, camera (treatment.py)
 
 
 def _scale_for(req: RenderRequest) -> float:
@@ -267,7 +268,9 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
     disabled = [(sc["_start"], sc["_start"] + sc["duration"]) for sc in tl.scenes if not sc.get("caption", {}).get("enabled", True)]
     cues = build_captions(tl.placements, req.segments, req.fmt, disabled)
     cues = [c for c in cues if c.start < end_time]
-    cs = style.caption_style(req.fmt, spec.width, spec.height)
+    look = treatment.valid(req.treatment)
+    cs = treatment.caption_style(style.caption_style(req.fmt, spec.width, spec.height), (look or {}).get("captions"),
+                                 req.fmt, spec.width, spec.height)
     missing_glyphs = glyph_report(cues, cs.font)
     (out_dir / "captions.srt").write_text(to_srt(cues), encoding="utf-8")
     (out_dir / "captions.vtt").write_text(to_vtt(cues), encoding="utf-8")
@@ -303,7 +306,7 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
     fps = spec.fps
     crf = req.crf if req.mode != "preview" else 28
     preset = req.preset if req.mode != "preview" else "ultrafast"
-    drawer = CaptionDrawer(cues, style, req.fmt, spec.width, spec.height) if req.burn_captions else None
+    drawer = CaptionDrawer(cues, style, req.fmt, spec.width, spec.height, caption_style=cs) if req.burn_captions else None
     total_frames = int(round(end_time * fps))
     done_frames = 0
     segments: list[Path] = []
@@ -338,6 +341,8 @@ def render_episode(req: RenderRequest, hooks: Hooks | None = None) -> dict:
         if nfr <= 0:
             continue
         cue_sig = [c.to_dict() for c in cues if c.end > s0 and c.start < s0 + sc["duration"]] if drawer else []
+        if look:
+            sc["treatment"] = dict(look, seed=req.project_id)   # the scene's hash, so a new look re-draws it
         clean = {k: v for k, v in sc.items() if not k.startswith("_")}
         h = sha256_json({"scene": clean, "style": [style.info.id, style.info.version, style.variant], "w": out_w, "fps": fps, "f0": f0, "n": nfr,
                          "cues": cue_sig, "mouth": _mouth_sig(mouth, s0, sc["duration"]), "crf": crf, "preset": preset, "rv": RENDERER_VERSION,

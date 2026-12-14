@@ -319,9 +319,10 @@ def _cue_image(text: str, font: str, weight: int | None, px: int, fill: str, out
 class CaptionDrawer:
     """Burns cues into frames using the style's caption grammar."""
 
-    def __init__(self, cues: list[Cue], style, fmt: str, design_w: int, design_h: int):
+    def __init__(self, cues: list[Cue], style, fmt: str, design_w: int, design_h: int, caption_style=None):
         self.cues = sorted(cues, key=lambda c: c.start)
-        self.cs = style.caption_style(fmt, design_w, design_h)
+        # the video's own caption look (rendering/treatment.py) when it has one, else the style's
+        self.cs = caption_style or style.caption_style(fmt, design_w, design_h)
         self.style = style
         self.dw = design_w
         self._starts = [c.start for c in self.cues]

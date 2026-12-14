@@ -122,6 +122,13 @@ def update_project(pid: str, changes: dict) -> dict:
                          "music_volume_db", "auto_sfx", "auto_ambience", "burn_captions", "notes", "storyboard_notes", "tts_model",
                          "premise", "provider", "working_title", "host"):
                     st[k] = v
+            if "treatment" in changes["settings"]:
+                from ..rendering.treatment import valid
+                look = valid(changes["settings"]["treatment"])
+                if look:
+                    st["treatment"] = look
+                else:
+                    st.pop("treatment", None)
             p.settings = st
         if "archived" in changes:
             p.archived = bool(changes["archived"])

@@ -144,6 +144,9 @@ class Factory:
     def post(self, path, body=None):
         return self._ok(self.c.post(path, json=body if body is not None else {}))
 
+    def put(self, path, body=None):
+        return self._ok(self.c.put(path, json=body if body is not None else {}))
+
     def drop_jobs(self, pid: str) -> int:
         """Cancel the studio jobs still queued or running for a video that was cut off. 2026-12-13: after a deploy the
         cut-off $5 Habit Short's second storyboard try was still queued, ran for 15 minutes on the one free AI lane,
@@ -445,5 +448,10 @@ class Factory:
         except FactoryError:
             pass
         meta = self.get(f"/projects/{pid}/publish")["metadata"]
+        look = None
+        try:  # the look the studio chose for this video (rendering/treatment.py), so results can weigh it later
+            look = ((self.get(f"/projects/{pid}") or {}).get("settings") or {}).get("treatment")
+        except FactoryError:
+            pass
         return {"project_id": pid, "idea": idea, "script": sc["doc"], "video": str(video), "thumb": str(thumb) if thumb else None,
-                "meta": meta, "duration": r.get("duration")}
+                "meta": meta, "duration": r.get("duration"), "look": look}

@@ -286,6 +286,13 @@ class SceneRenderer:
                     lt.y += dy
         if self._room is not None:
             self._depth_frame(fs, t)
+        look = self.scene.get("treatment") or {}
+        if look.get("camera") == "handheld":
+            # a hand-held operator: a hair closer, so the frame can drift a few pixels without showing an edge
+            from . import treatment
+            dx, dy = treatment.camera_offset("handheld", self.scene_start + t, str(look.get("seed") or ""))
+            cx, cy, z, ox, oy = fs.camera
+            fs.camera = (cx, cy, z * treatment.HANDHELD_ZOOM, ox + dx, oy + dy)
         img = self._bg_view(fs.camera)
         if self.painted:
             fs.props = [p for p in fs.props if p.ref not in self._hidden_props]
@@ -337,6 +344,9 @@ class SceneRenderer:
 
         img = style.apply_lighting(img, lights, fs, ctx)
         img = self._weather(img).apply(img, t)
+        if look.get("grade"):
+            from . import treatment
+            img = treatment.grade(img, look["grade"])   # the video's colour grade; type and captions keep their colours
         if self.draw_texts:
             for ts in sorted(fs.texts, key=lambda s: s.group):
                 style.draw_text(img, ts, ctx)

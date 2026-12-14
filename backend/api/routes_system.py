@@ -101,7 +101,7 @@ def doctor():
 SETTING_KEYS = {"provider_order", "openrouter_limits", "nvidia_limits", "cloudflare_limits", "gemini_limits", "gemini_tts_model",
                 "gemini_tts_consent", "default_voice", "tts_fallback_kokoro", "kokoro_voice_female",
                 "kokoro_voice_male", "render", "request_timeout_s", "reviewer_name", "creation_presets", "painter",
-                "kaggle_clear_stuck"}
+                "kaggle_clear_stuck", "look_weights"}
 LIMIT_CAPS = {"openrouter_limits": {"requests_per_day": 1000, "requests_per_minute": 20, "concurrency": 2},
               "nvidia_limits": {"requests_per_day": 5000, "requests_per_minute": 40, "concurrency": 2},
               "cloudflare_limits": {"neurons_per_day": 10000, "requests_per_day": 5000, "requests_per_minute": 60, "concurrency": 2},
@@ -172,6 +172,14 @@ def put_settings(body: dict):
                 raise HTTPException(400, "creation_presets must be a list (max 30) of objects with a name")
             if len(json.dumps(v)) > 64_000:
                 raise HTTPException(400, "creation_presets too large")
+        if k == "look_weights":
+            from ..rendering import treatment as _tr
+            known = {"grade": _tr.GRADES, "captions": _tr.CAPTIONS, "camera": _tr.CAMERAS}
+            if not isinstance(v, dict) or any(part not in known or not isinstance(w, dict) for part, w in v.items()):
+                raise HTTPException(400, "look_weights maps grade, captions and camera to {look: weight}")
+            v = {part: {lk: round(min(_tr.MAX_W, max(_tr.MIN_W, float(lv))), 3) for lk, lv in w.items()
+                        if lk in known[part] and isinstance(lv, (int, float)) and not isinstance(lv, bool)}
+                 for part, w in v.items()}
         if k == "render":
             cur = all_settings().get("render", {})
             v = {**cur, **{rk: rv for rk, rv in v.items() if rk in cur}}
