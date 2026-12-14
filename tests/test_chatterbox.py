@@ -121,7 +121,7 @@ def test_chatterbox_waits_out_a_full_kaggle_and_then_runs(monkeypatch):
 
     def status(c, slug=kp.KERNEL_SLUG):
         state["status"] += 1
-        return "queued" if state["pushes"] < 3 else "complete"
+        return "complete"   # no run of ours waits: the account is full of others
 
     monkeypatch.setattr(chatterbox_tts, "enabled", lambda: True)
     monkeypatch.setattr(chatterbox_tts, "reference_clip", lambda v: b"RIFFfake")

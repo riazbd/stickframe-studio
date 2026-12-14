@@ -60,6 +60,8 @@ def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkey
 
     def call(client, name, body, timeout=60):
         calls.append(name)
+        if name == "GetKernelSessionStatus" and "SaveKernel" not in calls:
+            return 200, {"status": "COMPLETE"}   # the last run ended; ours then sits in the queue
         return 200, {}
     monkeypatch.setattr(k, "_call", call)
     import pytest
@@ -67,7 +69,8 @@ def test_a_run_given_up_in_the_queue_is_removed_and_a_full_account_pauses(monkey
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
     assert "SaveKernel" in calls and "DeleteKernel" not in calls
     assert paused["h"] == k.NO_GPU_PAUSE_H  # a run that never got a GPU: the next videos don't wait 20 minutes too
-    monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (400, {"error": {"message": "Maximum batch GPU session count of 2 reached."}}))
+    monkeypatch.setattr(k, "_call", lambda c, n, b, timeout=60: (200, {"status": "COMPLETE"}) if n == "GetKernelSessionStatus"
+                        else (400, {"error": {"message": "Maximum batch GPU session count of 2 reached."}}))
     k.forget_run(k.KERNEL_SLUG)  # as if Kaggle had since ended that run
     with pytest.raises(k.PainterUnavailable):
         k.paint([{"prompt": "p", "width": 64, "height": 64, "seed": 1}])
@@ -162,4 +165,7 @@ def test_a_stale_note_is_dropped(monkeypatch):
     store = _runs_in_memory(monkeypatch)
     _fake_kaggle(monkeypatch, {"stickframe-painter": "RUNNING"})
     store[k.RUNS_KEY] = {"stickframe-painter": {"t": k.time.time() - k.RUN_FORGET_S - 5, "key": "x"}}
-    assert k.active_runs(None) == {} and store[k.RUNS_KEY] == {}
+    # the old note goes, but a kernel of ours that Kaggle still runs is counted all the same (a run pushed before
+    # a server restart has no note and still holds a place); it is waited for, never taken over
+    assert k.active_runs(None) == {"stickframe-painter": "running"} and store[k.RUNS_KEY] == {}
+    assert k.own_run(None, "stickframe-painter")["key"] is None

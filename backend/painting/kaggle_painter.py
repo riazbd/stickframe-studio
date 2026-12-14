@@ -195,24 +195,31 @@ def forget_run(slug: str) -> None:
     _edit_runs(lambda runs: runs.pop(slug, None))
 
 
+# Our kernels. Each has run before, so Kaggle always reports its last run; a missing status means one is queued.
+# They are asked even without a note: a run pushed just before a server restart is still ours and still holds a place.
+OUR_SLUGS = ("stickframe-painter", "stickframe-voice")
+
+
 def own_run(client: httpx.Client, slug: str) -> dict | None:
-    """Our last run of this kernel while Kaggle still has it queued or running: {t, key, status}; else None."""
+    """Our last run of this kernel while Kaggle still has it queued or running: {t, key, status}; else None.
+    A run with no note (pushed before a restart) comes back with key None, so it is waited for, never taken over."""
     note = (get_setting(RUNS_KEY, {}) or {}).get(slug)
-    if not note:
-        return None
-    if time.time() - float(note.get("t", 0)) > RUN_FORGET_S:
+    if note and time.time() - float(note.get("t", 0)) > RUN_FORGET_S:
         forget_run(slug)
+        note = None
+    if not note and slug not in OUR_SLUGS:
         return None
     st = _status(client, slug)
     if st in ENDED:
-        forget_run(slug)
+        if note:
+            forget_run(slug)
         return None
-    return {**note, "status": st}   # "unknown" (Kaggle did not answer) counts as still there
+    return {"t": None, "key": None, **(note or {}), "status": st}   # "unknown" (no answer) counts as still there
 
 
 def active_runs(client: httpx.Client) -> dict[str, str]:
     out = {}
-    for slug in list((get_setting(RUNS_KEY, {}) or {}).keys()):
+    for slug in dict.fromkeys([*OUR_SLUGS, *(get_setting(RUNS_KEY, {}) or {}).keys()]):
         r = own_run(client, slug)
         if r:
             out[slug] = r["status"]
