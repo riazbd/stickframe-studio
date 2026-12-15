@@ -189,6 +189,10 @@ def intended(s, tl: Timeline) -> tuple[str, str]:
         return f"a digital clock showing {val}", val
     if s.type == "compare":
         return f"two labelled lanes: '{s.left}' with a {s.left_pattern} line and '{s.right}' with a {s.right_pattern} line", f"{s.left} {s.right}"
+    if s.type == "figure":
+        from . import figure
+        u = sample_time(tl, s) - s.start
+        return figure.describe(figure.state_at(s, u, shot_words(tl, s)).pose), ""
     if s.type == "kinetic_text" or (s.kind == "paint" and not s.picture):
         u = sample_time(tl, s) - s.start   # the words come up as they are spoken: only those out by the sample
         words = " ".join(w for w, t in shot_words(tl, s) if t <= u + 0.05)

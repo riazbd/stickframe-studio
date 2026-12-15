@@ -18,7 +18,7 @@ from . import editor, planner, qc
 from .beats import make_beats, place_clips, shot_bounds, words_for
 from .graphics import look_for
 from .paint import Painter
-from .shots import sanitize
+from .shots import TIMES_OF_DAY, sanitize
 
 log = get_logger("stickframe.film")
 ENGINE_VERSION = "film-1.0.0"
@@ -57,7 +57,10 @@ def contact_sheet(tl: editor.Timeline, shot_frames: dict[str, Path], out: Path, 
 
 
 def make_film(title: str, segments: list[dict], workdir: Path, fmt: str = "short", use_model: bool = True,
-              paint: bool = True, semantic_check: bool = True, seed: int = 4100, log_fn=None) -> dict:
+              paint: bool = True, semantic_check: bool = True, seed: int = 4100, log_fn=None,
+              fixed_plan: dict | None = None) -> dict:
+    """fixed_plan: a plan written by hand (the same shape a model returns, with "place" and "time_of_day"); used for
+    controlled comparisons, where only the shots under test change between two renders. It is sanitized like any plan."""
     t0 = time.time()
     say = log_fn or (lambda m: log.info(m))
     workdir = Path(workdir)
@@ -70,7 +73,13 @@ def make_film(title: str, segments: list[dict], workdir: Path, fmt: str = "short
     say(f"{len(clips)} narration clips, {len(words)} words, {len(beats)} beats, {end:.1f}s")
     # 2. beats -> shots
     notes = {s["id"]: s.get("note", "") for s in segments}
-    pl = planner.plan(title, beats, notes, use_model=use_model)
+    if fixed_plan:
+        fshots, fnotes = sanitize(fixed_plan, [b.id for b in beats], {b.id: b.text for b in beats})
+        pl = {"place": str(fixed_plan.get("place") or "a small home office")[:110],
+              "time_of_day": fixed_plan.get("time_of_day") if fixed_plan.get("time_of_day") in TIMES_OF_DAY else "night",
+              "shots": fshots, "notes": fnotes, "planner": "fixed plan", "raw": fixed_plan}
+    else:
+        pl = planner.plan(title, beats, notes, use_model=use_model)
     shots = pl["shots"]
     for s, (a, b) in zip(shots, shot_bounds(beats, [s.beat_ids for s in shots], end)):
         s.start, s.end = a, b

@@ -14,7 +14,7 @@ from PIL import Image
 
 from ..captions.engine import Cue, _cue_image, limits_for, phrase_cues
 from ..rendering.encoder import FrameEncoder, VideoParams, mux
-from . import graphics as g
+from . import figure, graphics as g
 from .beats import Beat
 from .shots import Shot
 
@@ -130,6 +130,8 @@ def frame_at(tl: Timeline, s: Shot, t: float, pics: _Pictures, look: g.Look, bac
         img = g.draw_clock(s, u, d, W, H, look)
     elif s.type == "compare":
         img = g.draw_compare(s, u, d, W, H, look)
+    elif s.type == "figure":
+        img = figure.draw_figure(s, u, d, W, H, look, shot_words(tl, s), camera_box)
     else:
         img = g.draw_kinetic(s, u, d, W, H, look, shot_words(tl, s))
     img = g.apply_effect(img, s, u, d)

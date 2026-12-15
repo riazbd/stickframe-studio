@@ -316,3 +316,27 @@ def test_full_screen_is_dark_at_night():
     img = g.draw_screen_doc(s, 2.0, 3.0, 540, 960, g.NIGHT, g.doc_track(s, 3.0, g.DocState()))
     page = np.asarray(img.crop((100, 300, 440, 400)).convert("L"), dtype=float)
     assert page.mean() < 90     # pilot 4: a white page flashed in a night film
+
+
+@pytest.mark.parametrize("pose", ["listen", "sigh", "rub_nose", "ignore_phone", "stare", "tired", "lean_back"])
+def test_every_figure_pose_draws(pose):
+    from backend.film import editor, figure, graphics as g
+    s = Shot(id="f", beat_ids=["b1"], type="figure", pose=pose, frame="full", camera="push_in")
+    img = figure.draw_figure(s, 1.0, 3.0, 270, 480, g.NIGHT, [], editor.camera_box)
+    assert img.size == (270, 480)
+    assert figure.describe(pose)
+
+
+def test_figure_cuts_to_its_second_pose_on_the_spoken_word():
+    from backend.film import figure
+    raw = {"shots": [{"beats": ["b1"], "type": "figure", "pose": "sigh", "pose2": "rub_nose", "switch": "rub",
+                      "cue": "exhale", "frame": "full"},
+                     {"beats": ["b2"], "type": "kinetic_text", "pose": "tired"}]}
+    shots, _ = sanitize(raw, ["b1", "b2"], {"b1": "A sigh escapes. You rub your nose.", "b2": "Tired."})
+    f, k = shots
+    assert (f.pose, f.pose2, f.switch, f.cue) == ("sigh", "rub_nose", "rub", "exhale")
+    assert k.pose == "" and k.cue == "none"                  # figure fields stay off other shots
+    words = [("A", 0.0), ("sigh", 0.3), ("escapes.", 0.6), ("You", 1.2), ("rub", 1.4)]
+    assert figure.state_at(f, 1.0, words).pose == "sigh"
+    st = figure.state_at(f, 1.5, words)
+    assert st.pose == "rub_nose" and st.frame == "close"    # a cut, with a new framing

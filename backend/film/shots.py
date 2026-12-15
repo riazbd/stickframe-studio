@@ -19,6 +19,8 @@ MENU: dict[str, dict] = {
     "clock": {"kind": "code", "use": "a clock showing a time, or time jumping from one time to another"},
     "kinetic_text": {"kind": "code", "use": "the narration's own words in big type, word by word (hooks, punchlines, the ending ask)"},
     "compare": {"kind": "code", "use": "two labelled lanes side by side, each with a moving pattern (steady vs uneven)"},
+    "figure": {"kind": "code", "use": "the film's one drawn character at the desk, in a still pose, for words about the "
+               "body or a feeling (a sigh, tired eyes, staring and waiting)"},
 }
 PAINTED = {k for k, v in MENU.items() if v["kind"] == "paint"}
 CODED = {k for k, v in MENU.items() if v["kind"] == "code"}
@@ -30,6 +32,8 @@ DOC_OPS = ("type", "backspace_all", "backspace", "highlight", "delete", "wait")
 PATTERNS = ("steady", "uneven", "rising", "falling", "flat")
 FRAMES = ("full", "close")
 TIMES_OF_DAY = ("day", "dusk", "night", "dawn")
+FIGURE_POSES = ("listen", "sigh", "rub_nose", "ignore_phone", "stare", "tired", "lean_back")
+FIGURE_CUES = ("none", "hum", "exhale", "blink")
 
 # words that would put a person in a painting (the painters draw what is named, even after "no")
 PEOPLE_WORDS = re.compile(
@@ -89,6 +93,10 @@ class Shot:
     left_pattern: str = "steady"
     right_pattern: str = "uneven"
     dark: bool = False                  # screen_doc: the lid is shut, only a faint glow
+    pose: str = ""                      # figure: one of figure.POSE_NAMES
+    pose2: str = ""                     # figure: a second pose, cut to when `switch` is spoken
+    switch: str = ""                    # figure: the spoken word that cuts to pose2
+    cue: str = "none"                   # figure: hum | exhale | blink, only where the words name it
     # filled later
     start: float = 0.0
     end: float = 0.0
@@ -153,7 +161,12 @@ def sanitize(raw: dict, beat_ids: list[str], beat_text: dict[str, str]) -> tuple
                  left=clean_text(it.get("left"), 14), right=clean_text(it.get("right"), 14),
                  left_pattern=_pick(it.get("left_pattern"), PATTERNS, "steady"),
                  right_pattern=_pick(it.get("right_pattern"), PATTERNS, "uneven"),
-                 dark=bool(it.get("dark", False)))
+                 dark=bool(it.get("dark", False)),
+                 pose=_pick(it.get("pose"), FIGURE_POSES, "stare"), pose2=_pick(it.get("pose2"), FIGURE_POSES, ""),
+                 switch=clean_text(it.get("switch"), 20).split(" ")[0] if it.get("switch") else "",
+                 cue=_pick(it.get("cue"), FIGURE_CUES, "none"))
+        if s.type != "figure":
+            s.pose, s.pose2, s.switch, s.cue = "", "", "", "none"
         if s.type == "kinetic_text":
             spoken = " ".join(beat_text.get(b, "") for b in bids)
             if not s.text or not _words_in(s.text, spoken):

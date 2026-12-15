@@ -11,7 +11,8 @@ import re
 
 from ..core.logging_setup import get_logger
 from .beats import Beat, shot_bounds
-from .shots import CAMERAS, DOC_OPS, EFFECTS, MENU, PATTERNS, SFX, TIMES_OF_DAY, Shot, clean_text, sanitize
+from .shots import (CAMERAS, DOC_OPS, EFFECTS, FIGURE_POSES, MENU, PATTERNS, SFX, TIMES_OF_DAY, Shot, clean_text,
+                    sanitize)
 
 log = get_logger("stickframe.film.planner")
 
@@ -60,6 +61,10 @@ Rules:
    viewer names at a glance: a mug, a desk lamp, a notebook, a pen, a sticky note, a phone lying face down, a window, the
    closed laptop seen from the side. Never a fan, vent, cable, small light, glow, sound, pattern or texture on its own.
    No two painted shots show the same objects; each painting is a new thing to look at.
+14. "figure" is the film's one drawn character at the desk, for words about the body or a feeling. "pose" is one of
+   {poses}; "cue" is "exhale" only for a sigh or breath, "hum" only for a hum or fan, "blink" only when the shut laptop's
+   cursor blinks, else "none". A second pose ("pose2") may follow when the word "switch" is spoken (a sigh, then a hand
+   to the nose on "rub"). At most a quarter of the shots are "figure".
 
 Answer with JSON only:
 {{"place": "the story's place in a few words", "time_of_day": one of {times},
@@ -75,7 +80,7 @@ def plan_with_model(title: str, beats: list[Beat], notes: dict[str, str], fix: l
         lines.append(f"{b.id} ({b.end - b.start:.1f}s): {b.text}" + (f"  [note: {clean_text(n, 120)}]" if n else ""))
     prompt = PROMPT.format(title=clean_text(title, 80), beats="\n".join(lines), menu=_menu_text(), ops=list(DOC_OPS),
                            patterns=list(PATTERNS), cameras=list(CAMERAS), effects=list(EFFECTS), sfx=list(SFX),
-                           times=list(TIMES_OF_DAY))
+                           times=list(TIMES_OF_DAY), poses=list(FIGURE_POSES))
     if fix:   # a second try is told exactly what was wrong with the first plan
         prompt += "\n\nYour last plan broke these rules; fix them:\n- " + "\n- ".join(fix[:10])
     try:
