@@ -1,0 +1,10 @@
+[Unit]
+Description=StickFrame dev box firewall: re-apply every minute as a safety net
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -424,7 +424,7 @@ Nothing in the app code reads `/prod`. Only the pilot script copies narration fr
 ### 19.4 What is still open (not changed)
 
 - **No database server.** StickFrame uses SQLite files only. No Postgres or Redis host from other projects on this VPS can be resolved from the dev box, so there are no database network credentials to restrict.
-- **The live app's HTTP API is reachable from the dev box.** Both containers sit on the shared `riaznur_proxy` network. `stickframe-web:8765` answers the dev box. The app's only guard is a `Host` header allow-list (`127.0.0.1`, `localhost`) and an `X-StickFrame: 1` header on writes, and any client can send both. A GET with a spoofed `Host` returned 200. So code in the dev box *could* write production data by calling the live API, though no file or database path allows it any more. Closing this needs either a host firewall rule (dev to web on port 8765) or a dev-only network, which would also cut the dev box's browser terminal unless Caddy joins that network. Both change shared infrastructure, so they are the owner's call. Nothing in the dev code calls this API.
+- **The live app's HTTP API:** closed from inside the server on 2026-12-15 by the dev firewall in section 20. The public hostname path is still open, but only as far as the login page (section 20.5).
 - **Deploys from `main` would undo the isolation.** `deploy/ship.sh` copies `app/deploy/compose.yml` over the host's `compose.yml` and rebuilds the dev box. `main` still has the old dev service, so a deploy from `main` before this branch is merged would put `/prod` back to read-write and restore all 21 keys. Re-check section 19.3 after any deploy. Merging this branch carries the fix.
 - **`~/.ssh` (`devkeys`) stays read-write.** It holds the dev box's git key, which is needed to push.
 - **The GitHub `vps.yml` workflow runs as root on the host.** It can still write anywhere, `/opt/projects/stickframe/work` included. It is the operator's channel, not part of the dev box.
@@ -432,4 +432,83 @@ Nothing in the app code reads `/prod`. Only the pilot script copies narration fr
 ### 19.5 To undo
 
 `cp compose.yml.bak-20261215 compose.yml && docker compose up -d --no-deps --no-build dev` in `/opt/projects/stickframe`.
+
+## 20. Dev firewall: the dev box can't reach the live app (2026-12-15, 19:31–19:45 UTC)
+
+The owner approved a narrow, persistent firewall rule. The files are in `deploy/devfw/` on this branch. The live copies are in `/opt/projects/stickframe/devfw/` (root-owned, not mounted into any container) and `/etc/systemd/system/`.
+
+### 20.1 What the server looked like
+
+| Item | Found |
+|---|---|
+| Docker | 29.0.2, firewall backend `iptables`, using `iptables-nft` 1.8.10 (nf_tables); userland proxy on |
+| Host firewall | UFW active (INPUT and FORWARD policy DROP); fail2ban has its own `inet f2b-table`; `DOCKER-USER` was empty |
+| Shared network | `riaznur_proxy` (`br-83c315f6f799`, 172.22.0.0/16, gateway 172.22.0.1), IPv6 off |
+| Dev box | `stickframe-dev`, 172.22.0.9, no IPv6 address at all (only `lo` in `/proc/net/if_inet6`) |
+| Live app | `stickframe-web`, 172.22.0.8, API on TCP 8765, no host ports published; every route of the FastAPI app is under that one port |
+| Proxy | `riaznur-caddy-1`, 172.22.0.2, publishes host TCP 80 and 443 (IPv4 and IPv6); admin API is off. `studio.riaznur.com` is behind `basic_auth`; `/term*` goes to the dev box, everything else to `stickframe-web:8765` |
+| Bridge filtering | `br_netfilter` is **not** loaded, so traffic between two containers on the same bridge never passes through iptables. A rule in `DOCKER-USER` would not have stopped dev to app at all. |
+
+### 20.2 Paths from the dev box to the live app, before the rule
+
+| Path | Before |
+|---|---|
+| Direct, 172.22.0.8:8765 or `stickframe-web:8765` | connected; `GET /api/health` with a spoofed `Host` returned 200 |
+| Through the proxy's container address, 172.22.0.2:80 and 443 | connected (Host `studio.riaznur.com` got Caddy's 308 to HTTPS) |
+| Through the host's published ports, 172.22.0.1:80/443 and the host's public IPv4 address:80/443 | connected (docker-proxy, then Caddy) |
+| Public hostname `studio.riaznur.com` (resolves to Cloudflare) | 401 from Caddy's login |
+| IPv6 | none: the dev box has no IPv6 address or route |
+
+### 20.3 The rule
+
+The rule lives in the dev box's own nftables tables, separate from the tables Docker and UFW own. It uses `nft` 1.0.9, and Docker's and UFW's tables are not modified.
+
+- `table bridge sf_devfw`, chain `dev_forward` (hook `forward`, bridge priority `filter`, policy accept). It sees frames switched between ports of the shared bridge, without needing `br_netfilter`.
+  - dev MAC to app MAC: drop, any protocol;
+  - dev IP to app IP: drop (backup by address);
+  - dev MAC to proxy MAC, TCP with SYN and not ACK: drop. This stops the dev box opening connections to Caddy, but Caddy's own connections to the dev terminal keep working, because the dev box only answers them with SYN+ACK;
+  - dev MAC to proxy MAC, UDP: drop (HTTP/3).
+- `table inet sf_devfw`, chain `dev_input` (hook `input`, priority `filter - 10`, policy accept):
+  - dev IP to any host address, TCP 80 and 443, new connections: reject with TCP reset;
+  - dev IP to UDP 443: drop.
+
+Scope: only packets whose source is the dev box are matched. Public users, Cloudflare, Caddy to app, Caddy to dev terminal, the app's own health loop on 127.0.0.1, other containers, SSH into the host and the dev box's outbound internet (Groq, Kaggle, Cloudflare API, Hugging Face, GitHub over SSH) are not touched.
+
+### 20.4 Persistence
+
+`sf-devfw-apply.sh` reads the current IP and MAC of the three containers with `docker inspect`. It checks their format, then swaps both tables in one `nft -f` transaction, so the old rules are replaced atomically. Three units run it:
+
+| Unit | Covers |
+|---|---|
+| `sf-devfw.service` (oneshot, enabled, after `docker.service`) | server reboot |
+| `sf-devfw-watch.service` (enabled, `Restart=always`) | runs it on every container start, die and network connect or disconnect from `docker events`, so a dev restart, a recreate, a deploy or a new address is covered within a second. If the event stream ends, as on a Docker restart, systemd restarts the watcher after 3 s, and the watcher applies again. |
+| `sf-devfw.timer` (enabled, `OnBootSec=30s`, every 1 min, `AccuracySec=1s`) | safety net if the tables are removed by hand or by another tool |
+
+Deploys can't remove it, because `ship.sh` only touches `/opt/projects/stickframe/{app,compose.yml}` and the containers. While the dev box is stopped, the apply step leaves the chains empty, so a stopped dev box leaves nothing to block. On start, the watcher adds the rules within about a second. That second is a small window before the rules return.
+
+### 20.5 Verification (after the rule)
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Dev to app, direct by IP and by name | timeout (dropped); spoofed `GET /api/health` timed out |
+| 2 | Dev to the host's published 80/443, by gateway and by public IPv4 | connection refused (reset) |
+| 3 | Dev to the proxy container directly (80, 443) | timeout (dropped) |
+| 3 | Dev to the public hostname through Cloudflare | **still answered, with 401 from Caddy's login.** Not firewall-blocked; see below |
+| 4 | Public users | from the host through Cloudflare: `studio.riaznur.com` 401 (login page, as before), `/term/` 401, `riaznur.com` 200 |
+| 5 | Caddy to app | `wget` from the Caddy container to `stickframe-web:8765/api/health`: 200 |
+| 6 | Production health | the app answers 200 on 127.0.0.1:8765. The live container was never restarted (start time `2026-12-15T09:04:47Z` unchanged). |
+| 7 | Dev terminal, storage, integrations | Caddy to `stickframe-dev:7681/term/`: 200. `/work` and `/src` writable. `/prod` still read-only, and `stickframe.db` is readable (84 tables). `git ls-remote` over SSH works. Groq, Kaggle, Cloudflare API, Hugging Face and GitHub can be reached. |
+| 8 | Persistence | dev restart: rules applied again, still blocked, terminal 200. Dev recreated as a deploy would do it: the watcher applied the rules again within a second, still blocked, `/prod` still `rw=false`. Event stream killed: watcher restarted (`NRestarts=1`). Both tables deleted by hand: the timer restored them at about 2 min 15 s, while the timer still ran every 2 minutes; it now runs every minute to the second. A Docker daemon restart and a server reboot were **not** tested, because both would restart the live app; those are covered by the enabled units. |
+
+Counters after the first probe run: dev to app 16 packets dropped; dev TCP opens to the proxy 13 dropped; dev to host 80/443 4 rejected; the by-address and UDP rules 0. Inspect with `nft list table bridge sf_devfw` and `nft list table inet sf_devfw`; applies are logged in `journalctl -u sf-devfw-watch -u sf-devfw`.
+
+**Remaining exposure, stated plainly:** the dev box can still reach `studio.riaznur.com` through Cloudflare like any internet user. Cloudflare's addresses also serve the Cloudflare API, which the dev box needs, so this path can't be blocked by IP. It stops at Caddy's `basic_auth`. The dev box doesn't hold that password: it isn't in `secrets-dev.env`, and only its hash sits in the Caddyfile, which isn't mounted in the dev box. So production can be changed from the dev box only by someone who has the studio login. Closing even that would need a change to the shared Caddy configuration, for example refusing `studio.riaznur.com` requests whose `CF-Connecting-IP` is this server's own address. That is not done.
+
+### 20.6 To undo
+
+```
+systemctl disable --now sf-devfw-watch.service sf-devfw.timer sf-devfw.service
+nft delete table bridge sf_devfw; nft delete table inet sf_devfw
+rm /etc/systemd/system/sf-devfw*.service /etc/systemd/system/sf-devfw.timer && systemctl daemon-reload
+```
 

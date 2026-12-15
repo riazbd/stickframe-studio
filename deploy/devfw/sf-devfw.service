@@ -1,0 +1,11 @@
+[Unit]
+Description=StickFrame dev box firewall: apply rules once
+After=docker.service network-online.target
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/projects/stickframe/devfw/sf-devfw-apply.sh
+
+[Install]
+WantedBy=multi-user.target

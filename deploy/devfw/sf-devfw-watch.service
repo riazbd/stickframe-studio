@@ -1,0 +1,12 @@
+[Unit]
+Description=StickFrame dev box firewall: re-apply on container and network events
+After=docker.service
+Wants=docker.service
+
+[Service]
+ExecStart=/opt/projects/stickframe/devfw/sf-devfw-watch.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
