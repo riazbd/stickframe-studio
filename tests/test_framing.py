@@ -38,3 +38,18 @@ def test_a_true_close_up_keeps_its_cut():
     before = dict(sc["shots"][0])
     B.feet_clear(sc, gy)
     assert sc["shots"][0] == before
+
+
+def test_judge_frames_skip_caption_fades():
+    from agency import judge
+    cues = [{"start": 0.0, "end": 2.0}, {"start": 2.2, "end": 4.0}]
+    assert judge.clear_of_fades([1.95, 2.25, 1.0, 2.1], cues) == [1.88, 2.32, 1.0, 2.1]
+
+
+def test_two_readings_are_averaged():
+    from agency import judge
+    a = judge._score({k: 8 for k in judge.KEYS} | {"places": 1, "problems": ["x"]}, "m1")
+    b = judge._score({k: 8 for k in judge.KEYS} | {"problems": ["y"]}, "m2")
+    assert a["verdict"] == "fail"
+    out = judge.combine([a, b])
+    assert out["places"] == 4.5 and out["model"] == "m1+m2" and out["problems"] == ["x", "y"]

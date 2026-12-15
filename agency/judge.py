@@ -21,7 +21,11 @@ from PIL import Image
 from backend.core import secrets
 from backend.rendering.encoder import ffmpeg
 
-MODELS = ["gemini-3.5-flash", "gemini-3.1-flash-lite", "gemma-4-31b-it"]  # Gemini API free tier, tried in order
+# Gemini API free tier, tried in order. 2026-12-15: gemini-3.5-flash and the newer flash models answer 429 on this
+# free key, so every video was judged by 3.1-flash-lite alone; 3.5-flash-lite is newer and free.
+MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it"]
+READINGS = 2   # independent readings by different models, averaged: one reading gave "places 1" to a bedroom that
+               # matched its narration (2026-12-15, 7.84 turned down on that one number)
 # OpenRouter models priced at exactly 0 that take images (checked against /models before each use: never paid)
 OPENROUTER_MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free", "meta/muse-ember-1.1:free"]
 PASS_SCORE = 6.5  # 10 = top 1% of Shorts. 5.0 let the vent video out (2026-12-12): the owner was ashamed of it
@@ -80,6 +84,37 @@ def sample_times(duration: float, scenes: list[dict] | None = None, n: int = N_F
     return sorted(max(0.05, min(duration - 0.05, t)) if duration else max(0.05, t) for t in times)[:n]
 
 
+FADE_KEEP = 0.12  # a caption fades in and out over 0.08 s: frames this near a cue's edge show it half see-through
+
+
+def clear_of_fades(times: list[float], cues: list[dict] | None) -> list[float]:
+    """2026-12-15: three of twelve frames caught a caption mid-fade, a faint plate the judge called low contrast;
+    a viewer sees it whole. A frame that falls in a fade moves just inside the caption."""
+    if not cues:
+        return times
+    out = []
+    for t in times:
+        for c in cues:
+            a, b = float(c.get("start", 0) or 0), float(c.get("end", 0) or 0)
+            if b - a < 2 * FADE_KEEP + 0.05 or not a <= t <= b:
+                continue
+            if t > b - FADE_KEEP:
+                t = b - FADE_KEEP
+            elif t < a + FADE_KEEP:
+                t = a + FADE_KEEP
+            break
+        out.append(round(t, 3))
+    return out
+
+
+def _cues_of(video: Path) -> list[dict] | None:
+    try:
+        d = json.loads((video.parent / "captions.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, list) else None
+    except (OSError, ValueError):
+        return None
+
+
 def _scenes_of(video: Path) -> list[dict] | None:
     try:
         return json.loads((video.parent / "timeline.json").read_text(encoding="utf-8")).get("scenes")
@@ -90,7 +125,7 @@ def _scenes_of(video: Path) -> list[dict] | None:
 def _frames(video: Path, duration: float) -> bytes:
     with tempfile.TemporaryDirectory() as td:
         tiles = []
-        for i, t in enumerate(sample_times(duration, _scenes_of(video))):
+        for i, t in enumerate(clear_of_fades(sample_times(duration, _scenes_of(video)), _cues_of(video))):
             out = Path(td) / f"f{i:02d}.jpg"
             subprocess.run([ffmpeg(), "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
                             "-vf", "scale=270:-2", "-y", str(out)], capture_output=True, timeout=60)
@@ -139,7 +174,7 @@ def _json(text: str) -> dict | None:
         return None
 
 
-def _gemini(img: bytes, prompt: str) -> tuple[dict | None, str]:
+def _gemini(img: bytes, prompt: str, skip: set[str] = frozenset()) -> tuple[dict | None, str]:
     key = secrets.get_secret("GEMINI_API_KEY")
     if not key:
         return None, "no GEMINI_API_KEY | "
@@ -148,6 +183,8 @@ def _gemini(img: bytes, prompt: str) -> tuple[dict | None, str]:
     client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=150_000, retry_options=types.HttpRetryOptions(attempts=1)))
     last = ""
     for model in MODELS:
+        if model in skip:
+            continue
         try:
             r = client.models.generate_content(
                 model=model, contents=[types.Part.from_bytes(data=img, mime_type="image/jpeg"), prompt],
@@ -170,7 +207,7 @@ def _free_openrouter_ids() -> set[str]:
             and str((m.get("pricing") or {}).get("completion")) == "0"}
 
 
-def _openrouter(img: bytes, prompt: str) -> tuple[dict | None, str]:
+def _openrouter(img: bytes, prompt: str, skip: set[str] = frozenset()) -> tuple[dict | None, str]:
     key = secrets.get_secret("OPENROUTER_API_KEY")
     if not key:
         return None, "no OPENROUTER_API_KEY | "
@@ -178,6 +215,8 @@ def _openrouter(img: bytes, prompt: str) -> tuple[dict | None, str]:
     url = "data:image/jpeg;base64," + base64.b64encode(img).decode()
     last = ""
     for model in OPENROUTER_MODELS:
+        if model in skip:
+            continue
         if model not in free:  # FREE_ONLY: skip anything that is not priced at zero right now
             last += f"{model}: not free/listed | "
             continue
@@ -213,10 +252,29 @@ def judge(video: Path, script_text: str, duration: float, keep_sheet: Path | Non
             pass
     kind, shape = ("long-form video", "horizontal YouTube video") if fmt == "long" else ("Shorts", "vertical Short")
     prompt = PROMPT.format(dur=duration or 40, script=script_text[:2500], kind=kind, shape=shape)
-    reasons = ""
-    for fn in (_gemini, _openrouter):
-        out, why = fn(img, prompt)
-        if out:
-            return out
-        reasons += why
-    return {"verdict": "unjudged", "reason": reasons[:600]}
+    reasons, got = "", []
+    for i in range(READINGS):
+        used = {g["model"] for g in got}
+        for fn in (_gemini, _openrouter):
+            out, why = fn(img, prompt, used)
+            if out:
+                got.append(out)
+                break
+            reasons += why
+        if len(got) < i + 1:
+            break  # no other model could read it
+    if not got:
+        return {"verdict": "unjudged", "reason": reasons[:600]}
+    return combine(got)
+
+
+def combine(readings: list[dict]) -> dict:
+    """The mean of each score across the readings, scored as one; problems and fixes from all of them."""
+    if len(readings) == 1:
+        return readings[0]
+    d = {k: sum(float(r[k]) for r in readings) / len(readings) for k in KEYS}
+    d["problems"] = [p for r in readings for p in r.get("problems") or []]
+    d["fixes"] = [p for r in readings for p in r.get("fixes") or []]
+    out = _score(d, "+".join(r["model"] for r in readings))
+    out["readings"] = [{k: r[k] for k in KEYS} | {"model": r["model"]} for r in readings]
+    return out
