@@ -292,3 +292,27 @@ def test_close_screen_wraps_long_text():
     f = g.font("nunito", 100, 800)
     lines = g._wrap("Project Ideas for Notes for Project Ideas Okay", f, 800)
     assert len(lines) >= 2 and all(f.getlength(x) <= 800 for x in lines)
+
+
+def test_painted_close_ups_must_show_what_the_words_name():
+    from backend.film.planner import detail_problems, repair_details
+    from backend.film.shots import Shot
+    text = {"b01": "A sigh escapes.", "b02": "The mug has gone cold.", "b03": "You stare at the word."}
+    lamp = "a desk lamp beside a closed notebook"
+    shots = [Shot(id="shot_01", beat_ids=["b01"], type="detail_insert", subject=lamp),        # pilot 4: fits nothing
+             Shot(id="shot_02", beat_ids=["b02"], type="detail_insert", subject="a cold mug of coffee"),
+             Shot(id="shot_03", beat_ids=["b03"], type="detail_insert", subject="the word written on a cold mug")]
+    probs = detail_problems(shots, text)
+    assert [i for i, _ in probs] == [0, 2]          # the sigh names no object; shot_03 repeats the mug
+    repair_details(shots, text)
+    assert shots[0].type == "kinetic_text" and shots[0].text == "A sigh escapes."
+    assert shots[1].type == "detail_insert"
+
+
+def test_full_screen_is_dark_at_night():
+    from backend.film import graphics as g
+    from backend.film.shots import DocOp, Shot
+    s = Shot(id="a", beat_ids=["b1"], type="screen_doc", ops=[DocOp("type", "Notes")])
+    img = g.draw_screen_doc(s, 2.0, 3.0, 540, 960, g.NIGHT, g.doc_track(s, 3.0, g.DocState()))
+    page = np.asarray(img.crop((100, 300, 440, 400)).convert("L"), dtype=float)
+    assert page.mean() < 90     # pilot 4: a white page flashed in a night film

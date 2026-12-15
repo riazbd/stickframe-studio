@@ -164,12 +164,14 @@ def doc_track(shot: Shot, d: float, start: DocState) -> DocTrack:
 def _screen_base(w: int, h: int, look: Look, dark: bool) -> tuple[Image.Image, tuple]:
     """The room, the laptop and its page with no text. Returns (image, page box)."""
     img = _gradient(w, h, look.bg_top, look.bg_bottom).copy()
+    night = look.bg_top[0] < 100
     sx0, sx1 = int(w * 0.06), int(w * 0.94)
     sy0 = int(h * 0.22)
     sy1 = sy0 + int((sx1 - sx0) * 0.66)
     if not dark:
         g = _glow(int(w * 1.4), int(h * 0.9), look.cool, 1.0, 1.0)
-        img.paste(Image.new("RGB", g.size, look.cool), (int(-w * 0.2), int(sy0 - h * 0.25)), g.getchannel("A").point(lambda a: a * 0.22))
+        k = 0.12 if night else 0.22
+        img.paste(Image.new("RGB", g.size, look.cool), (int(-w * 0.2), int(sy0 - h * 0.25)), g.getchannel("A").point(lambda a: a * k))
     dr = ImageDraw.Draw(img)
     # keyboard deck below the screen, lit from above
     ky0 = sy1 + int(h * 0.03)
@@ -202,19 +204,25 @@ def _screen_base(w: int, h: int, look: Look, dark: bool) -> tuple[Image.Image, t
                   lamp.getchannel("A").point(lambda a: a * 0.30))
         # pilot 2: the dark glass still read as an empty smudge, and the words say it "reflects your tired face": a soft,
         # featureless head-and-shoulders shape in the glass, lit from behind by the lamp (code-drawn, no face to get wrong)
+        # pilot 4: a lamp glow centred on the head made a ring that read as an eye; the lamp now sits off to one side,
+        # high, and the head and shoulders are a clear dark shape against the lit wall behind
         sil = Image.new("L", (w, h), 0)
         sd = ImageDraw.Draw(sil)
-        cx, sw = (sx0 + sx1) // 2 + int((sx1 - sx0) * 0.06), sx1 - sx0
-        hy = sy0 + int((sy1 - sy0) * 0.26)
-        sd.ellipse((cx - int(sw * 0.12), hy, cx + int(sw * 0.12), hy + int(sw * 0.30)), fill=255)
-        sd.ellipse((cx - int(sw * 0.40), hy + int(sw * 0.33), cx + int(sw * 0.40), sy1 + int(sw * 0.45)), fill=255)
+        sw, sh = sx1 - sx0, sy1 - sy0
+        cx = sx0 + int(sw * 0.44)
+        hy = sy0 + int(sh * 0.30)
+        hr = int(sw * 0.095)
+        sd.ellipse((cx - hr, hy, cx + hr, hy + int(hr * 2.5)), fill=255)                     # head
+        sd.rectangle((cx - int(hr * 0.45), hy + int(hr * 2.2), cx + int(hr * 0.45), hy + int(hr * 3.0)), fill=255)  # neck
+        sd.ellipse((cx - int(sw * 0.36), hy + int(hr * 2.8), cx + int(sw * 0.36), sy1 + int(sh * 0.9)), fill=255)  # shoulders
         clip = Image.new("L", (w, h), 0)
         ImageDraw.Draw(clip).rounded_rectangle((sx0, sy0, sx1, sy1), radius=14, fill=255)
-        # the lamp behind the viewer, then the viewer's dark shape in front of it
-        lamp2 = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(lamp2).ellipse((cx - int(sw * 0.30), hy - int(sw * 0.10), cx + int(sw * 0.30), hy + int(sw * 0.42)), fill=90)
-        img.paste(look.accent, (0, 0), ImageChops.multiply(lamp2.filter(ImageFilter.GaussianBlur(60)), clip))
-        img.paste((10, 11, 15), (0, 0), ImageChops.multiply(sil.filter(ImageFilter.GaussianBlur(12)).point(lambda a: a * 0.85), clip))
+        wall = Image.new("L", (w, h), 0)    # the lit wall behind the viewer, brightest by the lamp
+        ImageDraw.Draw(wall).rectangle((sx0, sy0, sx1, sy0 + int(sh * 0.75)), fill=26)
+        lx, ly, lr = sx0 + int(sw * 0.80), sy0 + int(sh * 0.22), int(sw * 0.20)
+        ImageDraw.Draw(wall).ellipse((lx - lr, ly - lr, lx + lr, ly + lr), fill=120)
+        img.paste(look.accent, (0, 0), ImageChops.multiply(wall.filter(ImageFilter.GaussianBlur(50)), clip))
+        img.paste((8, 9, 12), (0, 0), ImageChops.multiply(sil.filter(ImageFilter.GaussianBlur(5)).point(lambda a: a * 0.92), clip))
         band = Image.new("L", (w, h), 0)
         ImageDraw.Draw(band).rectangle((sx0 + int((sx1 - sx0) * 0.12), sy0 + 30, sx0 + int((sx1 - sx0) * 0.34), sy1 - 60), fill=34)
         img.paste(look.cool, (0, 0), band.filter(ImageFilter.GaussianBlur(26)))
@@ -222,17 +230,19 @@ def _screen_base(w: int, h: int, look: Look, dark: bool) -> tuple[Image.Image, t
         dr = ImageDraw.Draw(img)
         dr.rounded_rectangle((sx0 - 22, sy0 - 22, sx1 + 22, sy1 + 22), radius=34, outline=(58, 64, 80), width=3)
         return img, (sx0, sy0, sx1, sy1)
-    dr.rounded_rectangle((sx0, sy0, sx1, sy1), radius=14, fill=look.page)
+    # pilot 4: the full screen stayed white at night while the close screen was dark; both are dark mode at night now
+    dr.rounded_rectangle((sx0, sy0, sx1, sy1), radius=14, fill=(30, 33, 41) if night else look.page)
     # toolbar
-    dr.rectangle((sx0, sy0, sx1, sy0 + 70), fill=(228, 231, 236))
+    dr.rectangle((sx0, sy0, sx1, sy0 + 70), fill=(46, 50, 60) if night else (228, 231, 236))
     for i, c in enumerate([(236, 95, 88), (245, 190, 79), (98, 197, 84)]):
         dr.ellipse((sx0 + 26 + i * 36, sy0 + 24, sx0 + 48 + i * 36, sy0 + 46), fill=c)
     for i in range(4):
-        dr.rounded_rectangle((sx0 + 200 + i * 120, sy0 + 26, sx0 + 290 + i * 120, sy0 + 44), radius=6, fill=(205, 209, 216))
+        dr.rounded_rectangle((sx0 + 200 + i * 120, sy0 + 26, sx0 + 290 + i * 120, sy0 + 44), radius=6,
+                             fill=(66, 71, 84) if night else (205, 209, 216))
     # faint ruled lines for the empty page body
     for i in range(5):
         y = sy0 + 300 + i * 52
-        dr.line((sx0 + 70, y, sx1 - 70 - (i % 3) * 120, y), fill=(232, 234, 238), width=6)
+        dr.line((sx0 + 70, y, sx1 - 70 - (i % 3) * 120, y), fill=(40, 44, 54) if night else (232, 234, 238), width=6)
     return img, (sx0, sy0, sx1, sy1)
 
 
@@ -312,6 +322,7 @@ def draw_screen_doc(shot: Shot, u: float, d: float, W: int, H: int, look: Look, 
             img.paste(Image.new("RGB", g.size, look.cool), (cx - 120, cy - 120), g.getchannel("A").point(lambda a: a * 0.5))
             dr.rectangle((cx - 3, cy - 30, cx + 3, cy + 30), fill=(150, 175, 220))
     else:
+        ink = (226, 230, 238) if look.bg_top[0] < 100 else (28, 30, 36)
         text, sel = track.at(u)
         f = _fit_font(text or "M", "nunito", 76, sx1 - sx0 - 160, 800)
         tx, ty = sx0 + 70, sy0 + 140
@@ -319,13 +330,13 @@ def draw_screen_doc(shot: Shot, u: float, d: float, W: int, H: int, look: Look, 
             tw = f.getlength(text)
             if sel:
                 dr.rectangle((tx - 6, ty - 8, tx + tw + 6, ty + f.size + 14), fill=look.select)
-            dr.text((tx, ty), text, font=f, fill=(255, 255, 255) if sel else (28, 30, 36))
+            dr.text((tx, ty), text, font=f, fill=(255, 255, 255) if sel else ink)
             cx = tx + tw + 6
         else:
             cx = tx
         typing = any(abs(t - u) < 0.25 for t, _ in track.sounds)
         if on or typing:  # a cursor stays solid while keys are pressed, like a real editor
-            dr.rectangle((cx, ty - 4, cx + 6, ty + f.size + 12), fill=(28, 30, 36))
+            dr.rectangle((cx, ty - 4, cx + 6, ty + f.size + 12), fill=look.cool if ink[0] > 128 else ink)
     if lid > 0:
         # the screen goes dark from the top down as the lid tips forward; what is left is the dark glass (see dark above)
         drop = int((sy1 - sy0 + 44) * lid)

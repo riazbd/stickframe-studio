@@ -36,8 +36,10 @@ Rules:
 2. The picture must show what the words say at that moment. Prefer code shots ("screen_doc", "phone_notify", "clock",
    "kinetic_text", "compare") whenever the words are about a screen, a phone, a time or a number, because they are exact.
 3. Painted shots ("place_wide", "detail_insert", "pov", "metaphor") show places and objects only. Their "subject" names
-   things, never people: no person, face, eyes, hands, body, reflection of a person, "you" or "your". Describe objects,
-   light and the room instead (for "you rub your eyes" use "a desk lamp turned low beside a closed notebook").
+   things, never people: no person, face, eyes, hands, body, reflection of a person, "you" or "your". A "detail_insert",
+   "pov" or "metaphor" is only for words that name an object the painting can show (the mug, the window, the laptop).
+   Words about the viewer's body or feelings (a sigh, tired eyes, staring, waiting) get "kinetic_text" of those words,
+   a "compare", or the "place_wide" of the room; never an unrelated object.
 4. One place for the whole story ("place"), named with the objects the story uses so every painting shows the same
    room (e.g. "a small dark bedroom desk with an open laptop, a phone and a mug"), unless the words clearly move. A word inside a sentence never changes the
    place ("bridge of your nose" is not a bridge).
@@ -57,6 +59,7 @@ Rules:
 13. Painted "detail_insert" and "metaphor" subjects are simple solid everyday objects that a painter draws well and a
    viewer names at a glance: a mug, a desk lamp, a notebook, a pen, a sticky note, a phone lying face down, a window, the
    closed laptop seen from the side. Never a fan, vent, cable, small light, glow, sound, pattern or texture on its own.
+   No two painted shots show the same objects; each painting is a new thing to look at.
 
 Answer with JSON only:
 {{"place": "the story's place in a few words", "time_of_day": one of {times},
@@ -152,6 +155,58 @@ def spans(shots: list[Shot], beats: list[Beat]) -> list[float]:
     return [e - s for s, e in shot_bounds(beats, [x.beat_ids for x in shots], end)]
 
 
+_STOP = set("""a an the and or of to in on at for with from by into onto over under beside next near its it is are
+was were be this that these those your you my our their his her one two some any all very just still only low soft
+small little quiet dark open closed shut half light lit""".split())
+DETAIL = ("detail_insert", "pov", "metaphor")
+
+
+def _nouns(text: str) -> set[str]:
+    out = set()
+    for w in re.findall(r"[a-z]+", text.lower()):
+        if len(w) > 2 and w not in _STOP:
+            out.add(w[:-1] if w.endswith("s") and len(w) > 4 else w)
+    return out
+
+
+def detail_problems(shots: list[Shot], text: dict[str, str]) -> list[tuple[int, str]]:
+    """Pilot 4: three painted close-ups showed "a desk lamp beside a closed notebook" for a sigh, a fan's hum and a stare.
+    A close-up must show something the words name, and no two paintings may show the same things."""
+    out, seen = [], []
+    for i, s in enumerate(shots):
+        if s.kind != "paint":
+            continue
+        subj = _nouns(s.subject)
+        if s.type in DETAIL:
+            words = _nouns(" ".join(text.get(b, "") for b in s.beat_ids))
+            if not subj & words:
+                out.append((i, f"{s.id} is a painted {s.type} of '{s.subject}' but its words name none of it; use "
+                               f"kinetic_text of the words, a compare or the place_wide"))
+                continue
+        for j, prev in seen:
+            if len(subj & prev) >= 2 and shots[i].type != "place_wide":
+                out.append((i, f"{s.id} paints the same things as {shots[j].id}; show something else"))
+                break
+        seen.append((i, subj))
+    return out
+
+
+def repair_details(shots: list[Shot], text: dict[str, str]) -> list[str]:
+    """Last resort after the model's tries: a close-up that fits nothing becomes the spoken words on screen (exact by
+    construction), or the room's wide when kinetic text sits next to it."""
+    notes = []
+    for i, why in detail_problems(shots, text):
+        s = shots[i]
+        nb = [shots[k].type for k in (i - 1, i + 1) if 0 <= k < len(shots)]
+        words = " ".join(text.get(b, "") for b in s.beat_ids)
+        if "kinetic_text" not in nb and len(words.split()) <= 12:
+            s.type, s.text, s.subject, s.camera, s.effect = "kinetic_text", words, "", "still", "none"
+        else:
+            s.type, s.subject, s.camera = "place_wide", "the whole room, seen wide", "push_in"
+        notes.append(f"{s.id}: now {s.type} ({why})")
+    return notes
+
+
 def plan_problems(shots: list[Shot], beats: list[Beat]) -> list[str]:
     """What the plan gets wrong before anything is drawn (pilot 3: a weak free model gave half the shots to the screen,
     ran two shots past 7 seconds and opened on a near-empty screen)."""
@@ -168,6 +223,7 @@ def plan_problems(shots: list[Shot], beats: list[Beat]) -> list[str]:
         out.append(f"only {painted} painted shots; use at least four, so the room is seen")
     if shots and shots[0].type == "screen_doc" and not any(o.op == "type" for o in shots[0].ops):
         out.append("the film opens on an empty screen; open on the hook as kinetic_text or a painted shot")
+    out += [why for _, why in detail_problems(shots, {b.id: b.text for b in beats})]
     return out
 
 
@@ -246,6 +302,6 @@ def plan(title: str, beats: list[Beat], notes: dict[str, str], use_model: bool =
     place = clean_text(raw.get("place"), 110) or "a small home office"
     tod = str(raw.get("time_of_day", "night")).lower()
     tod = tod if tod in TIMES_OF_DAY else "night"
-    sn += split_long(shots, beats) + fix_doc_ops(shots, text)
+    sn += repair_details(shots, text) + split_long(shots, beats) + fix_doc_ops(shots, text)
     return {"place": re.sub(r"\b(your|my|his|her|their)\b", "a", place, flags=re.I), "time_of_day": tod,
             "shots": shots, "notes": sn, "planner": who, "raw": json.loads(json.dumps(raw))}
