@@ -134,7 +134,7 @@ def head_point(pose: Pose, local: tuple[float, float]):
 
 
 # ------------------------------------------------------------------ the room
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=2)    # a drawn room is ~30 MB at twice the size; the dev box gives a render 1.2 GB in all
 def _room(W: int, H: int, frame: str, head_xy: tuple, laptop: str, lamp: bool, phone: bool, bg_top: tuple, bg_bot: tuple,
           cool: tuple, accent: tuple) -> Image.Image:
     v = _View(W, H, frame, head_xy)
@@ -384,7 +384,7 @@ def _pose_at(st: FigureState, u: float) -> Pose:
     return p
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=4)    # consecutive frames share a state; more would only hold memory
 def _render(W: int, H: int, st_key: tuple, pose: Pose, u_key: float, look_key: tuple) -> Image.Image:
     name, frame, cue, t_cue = st_key
     bg_top, bg_bot, cool, accent = look_key
