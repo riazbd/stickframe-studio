@@ -23,6 +23,7 @@ POSTER_SHADOW = "#04090e"
 
 CAPTION_FILL = "#EFE8DA"
 CAPTION_OUTLINE = "#0E0D0C"
+CAPTION_PLATE = (14, 13, 12, 178)  # Ink at 70%: a plate behind the words, so they read on any painted room
 
 NIGHT = {
     "sky_top": "#16203a", "sky_bottom": "#2b3a5c", "far": "#25314d", "mid": "#33405f", "near": "#3b4763",

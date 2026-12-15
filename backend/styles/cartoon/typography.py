@@ -2,7 +2,7 @@
 and offset shadow, whole-block 1.035->1 settle over 0.2 s) and the portrait poster grammar
 (Nunito setup, Anton payoff). Captions: rounded bold warm-white with dark-gray outline, no box."""
 from ..base_style import CaptionStyle
-from .color_palette import CAPTION_FILL, CAPTION_OUTLINE, CORAL, CREAM, POSTER_CORAL, POSTER_CREAM
+from .color_palette import CAPTION_FILL, CAPTION_OUTLINE, CAPTION_PLATE, CORAL, CREAM, POSTER_CORAL, POSTER_CREAM
 
 HOOK = {"font": "nunito", "setup_color": CREAM, "payoff_color": CORAL, "settle_from": 1.035, "settle_s": 0.2}
 POSTER = {"setup_font": "nunito", "payoff_font": "anton", "setup_color": POSTER_CREAM, "payoff_color": POSTER_CORAL,
@@ -33,4 +33,5 @@ def caption_style(fmt: str, w: int, h: int) -> CaptionStyle:
     return CaptionStyle(font="nunito", weight=None, size=size, fill=CAPTION_FILL, outline=CAPTION_OUTLINE,
                         outline_w=(7 if portrait else 4) * k, shadow=(0, (5 if portrait else 3) * k),
                         shadow_color=(5, 6, 10, 190), shadow_blur=2 * k,
-                        y=h * (0.165 if portrait else 0.9), max_width=w * (0.86 if portrait else 0.78), highlight=CORAL)
+                        y=h * (0.165 if portrait else 0.9), max_width=w * (0.86 if portrait else 0.78), highlight=CORAL,
+                        box=True, box_rgba=CAPTION_PLATE)

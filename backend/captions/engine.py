@@ -306,14 +306,29 @@ def glyph_report(cues: list[Cue], font: str) -> list[str]:
     return sorted(missing)
 
 
+PLATE_PAD = (0.32, 0.12)   # the plate's margin around the words, as shares of the font size (across, down)
+PLATE_RADIUS = 0.28
+
+
 @lru_cache(maxsize=256)
 def _cue_image(text: str, font: str, weight: int | None, px: int, fill: str, outline: str | None, outline_px: int,
-               shadow: tuple[int, int] | None, shadow_rgba: tuple[int, int, int, int], max_w: int, blur: int) -> Image.Image:
+               shadow: tuple[int, int] | None, shadow_rgba: tuple[int, int, int, int], max_w: int, blur: int,
+               plate: tuple[int, int, int, int] | None = None) -> Image.Image:
     f = get_font(font, px, weight)
     lines = wrap_balanced(text, f, max_w, outline_px)[:3]
-    return render_text_block([(ln, f, rgb(fill) + (255,)) for ln in lines], align="center", stroke=outline_px,
-                             stroke_color=rgb(outline) if outline else (0, 0, 0), shadow=shadow, shadow_color=shadow_rgba,
-                             shadow_blur=blur, line_gap=max(2, px // 8))
+    im = render_text_block([(ln, f, rgb(fill) + (255,)) for ln in lines], align="center", stroke=outline_px,
+                           stroke_color=rgb(outline) if outline else (0, 0, 0), shadow=shadow, shadow_color=shadow_rgba,
+                           shadow_blur=blur, line_gap=max(2, px // 8))
+    if not plate:
+        return im
+    # 2026-12-15: cream words with a thin outline vanished on light painted rooms ("voice shaking like a leaf" over a
+    # window; "low-contrast, hard to read on mobile" on five Shorts). A plate behind them reads on any picture.
+    px_x, px_y = int(px * PLATE_PAD[0]), int(px * PLATE_PAD[1])
+    out = Image.new("RGBA", (im.width + 2 * px_x, im.height + 2 * px_y), (0, 0, 0, 0))
+    from PIL import ImageDraw
+    ImageDraw.Draw(out).rounded_rectangle((0, 0, out.width - 1, out.height - 1), radius=int(px * PLATE_RADIUS), fill=tuple(plate))
+    out.alpha_composite(im, (px_x, px_y))
+    return out
 
 
 class CaptionDrawer:
@@ -345,7 +360,8 @@ class CaptionDrawer:
         px = max(8, int(cs.size * s))
         sh = (int(round(cs.shadow[0] * s)), int(round(cs.shadow[1] * s))) if cs.shadow else None
         im = _cue_image(cue.text, cs.font, cs.weight, px, cs.fill, cs.outline, max(0, int(round(cs.outline_w * s))), sh,
-                        tuple(cs.shadow_color), int(cs.max_width * s), int(round(cs.shadow_blur * s)))
+                        tuple(cs.shadow_color), int(cs.max_width * s), int(round(cs.shadow_blur * s)),
+                        tuple(cs.box_rgba) if cs.box and cs.box_rgba else None)
         fade_in = min(1.0, (t - cue.start) / 0.08)
         fade_out = min(1.0, (cue.end - t) / 0.08)
         paste_scaled(img, im, img.width / 2, cs.y * s, 1.0, max(0.0, min(fade_in, fade_out)), 1.0)

@@ -26,6 +26,17 @@ import copy
 CODES = ("person_in_air", "person_cut_off", "off_the_seat", "thing_in_air", "wrong_place", "person_off_side",
          "feet_on_edge", "words_on_face", "face_covered", "two_in_one_hand", "too_big_to_hold")
 EDGE_BAND = (0.9, 1.06)   # soles on screen in this band (share of the height) read as hanging off the bottom
+# A long video's captions sit at 0.9 of the height on a plate that starts near 0.86 (2026-12-15): soles there are
+# hidden behind it, so in a long video the feet stay above the plate.
+LONG_EDGE = 0.82
+
+
+def _edge(fmt: str) -> float:
+    return EDGE_BAND[0] if fmt == "short" else LONG_EDGE
+
+
+def _feet_show(fmt: str) -> float:
+    return FEET_SHOW if fmt == "short" else LONG_EDGE - 0.02
 FACE_COVER = 0.25          # a held thing over this share of the face (eyes to chin) hides it
 HELD_SHRINK = 0.6
 HELD_MAX = 0.55            # a held thing longer than this share of its holder's height reads as a giant in a hand
@@ -108,7 +119,12 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
             if fs.camera and spec.get("pose") != "sit" and not _insert_at(scene, k * dur):
                 _cx, cy, z, _ox, oy = fs.camera
                 sy = ((c.y - cy + oy) * z + h / 2) / h
-                if z > 1.05 and EDGE_BAND[0] < sy < EDGE_BAND[1] and c.y <= h * 0.995:
+                actor = rt.chars.get(c.ref)
+                tall = actor.height(k * dur) if actor is not None else 0.0
+                hip = ((c.y - HIP_K * tall - cy + oy) * z + h / 2) / h
+                top = ((c.y - tall - cy + oy) * z + h / 2) / h
+                close_up = hip >= HIP_CUT and top <= CLOSE_HEAD
+                if z > 1.05 and sy > _edge(fmt) and not close_up and c.y <= h * 0.995:
                     add("feet_on_edge", c.ref, f"{c.ref}'s feet sit at {sy:.2f} of the screen's height, on its bottom edge",
                         shot=_shot_at(scene, k * dur))
             if k > 0.05 and c.ref not in leaving and fs.camera and not _mid_insert_at(scene, k * dur):
@@ -211,6 +227,12 @@ FIT_FOCUS = (0.30, 0.75)  # floor_fit.FOCUS_MIN, FOCUS_MAX
 FEET_SHOW = 0.86   # soles this low on screen when a shot shows them
 FEET_CUT = 1.08    # or this low: off screen, the cut well above them
 HEAD_ROOM = 0.06   # the top of the head stays this far below the top of the screen
+# 2026-12-15: cuts at the shins and the knees read as "floating" and "cut off" to the judge (eight Shorts in a row).
+# A shot cuts a person only above the hips, in a true close-up with the head high in the picture; otherwise it
+# shows them head to feet.
+HIP_K = 0.5        # the hips sit about half the figure's height above the soles
+HIP_CUT = 1.02     # a cut leaves the hips below the picture
+CLOSE_HEAD = 0.45  # and the top of the head at most this low on screen
 
 
 def _frame_feet(scene: dict, style, fmt: str, w: int, h: int) -> bool:
@@ -227,8 +249,8 @@ def _frame_feet(scene: dict, style, fmt: str, w: int, h: int) -> bool:
         if str(sh.get("label", "")) == "insert" or not isinstance(sh.get("focus_y"), (int, float)):
             continue
         a, b = _shot_span(scene, i, dur)
-        show_lo, head_hi, cut_hi, bound_lo, bound_hi = 0.0, 9.0, 9.0, 0.0, 1.0
-        on_edge, zmin, seen = False, 9.0, False
+        show_lo, head_hi, cut_hi, close_lo, bound_lo, bound_hi = 0.0, 9.0, 9.0, 0.0, 0.0, 1.0
+        on_edge, zmin, seen, tallest = False, 9.0, False, 0.0
         for j in range(9):
             t = a + (b - a) * (0.03 + 0.94 * j / 8)
             fs = rt.frame(t)
@@ -245,11 +267,17 @@ def _frame_feet(scene: dict, style, fmt: str, w: int, h: int) -> bool:
                 if actor is None:
                     continue
                 seen = True
-                feet, head = c.y / h, (c.y - actor.height(t)) / h
+                tall = actor.height(t)
+                feet, head = c.y / h, (c.y - tall) / h
+                tallest = max(tallest, tall / h)
                 sy = ((c.y - cy + oy) * z + h / 2) / h
-                on_edge = on_edge or (z > 1.05 and EDGE_BAND[0] < sy < EDGE_BAND[1])
-                show_lo = max(show_lo, feet - (FEET_SHOW - 0.5) / z)
-                cut_hi = min(cut_hi, feet - (FEET_CUT - 0.5) / z)
+                hip_s = ((c.y - HIP_K * tall - cy + oy) * z + h / 2) / h
+                top_s = ((c.y - tall - cy + oy) * z + h / 2) / h
+                on_edge = on_edge or (z > 1.05 and sy > _edge(fmt) and not (hip_s >= HIP_CUT and top_s <= CLOSE_HEAD))
+                show_lo = max(show_lo, feet - (_feet_show(fmt) - 0.5) / z)
+                # a cut keeps the hips below the picture and the head high in it (a true close-up)
+                cut_hi = min(cut_hi, feet - HIP_K * tall / h - (HIP_CUT - 0.5) / z)
+                close_lo = max(close_lo, head - (CLOSE_HEAD - 0.5) / z)
                 head_hi = min(head_hi, head + (0.5 - HEAD_ROOM) / z)
         if not seen or not on_edge:
             continue
@@ -257,11 +285,40 @@ def _frame_feet(scene: dict, style, fmt: str, w: int, h: int) -> bool:
         cur = float(sh["focus_y"]) + dy
         lo_b, hi_b = max(bound_lo, FIT_FOCUS[0]), min(bound_hi, FIT_FOCUS[1])
         pick = None
-        for lo, hi in ((max(show_lo, lo_b), min(head_hi, hi_b)), (lo_b, min(cut_hi, head_hi, hi_b))):
+        for lo, hi in ((max(show_lo, lo_b), min(head_hi, hi_b)), (max(close_lo, lo_b), min(cut_hi, head_hi, hi_b))):
             if lo <= hi:
                 pick = min(max(cur, lo), hi)
                 break
-        if pick is not None:
+        z0 = float(sh.get("zoom", 1.0) or 1.0)
+        fit_z = (_feet_show(fmt) - HEAD_ROOM) / tallest if tallest > 0 else 1.0
+        if pick is None and z0 > 1.0:
+            # too close to show them head to feet: the shot opens step by step, aimed with the feet in, as far as
+            # the measured check needs (2026-12-15)
+            for zz in sorted({round(max(1.0, min(z0, fit_z * 0.98)), 3), round(max(1.0, (z0 + 1.0) / 2), 3)}, reverse=True):
+                if zz >= z0:
+                    continue
+                trial = copy.deepcopy(scene)
+                ts = trial["shots"][i]
+                ts["zoom"] = zz
+                ts["focus_y"] = round(min(max(float(sh["focus_y"]), 0.5 / zz, FIT_FOCUS[0]), 1 - 0.5 / zz, FIT_FOCUS[1]), 3)
+                try:
+                    rt2 = _runtime(trial, style, fmt, w, h)
+                    mid = rt2.frame((a + b) / 2)
+                    feet = max((c.y / h for c in mid.characters if c.opacity >= 0.5 and c.grounded
+                                and (specs.get(c.ref) or {}).get("pose") not in ("lying", "sit")), default=None)
+                    if feet is not None:
+                        ts["focus_y"] = round(min(max(feet - (_feet_show(fmt) - 0.5) / zz, 0.5 / zz, FIT_FOCUS[0]),
+                                                  1 - 0.5 / zz, FIT_FOCUS[1]) - _fit_dy(trial, rt2, i), 3)
+                    left = check(trial, style, fmt, w, h)
+                except Exception:  # noqa: BLE001 - a trial that cannot be measured is not used
+                    continue
+                if not any(q["code"] == "feet_on_edge" and q.get("shot") == i for q in left):
+                    pick = "opened"
+                    sh["zoom"], sh["focus_y"] = ts["zoom"], ts["focus_y"]
+                    break
+        if pick == "opened":
+            pass
+        elif pick is not None:
             sh["focus_y"] = round(pick - dy, 3)
         else:
             sh["zoom"], sh["focus_y"] = 1.0, 0.5

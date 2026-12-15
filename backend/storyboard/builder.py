@@ -1854,6 +1854,13 @@ FIGURE_H_Y = 0.345          # a standing figure's height as a share of the Short
 FEET_SHOWN_MAX = 0.86       # soles at most this low on screen when they are in the shot
 FEET_CUT_MIN = 1.08         # or at least this low: off screen, with the cut well above them
 HEAD_TOP_MIN = 0.16         # the top of the head stays below the captions' band
+# 2026-12-15, eight Shorts turned down overnight with "floating" and "cut off": a cut was allowed anywhere below
+# the soles, so shots cut people at the shins and the knees, and a medium shot left a head on the bottom edge.
+# A cut now goes only above the hips, and only in a true close-up whose head sits in the top part of the picture;
+# every other shot of a person shows them head to feet, opening as far as that needs.
+HIP_K = 0.5                 # the hips sit about half the figure's height above the soles
+HIP_CUT_MIN = 1.02          # a cut leaves the hips at least this low: below the picture
+CLOSE_HEAD_MAX = 0.45       # in a close-up cut above the hips, the top of the head is at most this low on screen
 
 
 def feet_clear(scene: dict, ground_y: float) -> None:
@@ -1871,13 +1878,22 @@ def feet_clear(scene: dict, ground_y: float) -> None:
         f = float(sh.get("focus_y", 0.5))
         lo_f, hi_f = 0.5 / z, 1 - 0.5 / z          # the picture's edges limit where a shot can look
         g0, g1 = 0.5 + (gy - f) * z, 0.5 + (gy - f) * z * k
-        if g1 <= FEET_SHOWN_MAX or g0 >= FEET_CUT_MIN:
-            continue
+        hip0 = 0.5 + (gy - HIP_K * hy - f) * z
+        head1 = 0.5 + (gy - hy - f) * z * k
+        if g1 <= FEET_SHOWN_MAX and 0.5 + (gy - hy - f) * z >= HEAD_TOP_MIN:
+            continue  # head to feet, with floor under them
+        if g0 >= FEET_CUT_MIN and hip0 >= HIP_CUT_MIN and head1 <= CLOSE_HEAD_MAX:
+            continue  # a true close-up: cut above the hips, the face high in the picture
+        zz = z * k
+        if hy * zz > FEET_SHOWN_MAX - HEAD_TOP_MIN:  # too close to show all of them: the shot opens
+            zz = (FEET_SHOWN_MAX - HEAD_TOP_MIN) / hy
+            z = max(1.0, zz / k)
+            sh["zoom"] = round(z, 3)
+            lo_f, hi_f = 0.5 / z, 1 - 0.5 / z
+            if z <= 1.0 and str(sh.get("label", "")) in ("close", "medium"):
+                sh["label"] = "wide"
         shown = gy - (FEET_SHOWN_MAX - 0.5) / (z * k)
-        if 0.5 + (gy - hy - shown) * z >= HEAD_TOP_MIN and shown <= hi_f:
-            sh["focus_y"] = round(max(lo_f, shown), 3)
-        else:
-            sh["focus_y"] = round(min(hi_f, max(lo_f, gy - (FEET_CUT_MIN - 0.5) / z)), 3)
+        sh["focus_y"] = round(min(hi_f, max(lo_f, shown)), 3)
     clear_words_off_heads(scene, gy, hy)
 
 

@@ -52,6 +52,7 @@ class CaptionStyle:
     highlight: str | None
     box: bool = False
     shadow_blur: float = 0.0
+    box_rgba: tuple[int, int, int, int] | None = None   # a plate behind the words, when box is True
 
 
 @dataclass

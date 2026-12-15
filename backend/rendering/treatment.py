@@ -47,9 +47,10 @@ TENSE_GRADES = ("moody", "cool_dawn", "faded_noir", "teal_orange")
 # they differ in typeface, colour and size, so the words feel part of each film, not a preset.
 CAPTIONS: dict[str, dict] = {
     "rounded": {},                                                       # the engine's own: Nunito, cream
-    # brand bible colours only: Paper letters, Ink or Cobalt outline (Riot red is kept for attention)
+    # brand bible colours only: Paper letters, Ink outline, on an Ink or Cobalt plate (Riot red is kept for attention)
     "poster":  {"font": "anton", "weight": None, "size_k": 1.08, "fill": "#EFE8DA", "outline": "#0E0D0C"},
-    "cobalt":  {"font": "nunito", "size_k": 1.0, "fill": "#EFE8DA", "outline": "#2340FF"},
+    # Paper on a Cobalt plate, Ink outline (2026-12-15: a cobalt outline alone was lost on light rooms)
+    "cobalt":  {"font": "nunito", "size_k": 1.0, "fill": "#EFE8DA", "outline": "#0E0D0C", "plate": (35, 64, 255, 210)},
 }
 # How the camera is held: steady on a tripod, or a hand-held operator's slight living drift.
 CAMERAS = ("steady", "handheld")
@@ -159,7 +160,8 @@ def caption_style(cs, caption_id: str | None, fmt: str, w: int, h: int):
     if not c:
         return cs
     return replace(cs, font=c.get("font", cs.font), weight=c.get("weight", cs.weight), size=cs.size * c.get("size_k", 1.0),
-                   fill=c.get("fill", cs.fill), outline=c.get("outline", cs.outline))
+                   fill=c.get("fill", cs.fill), outline=c.get("outline", cs.outline),
+                   box=True if c.get("plate") else cs.box, box_rgba=tuple(c["plate"]) if c.get("plate") else cs.box_rgba)
 
 
 def camera_offset(camera_id: str | None, t: float, seed: str = "") -> tuple[float, float]:
