@@ -19,7 +19,9 @@ import io
 import json
 import os
 import random
+import shutil
 import subprocess
+import tempfile
 import sys
 import time
 import wave
@@ -144,10 +146,24 @@ def legacy_reference(x24: np.ndarray) -> bytes | None:
 
 
 # ------------------------------------------------------------------------------------------------ 2. Kaggle
+def flac_samples(data: bytes) -> int:
+    """Total samples recorded in a FLAC file's STREAMINFO (0 = unknown)."""
+    if data[:4] != b"fLaC" or len(data) < 42:
+        return 0
+    return int.from_bytes(data[8 + 10:8 + 18], "big") & ((1 << 36) - 1)
+
+
 def flac(p: Path) -> bytes:
-    """Lossless copy at the file's own rate (Kaggle takes a job of under 1 MB, so references go as FLAC)."""
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-c:a", "flac", "-f", "flac", "-"], capture_output=True, check=True)
-    return r.stdout
+    """Lossless copy at the file's own rate (Kaggle takes a job of under 1 MB, so references go as FLAC).
+    Written to a real file, not a pipe: ffmpeg can only fill in the sample count when it can seek back, and
+    librosa on Kaggle tried to allocate an endless array for a FLAC whose length was unknown (run of 21:22)."""
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "ref.flac"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(p), "-c:a", "flac", str(out)], capture_output=True, check=True)
+        data = out.read_bytes()
+    if flac_samples(data) <= 0:
+        raise RuntimeError(f"FLAC copy of {p.name} has no sample count")
+    return data
 
 
 def opus_for_embedding(p: Path, seconds: float = 12.0) -> bytes:
@@ -200,6 +216,7 @@ def step_push(out: Path) -> None:
             log("a bench run is already", st, "- not pushing another")
             return
         kp._push(src, c, SLUG)
+    shutil.rmtree(out / "kaggle", ignore_errors=True)          # never read an earlier run's output as this one's
     (out / "pushed_at.txt").write_text(str(time.time()))
     log("pushed", SLUG)
 
@@ -215,7 +232,8 @@ def step_collect(out: Path, wait_s: float = 60 * 60) -> bool:
     with httpx.Client() as c:
         while True:
             st = kp._status(c, SLUG)
-            if st in kp.ENDED:
+            pushed = float((out / "pushed_at.txt").read_text()) if (out / "pushed_at.txt").exists() else 0.0
+            if st in kp.ENDED and time.time() - pushed > 180:   # the first minutes can still show the last run's end
                 break
             if time.time() - t0 > wait_s:
                 log("still", st, "after", int(time.time() - t0), "s")
@@ -369,6 +387,7 @@ def step_analyze(out: Path) -> None:
 def step_blind(out: Path) -> None:
     an = json.loads((out / "analysis.json").read_text())
     bd = out / "blind"
+    shutil.rmtree(bd, ignore_errors=True)
     bd.mkdir(exist_ok=True)
     key_seed = int.from_bytes(os.urandom(8), "big")
     rng = random.Random(key_seed)
