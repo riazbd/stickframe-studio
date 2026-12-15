@@ -227,3 +227,16 @@ def test_a_shot_frames_two_people_far_apart_and_an_insert_may_leave_them_out():
     fixed, made, left = repair(sc, st, "long", 1920, 1080)
     assert "person_off_side" not in {i["code"] for i in left}
     assert fixed["shots"][1]["focus_x"] == 0.7      # the insert still shows its thing
+
+
+def test_a_film_of_side_on_ends_turns_its_lead_to_the_camera():
+    """Cursor Blink War 2026-12-15: "the same side profile across almost every frame"."""
+    from backend.rendering.frame_check import _look, _runtime, vary_film, SIDE_RUN
+    st = get_style("CARTOON")
+    film = [dict(_scene([_sitter(pose="stand", x=0.5, facing="right")], []), scene_id=f"s{i}", duration=3.5) for i in range(6)]
+    out, report = vary_film(film, st, "short", W, H)
+    faces = [abs(_look(_runtime(sc, st, "short", W, H), sc, W)["facing"]) for sc in out]
+    run = 0
+    for f in faces:
+        run = run + 1 if f > 0.5 else 0
+        assert run <= SIDE_RUN, faces

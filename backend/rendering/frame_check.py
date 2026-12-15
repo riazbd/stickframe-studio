@@ -680,7 +680,7 @@ def _look(rt, scene: dict, w: int) -> dict | None:
         return None
     lead = max(people, key=lambda c: c.scale)
     return {"template": (scene.get("background") or {}).get("template"), "ref": lead.ref, "pose": dict(lead.pose),
-            "x": lead.x / w, "zoom": float(fs.camera[2]) * lead.scale}
+            "x": lead.x / w, "zoom": float(fs.camera[2]) * lead.scale, "facing": float(lead.facing)}
 
 
 def pose_gap(a: dict | None, b: dict | None) -> float:
@@ -751,5 +751,30 @@ def vary_film(scenes: list[dict], style, fmt: str, w: int, h: int) -> tuple[list
                         break
                 else:
                     report.append({"scene_id": sc.get("scene_id"), "like": out[twin].get("scene_id"), "gesture": None})
+        # 2026-12-15, "Cursor Blink War": "the exact same pose and side profile across almost every frame". After
+        # SIDE_RUN side-on end pictures in a row, the lead turns to the camera before the cut (the 7.84 Short that
+        # faced the camera often scored people 8).
+        side = [o for o in looks[-SIDE_RUN:] if o is not None]
+        if lk is not None and abs(lk.get("facing", 1.0)) > 0.5 and len(side) == SIDE_RUN \
+                and all(abs(o.get("facing", 1.0)) > 0.5 for o in side):
+            spec = next((c for c in out[i].get("characters") or [] if c.get("ref") == lk["ref"]), None)
+            dur = float(out[i].get("duration", 0) or 0)
+            if spec is not None and dur >= 1.2 and not spec.get("in_vehicle") and spec.get("pose") != "lying":
+                trial = copy.deepcopy(out[i])
+                t = max(0.0, dur - min(SETTLE, dur / 3))
+                trial.setdefault("animation_events", []).append(
+                    {"id": f"face_{i}", "action": "turn", "target": lk["ref"], "start": round(max(0.0, t - 0.8), 2),
+                     "duration": 0.5, "params": {"facing": "front"}, "intent": "auto: turn to the camera"})
+                try:
+                    new = _look(_runtime(trial, style, fmt, w, h), trial, w)
+                    left = check(trial, style, fmt, w, h)
+                except Exception:  # noqa: BLE001
+                    new, left = None, [{"code": "unchecked"}]
+                if new is not None and abs(new.get("facing", 1.0)) < 0.35 and not left:
+                    out[i], lk = trial, new
+                    report.append({"scene_id": out[i].get("scene_id"), "like": None, "gesture": "turn_to_camera"})
         looks.append(lk)
     return out, report
+
+
+SIDE_RUN = 1   # side-on end pictures in a row before the lead turns to the camera
