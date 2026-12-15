@@ -105,7 +105,9 @@ JOB = json.loads(zlib.decompress(base64.b64decode("__JOB__")))
 out = {}
 try:
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", JOB["ecapa"][2]], check=True, capture_output=True)
-    import numpy as np, soundfile as sf, torch
+    import numpy as np, soundfile as sf, torch, torchaudio
+    if not hasattr(torchaudio, "list_audio_backends"):   # removed in torchaudio 2.9; speechbrain 1.0.3 still asks
+        torchaudio.list_audio_backends = lambda: ["soundfile"]
     from huggingface_hub import snapshot_download
     from speechbrain.inference.speaker import EncoderClassifier
     snapshot_download(JOB["ecapa"][0], revision=JOB["ecapa"][1], local_dir="/tmp/ecapa_src")
@@ -362,8 +364,9 @@ def step_speaker(out: Path, wait_s: float = 40 * 60) -> bool:
 
     from backend.painting import kaggle_painter as kp
     kd = out / "kaggle_speaker"
-    if (kd / "result.json").exists():
+    if (kd / "result.json").exists() and json.loads((kd / "result.json").read_text()).get("speaker"):
         return True
+    shutil.rmtree(kd, ignore_errors=True)
     audio = {"O_ref": opus_copy(out / "orpheus" / "ref.wav")}
     for p in sorted((out / "clips").glob("*.wav")):
         script, config = p.stem.split("_", 1)
