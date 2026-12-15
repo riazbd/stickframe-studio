@@ -340,3 +340,19 @@ def test_figure_cuts_to_its_second_pose_on_the_spoken_word():
     assert figure.state_at(f, 1.0, words).pose == "sigh"
     st = figure.state_at(f, 1.5, words)
     assert st.pose == "rub_nose" and st.frame == "close"    # a cut, with a new framing
+
+
+def test_vision_stops_asking_once_it_has_enough_answers(monkeypatch):
+    from PIL import Image
+    from backend.film import vision
+    from backend.painting import picture_check as pc
+    calls = []
+    monkeypatch.setattr(vision, "_FAILS", {})
+    monkeypatch.setattr(vision, "_gemini", lambda m, i, p: calls.append(m) or ('{"ok": true}' if m == vision.GEMINI_MODELS[0] else None))
+    monkeypatch.setattr(pc, "_groq_ask", lambda i, p, t: calls.append("groq") or '{"ok": true}')
+    monkeypatch.setattr(pc, "_ask", lambda *a: calls.append("openrouter") or None)
+    img = Image.new("RGB", (8, 8))
+    for _ in range(3):
+        assert len(vision.ask(img, "q", ["ok"])) == 2
+    assert "openrouter" not in calls                      # never asked: two answers were already in
+    assert calls.count(vision.GEMINI_MODELS[1]) == 2      # a model that failed twice running is skipped after that

@@ -72,17 +72,33 @@ def _gemini(model: str, img: Image.Image, prompt: str) -> str | None:
         return None
 
 
-def _others(img: Image.Image, prompt: str) -> list[tuple[str, str]]:
+# A model that failed twice running (quota spent, or a free endpoint that only times out) is skipped for the rest of
+# the run: on pilot 6 the free OpenRouter vision model timed out after 90 s on every frame, which made one QC pass
+# take over an hour while it was never needed for the second answer.
+_FAILS: dict[str, int] = {}
+
+
+def _alive(model: str) -> bool:
+    return _FAILS.get(model, 0) < 2
+
+
+def _note(model: str, ok: bool) -> None:
+    _FAILS[model] = 0 if ok else _FAILS.get(model, 0) + 1
+
+
+def _others(img: Image.Image, prompt: str):
+    """Answers from the non-Gemini free models, one at a time, so the caller can stop as soon as it has enough."""
     from ..painting import picture_check as pc
-    out = []
     for pid, model in (("groq", pc.GROQ_VISION), ("openrouter", pc.OPENROUTER_VISION)):
+        if not _alive(model):
+            continue
         try:
             t = pc._ask(pid, model, img, prompt, 900, 90) if pid == "openrouter" else pc._groq_ask(img, prompt, 300)
         except Exception:  # noqa: BLE001
             t = None
+        _note(model, bool(t))
         if t:
-            out.append((model, t))
-    return out
+            yield model, t
 
 
 def ask(img: Image.Image, prompt: str, keys: list[str], want: int = 2) -> list[dict]:
@@ -91,7 +107,11 @@ def ask(img: Image.Image, prompt: str, keys: list[str], want: int = 2) -> list[d
     for model in GEMINI_MODELS:
         if len(answers) >= want:
             break
-        d = _parse(_gemini(model, img, prompt) or "", keys)
+        if not _alive(model):
+            continue
+        text = _gemini(model, img, prompt)
+        _note(model, text is not None)
+        d = _parse(text or "", keys)
         if d:
             answers.append({"model": model, **d})
     if len(answers) < want:
