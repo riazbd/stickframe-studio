@@ -428,3 +428,6 @@ def _ai_storyboard(ctx, params):
     sb = workflow.save_storyboard(pid, res["storyboard"], res["source"], finish_rules=True, opening=opening)
     return {"storyboard_id": sb["id"], "revision": sb["revision"], "source": res["source"], "sanitized": res.get("sanitized", []),
             "validation_ok": (sb.get("validation") or {}).get("ok")}
+
+
+from ..film import job as _film_job  # noqa: E402,F401 - registers render_film

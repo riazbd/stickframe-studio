@@ -48,6 +48,12 @@ DEFAULT_SETTINGS: dict = {
     # Scene painter (backend/painting). Modal is paid from the owner's free monthly credit and capped below it.
     "painter": {"enabled": True, "order": ["kaggle", "cloudflare", "modal"], "modal_cap_usd_month": 12.0,
                 "workspace_ceiling_usd": 28.0, "cloudflare_images_per_day": 36, "rev": 2},
+    # Video engine (2026-12-15 redesign, docs/VIDEO_PRODUCTION_STRATEGY_REDESIGN.md): "film" = backend/film (illustrated
+    # and code-drawn shots cut to the narration); "puppet" = the retired stick-figure renderer, kept only as evidence.
+    # Neither switch can be changed through the API: the agency must not flip them.
+    "video_engine": "film",
+    # False until the owner has reviewed and approved a pilot; while False every film is flagged not_for_publishing.
+    "film_publishing_approved": False,
 }
 
 

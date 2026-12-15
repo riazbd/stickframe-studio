@@ -460,11 +460,22 @@ class Factory:
         return isinstance(jobs, list) and any(isinstance(j, dict) and j.get("kind") == "paint_scenes"
                                               and str(j.get("created_at") or "") >= since for j in jobs)
 
+    def _engine(self) -> str:
+        try:
+            return str((self.get("/settings").get("settings") or {}).get("video_engine") or "film")
+        except FactoryError:
+            return "film"
+
     def _make(self, pid: str, fmt: str, log, sc: dict, idea: dict, storyboard: bool = True, paint: bool = True) -> dict:
-        if storyboard:
+        # 2026-12-15: the film engine (backend/film) plans its own shots from the narration, so the puppet storyboard
+        # and its scene paintings are not made for it (audit: docs/VIDEO_SYSTEM_FORENSIC_AUDIT.md)
+        film = self._engine() == "film"
+        if film:
+            log("video engine: film (shots planned from the narration)")
+        if storyboard and not film:
             self._storyboard(pid, fmt, log)
 
-        if paint:
+        if paint and not film:
             self._paint(pid, log, fmt)
 
         nj = self.wait(self.post(f"/projects/{pid}/segments/generate-all", {}), "narration", 7200 + 5400 if fmt == "long" else 3600 + 5400)  # + Chatterbox's wait for a Kaggle GPU
@@ -479,6 +490,8 @@ class Factory:
 
         j = self.wait(self.post(f"/projects/{pid}/render", {"mode": "final"}), "render", 10800 if fmt == "long" else 3600)
         r = j["result"]
+        if film:
+            log(f"film: {r.get('duration', 0):.1f}s, checks {'passed' if r.get('qc_passed') else 'failed'}; contact sheet {r.get('contact_sheet')}")
         fc = r.get("frame_check") or {}
         if fc:
             codes = sorted({i["code"] for sc_ in fc.get("scenes") or [] for i in sc_.get("left") or []})
@@ -497,7 +510,7 @@ class Factory:
         except (OSError, ValueError):
             placed = set()
         missing = [s["id"] for s in (sc["doc"].get("segments") or []) if s.get("id") not in placed]
-        if missing:
+        if missing and not film:  # the film's own checks prove every beat has a shot
             raise FactoryError(f"storyboard dropped narration {missing}")
         thumb = None
         try:

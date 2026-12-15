@@ -97,6 +97,8 @@ def test_final_render_requires_audio(client):
 @pytest.mark.slow
 @pytest.mark.parametrize("style", ["B1", "B4"])
 def test_final_render_and_ffprobe(client, style):
+    from backend.database.repo import set_setting
+    set_setting("video_engine", "puppet")   # this test covers the retired puppet renderer, kept as evidence
     c = client
     pid, _ = make_project(c, style, {"B1": "ice", "B4": "sky"}[style])
     j = wait(c, ok(c.post(f"/api/projects/{pid}/render", json={"mode": "final"}, headers=H))["id"])

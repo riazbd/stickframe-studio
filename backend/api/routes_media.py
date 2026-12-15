@@ -41,16 +41,20 @@ class RenderIn(BaseModel):
 @router.post("/projects/{pid}/render")
 def render(pid: str, body: RenderIn):
     projects.require(pid)
-    if body.mode not in ("preview", "opening", "final", "scene"):
-        raise ValueError("mode must be preview, opening, final or scene")
+    if body.mode not in ("preview", "opening", "final", "scene", "film"):
+        raise ValueError("mode must be preview, opening, final, scene or film")
     if body.mode == "scene" and not body.scene_id:
         raise ValueError("scene_id is required for a scene preview")
-    if body.mode == "final":
+    if body.mode in ("final", "film"):
         segs = workflow.list_segments(pid)
         missing = [s["segment_key"] for s in segs if not s["path"] or s["status"] == "stale"]
         if missing:
             raise ValueError(f"Final render needs narration for every segment. Missing: {missing[:8]}")
     params = {"scene_id": body.scene_id} if body.scene_id else {}
+    if body.mode == "final":
+        from ..film.job import engine
+        if engine() == "film":   # the retired puppet renderer makes a final only when the owner switches back to it
+            return queue.submit("render_film", pid, {}, priority=max(1, min(1000, body.priority)))
     return queue.submit(f"render_{body.mode}", pid, params, priority=max(1, min(1000, body.priority)))
 
 

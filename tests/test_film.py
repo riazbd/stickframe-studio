@@ -182,3 +182,42 @@ def test_small_film_renders_and_passes_hard_checks(tmp_path):
     res = qc.hard(tl, Path(rr["path"]), fr, rr["audio"], rr["video"]["caption_box"])
     enc = next(r for r in res if r["check"].startswith("encoding"))
     assert enc["ok"], enc
+
+
+# ------------------------------------------------------------------ switches
+def test_engine_defaults_to_film_and_publishing_stays_held():
+    from backend.config.settings import DEFAULT_SETTINGS
+    from backend.film import job
+    assert DEFAULT_SETTINGS["video_engine"] == "film" and DEFAULT_SETTINGS["film_publishing_approved"] is False
+    assert job.engine() == "film" and job.publishing_approved() is False
+
+
+def test_switches_cannot_be_changed_through_the_api():
+    from backend.api.routes_system import SETTING_KEYS
+    assert "video_engine" not in SETTING_KEYS and "film_publishing_approved" not in SETTING_KEYS
+
+
+def test_final_render_goes_to_the_film_engine(monkeypatch):
+    from backend.api import routes_media
+    from backend.jobs import handlers  # noqa: F401 - registers job kinds
+    from backend.jobs import queue
+    seen = {}
+    monkeypatch.setattr(routes_media.projects, "require", lambda pid: None)
+    monkeypatch.setattr(routes_media.workflow, "list_segments", lambda pid: [{"segment_key": "s1", "path": "x", "status": "ok"}])
+    monkeypatch.setattr(queue, "submit", lambda kind, pid, params, priority=100: seen.update(kind=kind) or {"id": "j"})
+    routes_media.render("prj_x", routes_media.RenderIn(mode="final"))
+    assert seen["kind"] == "render_film"
+    assert "render_film" in queue.HANDLERS
+
+
+def test_factory_skips_the_puppet_storyboard_for_the_film_engine(monkeypatch):
+    from agency import factory as F
+    calls = []
+    f = F.Factory.__new__(F.Factory)
+    monkeypatch.setattr(f, "get", lambda path: {"settings": {"video_engine": "film"}} if path == "/settings" else calls.append(path) or [], raising=False)
+    monkeypatch.setattr(f, "_storyboard", lambda *a: calls.append("storyboard"), raising=False)
+    monkeypatch.setattr(f, "_paint", lambda *a: calls.append("paint"), raising=False)
+    monkeypatch.setattr(f, "post", lambda path, body=None: (_ for _ in ()).throw(F.FactoryError("stop here")), raising=False)
+    with pytest.raises(F.FactoryError):
+        f._make("prj_x", "short", lambda m: None, {"doc": {}}, {})
+    assert "storyboard" not in calls and "paint" not in calls
