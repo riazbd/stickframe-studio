@@ -1,0 +1,377 @@
+# Development checkpoint: film engine, pilot cut 8
+
+Written 2026-12-15 (about 19:00 UTC) from the repository, the dev container and read-only reads of the production
+database. Every statement below was checked against code or a measured result at that time. Where something is
+only planned, the text says so.
+
+The owner accepted **cut 8** as the current experimental pilot baseline on 2026-12-15. No cut 9 is planned yet.
+
+---
+
+## 1. Branch and commit
+
+| Item | Value |
+| --- | --- |
+| Active branch | `redesign/illustrated-film` |
+| Latest commit before this document | `71524c9` "Film figure: medium framing keeps the whole back in shot beside the laptop" |
+| Cut 8 code | `3a3e9c8` plus `71524c9` |
+| Branch point from `main` | `54cdfdc` |
+| Commits ahead of `main` | 14 (this document makes 15) |
+| Commits behind `main` | 0 |
+| `main` | unchanged at `54cdfdc`; it runs in production |
+
+The dev container's clone (`/src` in `stickframe-dev`) is on the same branch and commit.
+
+## 2. Working tree
+
+- **Local clone:** clean before this document; nothing uncommitted.
+- **Dev container `/src`:** clean (`git status --porcelain` empty).
+- **Scratch files on the dev container:** these are deliberately outside git.
+  - `/work/pilot/`: pilot runs, plans and narration copies.
+  - `/work/enc.sh`, `/work/rep.py`, `/work/mk8.py`, `/work/mk8b.py`: helper scripts.
+  - `/work/enc_cut*.bin|kw`: encrypted review copies.
+
+## 3. Completed redesign work
+
+| Commit | What it did |
+| --- | --- |
+| `f0e17f5` | Forensic audit of the old puppet renderer and the redesign proposal. Docs only: `docs/VIDEO_SYSTEM_FORENSIC_AUDIT.md`, `docs/VIDEO_PRODUCTION_STRATEGY_REDESIGN.md`, `docs/VIDEO_QUALITY_STANDARD.md`. |
+| `c83be02` | Film engine (`backend/film`): beats from narration, a shot menu, a planner, painted and code-drawn shots, an editor and checks. |
+| `d2f999b` | The engine joins the studio and the agency behind two switches: `video_engine` and `film_publishing_approved`. |
+| `92415dc`, `2409660`, `6d1ea2e`, `cf081fb` | Fixes found in pilot cuts 1 to 4, and `docs/FILM_ENGINE.md`. |
+| `c5df0d3`, `9777f00` | First code-drawn character (`figure.py`, 7 poses) and a smaller frame cache. |
+| `86174e3` | Vision QC stops asking once two answers are in, and skips a model after two failures in a row. |
+| `ba6f8da`, `6e4f31f` | Render memory: x264 `veryfast`, CRF 18, 2 threads, figure cache of 2. Made after cut 7 was killed for memory on the dev box. |
+| `3a3e9c8` | Cut 8 changes: the redrawn curved character; the phone shown on the drawn desk seen from above; "medium" and "wide" figure framings; "Okay" on the laptop in the stare pose; new tests. |
+| `71524c9` | The medium framing keeps the character's whole back in frame. |
+
+## 4. Video-generation architecture (as implemented)
+
+There are two renderers in the repository.
+
+### The film engine (`backend/film`, this branch only)
+
+It is selected by the setting `video_engine = "film"`, which is the code default in `backend/config/settings.py`.
+
+1. `film/job.py`: the studio job `render_film` reads the project's narration segments and the script's picture notes.
+2. `film/pipeline.py`, `make_film()`:
+   1. **Beats** (`beats.py`): narration clips are placed and word timings read. Beats are 1.2 to 4 s long, and each cut lands just before its first word.
+   2. **Plan** (`planner.py`): a free text model (through `content.engine._ask_json`) picks one shot per beat from `shots.MENU`. It gets up to 3 tries, each told what the last plan broke. With no model, a rule planner is used.
+      - The plan is sanitized by `shots.sanitize`.
+      - `fixed_plan` lets a hand-written plan replace the model. **All pilot cuts 6 to 8 used hand-written plans.**
+   3. **Pictures** (`paint.py`): painted shots go through the free painter chain (section 7). Code shots are drawn per frame.
+   4. **Edit** (`editor.py`): camera moves, captions from word timings, the sound plan, and a mix to -14 LUFS. Encoding is 1080×1920 at 30 fps, H.264 yuv420p, AAC 48 kHz.
+   5. **Checks** (`qc.py`): hard, temporal and semantic (section 12). The outputs are a `report.json` and a `contact_sheet.jpg`.
+3. **Publishing gate:** while `film_publishing_approved` is False (the code default), every film is flagged `not_for_publishing`. The agency (`agency/factory.py`) refuses such a render. Neither switch is in the API's editable settings.
+
+### The old puppet renderer
+
+The old renderer is `backend/rendering`, `backend/animation`, `backend/storyboard` and `backend/styles`. It is still the renderer on `main` and in production.
+
+- On this branch it runs only if `video_engine` is set to `"puppet"`.
+- It is kept as evidence, per the audit, and has not been removed.
+
+## 5. Storyboard, visual direction and rendering
+
+- **Shot menu** (`shots.MENU`):
+
+  | Kind | Shot types | Notes |
+  | --- | --- | --- |
+  | Code-drawn | `screen_doc`, `phone_notify`, `clock`, `kinetic_text`, `compare`, `figure` | |
+  | Painted | `place_wide`, `detail_insert`, `pov`, `metaphor` | People are never painted. Person words are stripped from painting subjects. |
+
+- **Visual direction:** a flat-vector editorial style in a navy night palette (`graphics.NIGHT`).
+  - The palette: background (14,18,32) to (6,8,14), a warm lamp accent (255,179,71) and cool screen light (120,170,255).
+  - A `DAY` palette exists in `graphics.py`, but the character's room is drawn for night only (see section 15).
+- **The cut 8 plan** (`/work/pilot/plan8b.json`) has 18 shots: 6 `screen_doc`, 6 `figure`, 2 `phone_notify`, 2 `kinetic_text`, 1 `compare`, 1 `clock`, and **no painted shots**.
+- **Rendering:** each frame is a PIL image from the shot's drawer, then the camera box, then captions. Frames are streamed to ffmpeg through `rendering.encoder.FrameEncoder`. The film fades in from black over its first 0.30 s and out over its last 0.90 s; shots cut without transitions.
+
+## 6. Character renderer (`backend/film/figure.py`)
+
+- **Construction:** the character is drawn in code, deterministically, with 2× supersampling. It is a profile view of one seated person facing a desk on the right.
+  - Curves are Catmull-Rom splines.
+  - One outline covers the head and neck, plus a hoodie torso with a hood.
+  - Sleeves are tapered shapes with a round elbow, and the hands are simple shapes.
+  - One ink contour is made by eroding the mask.
+  - Form shading is a back-edge shadow, a screen and lamp rim on the front, and a window rim on the back.
+- **Room:** the moonlit window with a city skyline, a desk, a chair with casters, a lamp, a mug, the phone, and the laptop with its screen facing the viewer.
+- **Poses** (`POSES`):
+
+  | Pose | What it shows |
+  | --- | --- |
+  | `listen` | upright, head turned slightly to the laptop |
+  | `sigh` | leaning in, head down, shoulders dropped |
+  | `rub_nose` | elbow on the desk, hand at the bridge of the nose, eyes hidden |
+  | `ignore_phone` | the phone lit on the desk, the character not looking at it |
+  | `stare` | head lowered to the laptop, which shows the word "Okay" |
+  | `tired` | slumped, eyes half shut, laptop shut, lamp off |
+  | `lean_back` | leaning back, eyes closed, hand in the lap, laptop shut |
+
+- **Framings:**
+
+  | Framing | Zoom | Notes |
+  | --- | --- | --- |
+  | `full` | 1.2 | |
+  | `close` | 1.85 | on the head |
+  | `medium` | 1.5 | face and laptop together |
+  | `wide` | 1.15 | |
+
+  Only the figure accepts `medium` and `wide` (`shots.FIGURE_FRAMES`).
+- **Cues** (visual only, no sound):
+
+  | Cue | Visual |
+  | --- | --- |
+  | `hum` | sound lines near the laptop |
+  | `exhale` | breath lines at the nose |
+  | `blink` | a light seam blinking on the shut laptop lid |
+
+- **Second pose:** a shot can cut to `pose2` on the spoken `switch` word. Cut 8 does this once: sigh, then rub_nose on "rub".
+- **Not implemented:** walking, talking, lip sync, hand or object animation, and any skeletal rig. Movement is the camera move, the cue, and a pose cut.
+- **Memory:** one rendered state is about 30 MB, and the `_render` cache holds 2.
+- **Desk from above:** `figure.desk_top()` draws the same desk seen from above. `graphics.draw_phone` uses it when the film has no painted `place_wide` or `detail_insert` to blur behind the phone.
+
+## 7. Asset generation and painting
+
+For the film engine (`film/paint.py`), all providers are free. The order is:
+
+1. **Checked cache:** keyed by `sha256(prompt|seed|size)`.
+2. **Kaggle:** a private script kernel with GPU and internet on, Kaggle's default GPU (2×T4). It runs SDXL base 1.0 with the ByteDance **SDXL-Lightning 8-step UNet**, at 8 steps and guidance 0. It makes 2 candidates per shot, with up to 2 rounds.
+3. **Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell`:** 1024×1024 only, cropped to the frame. Limited by `painter.cloudflare_images_per_day`: 36 in the settings default, and the code falls back to 20 if unset.
+4. **Reuse:** a crop of a passing painting of the same room. The object is located by a vision model.
+5. **Text card:** the beat's words. This always renders.
+
+Every painting is judged by free vision models (`vision.judge_painting`). A person, writing or an abstract pattern fails it on any model's word.
+
+**Modal is never called by the film engine.**
+- The old renderer's painter order still lists Modal after Kaggle and Cloudflare.
+- It is capped by `modal_cap_usd_month` (code default 12; production setting 26) and `workspace_ceiling_usd` (28).
+- The Modal workspace was measured at about 28.03 USD used earlier on 2026-12-15, so it is effectively closed.
+
+**Pilot usage:**
+- Cut 7 had one painted shot, the closing `place_wide`, taken from the cache of an earlier Kaggle SDXL-Lightning run. The phone shots in cut 7 blurred that painting behind the phone.
+- Cut 8 has no painted shots, so it made no painter calls (`paint_s` = 0).
+
+## 8. Orpheus TTS (`backend/providers/orpheus_tts.py`)
+
+| Setting | Value |
+| --- | --- |
+| Provider | Groq free plan, `POST {GROQ_BASE}/audio/speech`, `response_format: wav` |
+| Model | `canopylabs/orpheus-v1-english` |
+| Voices | male `daniel` (also `troy`, `austin`); female `hannah` (also `diana`, `autumn`). Settings `orpheus_voice_male` / `orpheus_voice_female`. A project's Gemini voice name only decides the gender (Puck is male, so `daniel`). |
+| Chunking | at most 200 characters a request; whole sentences are packed into a request up to that limit, and a longer sentence is cut at a comma, semicolon or colon, else at a space; pieces joined with 0.08 s of silence |
+| Daily budget kept | 95 requests and 3,400 tokens a day; about 1 token per character, roughly four 150-word Shorts |
+| Pacing | 9 requests a minute; rate-limit waits up to 240 s |
+| Whole video or none | a video starts on Orpheus only when all its lines fit what is left of today's allowance (`fits()`) |
+| Refusals | a terms refusal from Groq holds for an hour |
+| Switch | `tts_fallback_orpheus` (default True); needs `GROQ_API_KEY` |
+
+## 9. Kaggle Chatterbox (`backend/providers/chatterbox_tts.py`)
+
+- **Model:** Resemble AI Chatterbox, English, loaded with `ChatterboxTTS.from_pretrained(device="cuda")` from the pip package `chatterbox-tts`. That is the original English model, not Turbo and not the multilingual one.
+  - The pip install is **unpinned**; only `torchvision==0.21.0` is pinned. The exact package version is whatever pip resolves on the day of the run, and the kernel does not record it.
+- **Generation:** `m.generate(text, audio_prompt_path=<reference>, exaggeration=0.5, cfg_weight=0.5)`. Output is at the model's rate, read back and resampled to 24 kHz mono.
+- **Kaggle run:** one private script kernel, slug `stickframe-voice`, with GPU and internet on and no machine shape (default 2×T4).
+  - A whole video is voiced in one run. pip install and model load take about 4 minutes, then speech runs at roughly real time.
+  - It waits up to 90 minutes for a free GPU place, and up to 50 minutes plus queue time for the run itself. A stuck run is pushed again at most twice.
+  - It does not start beside its own stuck run, or while Kaggle's weekly quota is paused.
+- **Switch:** `tts_fallback_chatterbox` (default True), and Kaggle must be configured.
+- **Cut 8 narration:** all 16 lines of the pilot narration are Chatterbox clips.
+  - The production database records them as "ResembleAI/chatterbox (Kaggle T4): follows the Orpheus Puck voice", made 2026-12-15 07:56.
+  - They are copied read-only into `/work/pilot/narr/`.
+
+## 10. Voice chunking, conditioning, stitching and post-processing
+
+- **Voice order** (`jobs/handlers.py`, narration job; `segments_service.py`):
+  - Gemini TTS is off (`tts_gemini` False). A Gemini request raises "quota exhausted" at once, which hands the video on.
+  - The fallback for the whole video is then:
+    1. **Orpheus**, if the whole video fits today's allowance;
+    2. else **Chatterbox** on Kaggle;
+    3. else **Kokoro**, only if `tts_kokoro_last_resort` is True or Chatterbox can't run here at all.
+  - If Chatterbox fails, Kokoro is used only under the same condition; otherwise the job stops.
+  - One voice per video: locked and imported lines are kept, and every other line is voiced again by the fallback.
+- **Chunking:**
+  - Orpheus: 200 characters.
+  - Chatterbox: 280 characters through the same splitter, with at most 400 pieces a video.
+- **Conditioning (Chatterbox):** the reference clip is chosen in this order:
+  1. the newest Orpheus clip of the same project voice, at least 4 s long;
+  2. else a kept file at `cache/voice_refs/orpheus_<voice>.wav`;
+  3. else one fixed line asked of Orpheus now and kept.
+
+  The clip is trimmed to speech, cut to 4 to 9 s, peak-normalised to 0.9, and saved as 16 kHz mono. With no reference, a male voice is not attempted.
+- **Stitching:** the pieces of one line are joined with 0.12 s (Chatterbox) or 0.08 s (Orpheus) of silence. There is no crossfade.
+- **Post-processing** (`audio/narration.process_segment`), per line:
+  1. decode to mono 48 kHz;
+  2. trim edge silence at -45 dB, with 0.04 s of padding;
+  3. level the active speech to -20 dB RMS;
+  4. scale the peak down to 0.89, or soft-clip with tanh above 1.3;
+  5. write a WAV.
+
+  It also flags internal silences longer than 1.6 s.
+- **Placement:** in the film engine, `beats.place_clips` lays the clips one after another and reads word timings from them.
+
+## 11. Music, ambience, Foley, SFX and mixing
+
+Everything here is original and procedural, from `backend/audio/synth.py`. No sample libraries are used.
+
+- **Music:** `synth.music("tiptoe", ...)`, one fixed profile for every film. It sits at -19 dB, ducks 9 dB under the voice, fades in over 1.5 s and out over 2.5 s.
+- **Ambience:** `amb_room_night` at -33 dB for night, dusk and dawn; `amb_room_soft` by day.
+- **SFX** (`editor.sound_plan`):
+  - typing and clicks from the document track;
+  - a lid thud on `lid_close`;
+  - a phone buzz on each pulse, plus a chime on the first pulse;
+  - clock ticks;
+  - a soft whoosh on a cut from a code shot to a painted shot;
+  - otherwise the planned `sfx`, but keys, buzzes, ticks and thuds are heard only over the shot that shows them.
+- **No Foley for the character:** the `hum`, `exhale` and `blink` cues make no sound.
+- **Mixer** (`audio/mixer.render_mix`): narration, music, ambience and SFX buses, with sidechain ducking and holds in short gaps. The bed is balanced against the voice, loudness is measured with ffmpeg EBU R128 and gained to -14 LUFS, and a 5 ms look-ahead limiter sets a -1 dBTP ceiling.
+- **Measured on cut 8:** -14.7 LUFS, true peak -2.1 dBTP, voice 22 dB above the bed. Cut 7 measured the same.
+
+## 12. Quality control and video judges
+
+### Film engine checks (`film/qc.py`), all blocking
+
+- **Hard:**
+  - shot length 1.0 to 6.0 s;
+  - no long still painted shot (a warning only);
+  - no three shots of the same type in a row;
+  - at least four shot types;
+  - neighbouring shots look different (dHash);
+  - a painting is used at most once per framing;
+  - every beat has exactly one shot, and the shots cover the whole film;
+  - every spoken word is in a caption, and captions sit inside the safe area;
+  - at most a third of painted shots fall back, and every painting was vision-checked;
+  - encoding;
+  - loudness -14 ±1 LUFS and true peak at most -1 dBTP;
+  - voice at least 10 dB above the bed;
+  - no unplanned black picture, and no frozen picture longer than 3.2 s.
+- **Temporal:**
+  - each cut lands 0 to 0.6 s before its first word;
+  - a shot's words end before the next cut;
+  - no narration clips overlap;
+  - each key, buzz and tick happens over the shot that shows it;
+  - captions start within 0.15 s of their first word.
+- **Semantic** (`vision.ask`): one frame of each shot, with the words spoken over it, goes to up to 2 free vision models.
+  - **Gemini:** `gemini-3.1-flash-lite`, then `gemini-3.5-flash`.
+  - **Others:** Groq `qwen/qwen3.8-27b`, then OpenRouter `nvidia/nemotron-3.5-super-vl:free`.
+  - A flag from any model fails the shot. A shot no model answered is "unchecked", which is not a pass.
+  - A model that fails twice in a row is skipped for the rest of the run.
+- **Measured state during the pilots:**
+  - `gemini-3.5-flash` answers 429 on this key.
+  - The OpenRouter model timed out at 90 s on every frame in cut 6.
+  - So cut 8 got **one answer per shot**: 19 answers for 18 shots, mostly Groq qwen.
+  - The meaning checks have been lenient. In cut 7 they passed a sunset painting as a dark bedroom, and a stare shot whose laptop was out of frame.
+  - **They are not proof of quality**, and every pilot cut was also reviewed frame by frame by eye.
+
+### Agency visual judge (`agency/judge.py`), the production gate
+
+- It runs after the render, on a frame grid of the finished Short.
+- **Models:** Gemini `gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemma-4-31b-it`, then OpenRouter models priced at 0 (checked against `/models` before use).
+- It takes 2 readings and averages them. A video passes with an overall score of at least 6.5, and no single score below 6.0.
+- If no judge is available, the video is held back.
+- It is on `main` and in production. It has **not been run on any film-engine pilot**.
+
+### Old renderer `rendering/frame_check.py`
+
+Layout checks before drawing for the puppet renderer only, such as a person in the air or off the seat.
+
+## 13. Cut 7 and cut 8: where they are
+
+Everything is on the dev container (`stickframe-dev`), under `/work/pilot/`.
+
+| Cut | Run folder | Plan | Seed | Notes |
+| --- | --- | --- | --- | --- |
+| Cut 7 | `run7/` | `plan7.json` (19 shots) | 4098 | `film.mp4` sha256 starts `6e8a948f5ba0fec9`. |
+| Cut 8, first try | `run8/` | `plan8.json` | 4098 | Kept as evidence: the closing was two identical shots, and the checks failed for it. |
+| **Cut 8 (baseline)** | `run8b/` | `plan8b.json` (18 shots) | 4098 | `film.mp4` sha256 starts `f196de7af87f2357`. |
+
+- **What each run folder holds:** `film.mp4`, `film_mix.wav`, `report.json`, `contact_sheet.jpg`, `frames/` (one frame per shot) and `paint/` (the painter cache, copied from run 7).
+- **Logs:** `run7.log` and `run8b.log`. Cut 7's memory failures are logged in `run7_oom*.log`.
+- **Inputs:**
+  - `/work/pilot/script.json` holds "Cursor Standoff": 16 lines, 26 beats, 62.6 s.
+  - `/work/pilot/narr/` holds the 16 Chatterbox clips copied from the production project `prj_1a278a02f44fa71a4b8`.
+  - `/work/pilot/run_fixed.py` is the runner: `python run_fixed.py <run> <plan.json> <seed>`.
+- **Review copies:**
+  - Encrypted 540-wide copies are at `/work/enc_cut7.*` and `/work/enc_cut8b.*`.
+  - The owner's private review page (not published) holds cuts 4, 6, 7 and 8 at 540 wide, the design sheet, the old and new figure, the side-by-side frames and cut 8's contact sheet.
+- **Cuts 1 to 6:** `run1` to `run6` on the same box (cut N is runN). `run6b` is a stopped re-check.
+
+## 14. Tests
+
+- **Fast suite:** `pytest tests -m "not slow and not live"` gives **490 passed, 1 skipped, 7 deselected**, with 0 failures, on `71524c9`.
+  - `tests/test_film.py` has 41 tests and all pass.
+- **Slow film test:** `tests/test_film.py::test_small_film_renders_and_passes_hard_checks` **passed** (run 2026-12-15).
+- **Not run for this checkpoint:**
+  - the slow puppet renders `tests/test_e2e.py[B1, B4]`, which belong to the old renderer;
+  - the 4 live provider tests, which need `STICKFRAME_LIVE=1` and make real API calls.
+- **CI:** `.github/workflows/ci-deploy.yml` runs only on pushes to `main`, and it also deploys. Pushes to this branch run no workflow and deploy nothing. So this branch has **no CI run**; the results above are local.
+- **Known test failures:** none.
+
+## 15. Remaining visual defects in cut 8 (reviewed by eye at 540×960)
+
+1. **Hands:** simple mitten shapes. The hand at the bridge of the nose reads more like a fist.
+2. **Lower body:** mostly hidden behind the desk panel. The legs are never drawn in the seated framings.
+3. **Closing wide shot (0:56 to 0:59):** the lower half is dark desk front and the lamp is mostly out of frame. The `wide` zoom (1.15) is barely wider than `full` (1.2).
+4. **Lid drop (0:47 to 0:51):** not touched this round. It still shows a blurry orange and grey reflection with a dark head silhouette, which looks softer than the rest of the flat room.
+5. **Phone "lights up" (about 0:29):** the shot opens on an unlit black phone screen for about half a second before it lights.
+6. **Opening title card:** the semantic check flags its first frames as hard to read while the words appear one by one. It is the single failed check in cut 7 and in cut 8.
+7. **Night only:** the figure room always draws the moon and night lighting. A day film with a figure shot would be wrong. This is not handled yet.
+8. **Phone backdrop depends on the film:** the phone uses the drawn desk only when the film has no painted `place_wide` or `detail_insert`. A film with a painting would blur that painting behind the phone again, which brings back the clash of rooms.
+9. **The model planner doesn't know the new framings:** its prompt doesn't describe the `medium` and `wide` figure framings or the screen word. Cut 8's look depends on the hand-written plan. A model-made plan has not been tested with the new character.
+
+## 16. Known narration and sound problems
+
+These are facts from the code and measurements. The narration has **not** been listening-reviewed in this round.
+
+1. **Delivery speed:** Chatterbox lines come out 15 to 35% shorter than the studio's duration estimate (for example 3.18 s against 4.58 s estimated). Delivery is fast for a quiet night piece.
+2. **No breath or room Foley for the character:** a sigh or exhale on screen makes no sound. The fan "hum" is only the room tone bed at -33 dB.
+3. **One music profile for every film:** `tiptoe` is a plucky procedural cue, used whatever the mood.
+4. **Unpinned Chatterbox install:** the voice could change when the `chatterbox-tts` package changes, and the run doesn't record the version.
+5. **Each Chatterbox run reinstalls:** about 4 minutes of setup on every video. It also depends on a free Kaggle GPU place: there were days with runs stuck in the queue (2026-12-13 and 2026-12-14).
+6. **Small Orpheus day:** about four Shorts a day, so most videos fall through to Chatterbox.
+7. **Hard joins:** line pieces are joined with fixed silences, with no crossfade or breath shaping.
+8. **No audio checks beyond levels:** no automated check judges voice quality, pronunciation or sound design. Only loudness, peak, voice-over-bed level and timing are checked.
+
+## 17. Provider restrictions, free-only setup and resource limits
+
+- **Free only:** `FREE_ONLY_MODE = True` is a constant in `config/settings.py` and is enforced in `providers/eligibility.py`. The settings API rejects attempts to change it.
+- **Text providers:**
+  - order: `nvidia`, `openrouter`, `cloudflare`;
+  - OpenRouter: 40 a day, 15 a minute;
+  - NVIDIA: 200 a day, 20 a minute;
+  - Cloudflare: 8,000 neurons and 100 requests a day;
+  - Gemini: 80 a day, 8 a minute.
+- **Voices:** Gemini TTS off. Orpheus, Chatterbox and Kokoro switches as in section 10.
+- **Painting:** Kaggle and Cloudflare are free; Cloudflare is capped at 36 images a day. Modal is closed in practice (section 7) and never used by the film engine.
+- **Never:** raise any spending limit, enable a paid or unknown-cost model, or use Modal for the film.
+- **Production state** (read-only reads):
+  - `agency.db` holds `paused = true`.
+  - The production container `stickframe-web` runs `main`.
+  - Neither `video_engine` nor `film_publishing_approved` is stored in production.
+  - Production code (`main`) has no film engine.
+- **Dev container `stickframe-dev`:**
+  - memory 1.2 GB (`memory.max` 1258291200) and 1 CPU (`cpu.max` 100000/100000);
+  - runs as user `sf`;
+  - a cut 8 render takes about 10 minutes to render plus about 9 minutes of checks, peaking near the memory limit, mostly page cache.
+- **Important risk found while writing this:** `/prod` is mounted **read-write** in the dev container, and `sf` can write to `/prod/data/stickframe.db`. It has been treated as read-only by rule only. Nothing has written to it.
+
+## 18. Safe next development steps
+
+Each step is for the owner to approve. None has been started.
+
+1. **Make `/prod` read-only in the dev container.** This is an infrastructure change for the owner, and it needs a container restart.
+2. **Pin the Chatterbox package version** and record it in each run's result, so the voice can't drift.
+3. **Teach the model planner the figure framings and the screen word,** then render a pilot from a *model* plan against the cut 8 baseline.
+4. **Character polish** within the current rig: drawn fingers, and a truer wide framing for the closing shot.
+5. **Redraw the lid-drop reflection** in the same flat style.
+6. **Make the phone always use the drawn desk** (or the drawn room) instead of a blurred painting.
+7. **Character Foley:** a soft breath on `exhale`, and a faint fan under `hum`. Also choose the music by mood instead of always `tiptoe`.
+8. **Run the agency's visual judge** (`agency/judge.py`) on cut 8 as a second opinion, without publishing.
+9. **Only after the owner approves a pilot:**
+   1. merge into `main`, which deploys;
+   2. watch one agency-made film with publishing still off;
+   3. set `film_publishing_approved`;
+   4. lift the pause.
+
+   This is the sequence in `docs/FILM_ENGINE.md`.
+
+Production stays paused. Nothing in this checkpoint changes code, data or settings.
