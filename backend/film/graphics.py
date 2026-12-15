@@ -236,6 +236,20 @@ def _screen_base(w: int, h: int, look: Look, dark: bool) -> tuple[Image.Image, t
     return img, (sx0, sy0, sx1, sy1)
 
 
+def _wrap(text: str, f, maxw: int) -> list[str]:
+    lines, cur = [], ""
+    for w in text.split(" "):
+        t = (cur + " " + w) if cur else w
+        if cur and f.getlength(t) > maxw:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = t
+    if cur or text.endswith(" "):
+        lines.append(cur)
+    return lines
+
+
 def draw_screen_close(shot: Shot, u: float, d: float, W: int, H: int, look: Look, track: DocTrack) -> Image.Image:
     """Close on the screen: the page fills the frame and the line being written is big enough to read at a glance."""
     # pilot 2: a white page filling a night film flashed like a camera; at night the editor is in dark mode, as most are
@@ -252,17 +266,27 @@ def draw_screen_close(shot: Shot, u: float, d: float, W: int, H: int, look: Look
     for k, c in enumerate(((255, 95, 86), (255, 189, 46), (39, 201, 63))):
         x = int(W * 0.05) + k * 46
         dr.ellipse((x, int(H * 0.06) - 13, x + 26, int(H * 0.06) + 13), fill=c)
+    # pilot 3: a long line shrank to a size nobody could read; it now wraps onto up to three lines at a readable size
     longest = max((tx_ for _, tx_, _ in track.keys), key=len, default="")
-    f = _fit_font(longest or "M", "nunito", 150, int(W * 0.82), 800)
+    maxw = int(W * 0.82)
+    f = font("nunito", 150, 800)
+    for px in range(150, 63, -8):
+        f = font("nunito", px, 800)
+        if len(_wrap(longest or "M", f, maxw)) <= (1 if px > 120 else 3):
+            break
     text, sel = track.at(u)
-    tx, ty = int(W * 0.09), int(H * 0.40)
+    lines = _wrap(text, f, maxw) if text else []
+    lh = int(f.size * 1.22)
+    tx, ty = int(W * 0.09), int(H * 0.40) - (max(1, len(lines)) - 1) * lh // 2
     cx = tx
-    if text:
-        tw = f.getlength(text)
+    for k, ln in enumerate(lines):
+        y = ty + k * lh
+        tw = f.getlength(ln)
         if sel:
-            dr.rectangle((tx - 10, ty - 14, tx + tw + 10, ty + f.size + 24), fill=look.select)
-        dr.text((tx, ty), text, font=f, fill=(255, 255, 255) if sel else ink)
+            dr.rectangle((tx - 10, y - 14, tx + tw + 10, y + f.size + 24), fill=look.select)
+        dr.text((tx, y), ln, font=f, fill=(255, 255, 255) if sel else ink)
         cx = tx + int(tw) + 10
+    ty = ty + max(0, len(lines) - 1) * lh
     on = (u % BLINK) < BLINK / 2
     typing = any(abs(t - u) < 0.25 for t, _ in track.sounds)
     if on or typing:

@@ -10,7 +10,7 @@ import json
 import re
 
 from ..core.logging_setup import get_logger
-from .beats import Beat
+from .beats import Beat, shot_bounds
 from .shots import CAMERAS, DOC_OPS, EFFECTS, MENU, PATTERNS, SFX, TIMES_OF_DAY, Shot, clean_text, sanitize
 
 log = get_logger("stickframe.film.planner")
@@ -24,14 +24,15 @@ PROMPT = """You are the film editor for a narrated short video. Plan one shot fo
 
 Title: {title}
 
-Beats (id: words spoken; the writer's picture note):
+Beats (id (spoken length): words spoken; the writer's picture note):
 {beats}
 
 Shot menu. Use ONLY these types:
 {menu}
 
 Rules:
-1. Every beat id appears in exactly one shot, in order. A shot may carry two short beats that belong together.
+1. Every beat id appears in exactly one shot, in order. A shot may carry two short beats that belong together, but a
+   shot lasts at most 5.5 seconds of speech, and a shot's picture must fit every beat it carries.
 2. The picture must show what the words say at that moment. Prefer code shots ("screen_doc", "phone_notify", "clock",
    "kinetic_text", "compare") whenever the words are about a screen, a phone, a time or a number, because they are exact.
 3. Painted shots ("place_wide", "detail_insert", "pov", "metaphor") show places and objects only. Their "subject" names
@@ -63,15 +64,17 @@ Answer with JSON only:
    ...type fields...}}]}}"""
 
 
-def plan_with_model(title: str, beats: list[Beat], notes: dict[str, str]) -> tuple[dict | None, str]:
+def plan_with_model(title: str, beats: list[Beat], notes: dict[str, str], fix: list[str] | None = None) -> tuple[dict | None, str]:
     from ..content.engine import GenerationFailed, _ask_json
     lines = []
     for b in beats:
         n = notes.get(b.segment_id, "")
-        lines.append(f"{b.id}: {b.text}" + (f"  [note: {clean_text(n, 120)}]" if n else ""))
+        lines.append(f"{b.id} ({b.end - b.start:.1f}s): {b.text}" + (f"  [note: {clean_text(n, 120)}]" if n else ""))
     prompt = PROMPT.format(title=clean_text(title, 80), beats="\n".join(lines), menu=_menu_text(), ops=list(DOC_OPS),
                            patterns=list(PATTERNS), cameras=list(CAMERAS), effects=list(EFFECTS), sfx=list(SFX),
                            times=list(TIMES_OF_DAY))
+    if fix:   # a second try is told exactly what was wrong with the first plan
+        prompt += "\n\nYour last plan broke these rules; fix them:\n- " + "\n- ".join(fix[:10])
     try:
         data, res = _ask_json(prompt, "film_plan", 6000, temperature=0.4, use_cache=False)
         return (data if isinstance(data, dict) else None), f"{res.provider}/{res.model}"
@@ -140,17 +143,109 @@ def repair_variety(shots: list[Shot]) -> list[str]:
     return notes
 
 
-def plan(title: str, beats: list[Beat], notes: dict[str, str], use_model: bool = True) -> dict:
-    """{"place", "time_of_day", "shots": [Shot], "notes": [...], "planner": str}"""
-    raw, who = (plan_with_model(title, beats, notes) if use_model else (None, "rules"))
-    if not raw:
-        raw, who = plan_by_rules(beats, notes), who if who != "rules" else "rules"
-        who = "rules" if who.startswith("failed") is False and who == "rules" else f"rules ({who})"
+MAX_SPAN = 6.0
+_ERASE = re.compile(r"\b(every letter|empty again|erase|delete (it|everything|all))\b", re.I)
+
+
+def spans(shots: list[Shot], beats: list[Beat]) -> list[float]:
+    end = beats[-1].end + 1.2 if beats else 0.0
+    return [e - s for s, e in shot_bounds(beats, [x.beat_ids for x in shots], end)]
+
+
+def plan_problems(shots: list[Shot], beats: list[Beat]) -> list[str]:
+    """What the plan gets wrong before anything is drawn (pilot 3: a weak free model gave half the shots to the screen,
+    ran two shots past 7 seconds and opened on a near-empty screen)."""
+    out = variety_problems(shots)
+    for s, d in zip(shots, spans(shots, beats)):
+        if d > MAX_SPAN:
+            out.append(f"{s.id} ({'+'.join(s.beat_ids)}) lasts {d:.1f}s; split it into shots of at most 5.5s")
+    n = len(shots)
+    screens = sum(1 for s in shots if s.type == "screen_doc")
+    if n and screens > n / 3 + 0.5:
+        out.append(f"{screens} of {n} shots are screen_doc; at most a third may be")
+    painted = sum(1 for s in shots if s.kind == "paint")
+    if n >= 8 and painted < 4:
+        out.append(f"only {painted} painted shots; use at least four, so the room is seen")
+    if shots and shots[0].type == "screen_doc" and not any(o.op == "type" for o in shots[0].ops):
+        out.append("the film opens on an empty screen; open on the hook as kinetic_text or a painted shot")
+    return out
+
+
+def split_long(shots: list[Shot], beats: list[Beat]) -> list[str]:
+    """Last resort for a shot that still runs past MAX_SPAN: split it at the beat nearest its middle. The second part
+    keeps the type with another framing or camera, so it shows the same thing from closer or further."""
+    notes = []
+    changed = True
+    while changed:
+        changed = False
+        for i, (s, d) in enumerate(zip(shots, spans(shots, beats))):
+            if d <= MAX_SPAN or len(s.beat_ids) < 2:
+                continue
+            k = max(1, len(s.beat_ids) // 2)
+            t = Shot(**{**s.__dict__, "id": s.id + "b", "beat_ids": s.beat_ids[k:], "ops": [], "checks": {}})
+            s.beat_ids = s.beat_ids[:k]
+            if t.type in FRAMED:
+                t.frame = "close" if s.frame == "full" else "full"
+            t.camera = "pull_out" if s.camera != "pull_out" else "push_in"
+            if t.type == "phone_notify":
+                t.pulses = max(1, min(3, s.pulses))
+            if t.type == "clock":
+                t.clock_from = s.clock_to
+            shots.insert(i + 1, t)
+            notes.append(f"{s.id}: split, {d:.1f}s was too long")
+            changed = True
+            break
+    for j, s in enumerate(shots):
+        s.id = f"shot_{j + 1:02d}"
+    return notes
+
+
+def fix_doc_ops(shots: list[Shot], text: dict[str, str]) -> list[str]:
+    """The words decide what the document does: "backspace every letter" / "empty again" clears it all."""
+    notes = []
+    for s in shots:
+        if s.type != "screen_doc":
+            continue
+        words = " ".join(text.get(b, "") for b in s.beat_ids)
+        if _ERASE.search(words):
+            for o in s.ops:
+                if o.op in ("backspace", "delete"):
+                    o.op = "backspace_all"
+                    notes.append(f"{s.id}: '{o.op}' because the words empty the page")
+    return notes
+
+
+def plan(title: str, beats: list[Beat], notes: dict[str, str], use_model: bool = True, tries: int = 3) -> dict:
+    """{"place", "time_of_day", "shots": [Shot], "notes": [...], "planner": str}
+
+    The model gets up to `tries` attempts; each retry is told what the last plan broke, and the plan with the fewest
+    problems is kept."""
     text = {b.id: b.text for b in beats}
-    shots, sn = sanitize(raw, [b.id for b in beats], text)
+    best = None
+    fix: list[str] = []
+    for attempt in range(tries if use_model else 1):
+        raw, who = (plan_with_model(title, beats, notes, fix) if use_model else (None, "rules"))
+        if not raw:
+            break
+        shots, sn = sanitize(raw, [b.id for b in beats], text)
+        sn += repair_variety(shots)
+        probs = plan_problems(shots, beats)
+        if best is None or len(probs) < len(best[3]):
+            best = (raw, who, (shots, sn), probs)
+        if not probs:
+            break
+        fix = probs
+        log.info("plan try %d broke %d rule(s): %s", attempt + 1, len(probs), "; ".join(probs[:4]))
+    if best is None:
+        raw, who = plan_by_rules(beats, notes), "rules" if not use_model else "rules (model failed)"
+        shots, sn = sanitize(raw, [b.id for b in beats], text)
+        sn += repair_variety(shots)
+    else:
+        raw, who, (shots, sn), probs = best
+        sn += [f"left after {tries} tries: {p}" for p in probs]
     place = clean_text(raw.get("place"), 110) or "a small home office"
     tod = str(raw.get("time_of_day", "night")).lower()
     tod = tod if tod in TIMES_OF_DAY else "night"
-    sn += repair_variety(shots)
+    sn += split_long(shots, beats) + fix_doc_ops(shots, text)
     return {"place": re.sub(r"\b(your|my|his|her|their)\b", "a", place, flags=re.I), "time_of_day": tod,
             "shots": shots, "notes": sn, "planner": who, "raw": json.loads(json.dumps(raw))}

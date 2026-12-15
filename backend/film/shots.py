@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 # kind: "paint" = a picture from the painters; "code" = drawn by graphics.py (always available, exact)
 MENU: dict[str, dict] = {
     "place_wide": {"kind": "paint", "use": "the story's place, wide, empty of people (a desk by a night window)"},
-    "detail_insert": {"kind": "paint", "use": "one object close up (a cold mug, the laptop's fan vents, a phone face down)"},
+    "detail_insert": {"kind": "paint", "use": "one simple object close up (a cold mug, a desk lamp, a phone face down)"},
     "pov": {"kind": "paint", "use": "what the viewer sees from where they sit or lie (a dark ceiling, a desk from the chair)"},
     "metaphor": {"kind": "paint", "use": "a picture that stands for the idea (a desk buried in sticky notes)"},
     "screen_doc": {"kind": "code", "use": "a laptop screen with a document: typing, backspace, highlight, delete, cursor"},

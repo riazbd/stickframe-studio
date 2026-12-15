@@ -268,3 +268,27 @@ def test_phone_close_and_night_editor_draw():
     s = Shot(id="shot_02", beat_ids=["b2"], type="screen_doc", frame="close", ops=[DocOp.from_any({"op": "type", "text": "Hi"})])
     img = g.draw_screen_close(s, 2.0, 3.0, 540, 960, g.NIGHT, g.doc_track(s, 3.0, g.DocState()))
     assert sum(img.convert("L").resize((1, 1)).getpixel((0, 0)) for _ in [0]) < 90   # dark mode at night, no white flash
+
+
+def test_plan_problems_split_long_and_erase_ops():
+    from backend.film import beats as B
+    from backend.film.planner import fix_doc_ops, plan_problems, split_long
+    from backend.film.shots import DocOp, Shot
+    bs = [B.Beat(f"b{i:02d}", "s", t, i * 2.5, i * 2.5 + 2.2) for i, t in enumerate(
+        ["Phone lights up.", "You refuse to glance.", "It chimes.", "Backspace every letter."], start=1)]
+    long_phone = Shot(id="shot_01", beat_ids=["b01", "b02", "b03"], type="phone_notify", pulses=2)
+    doc = Shot(id="shot_02", beat_ids=["b04"], type="screen_doc", ops=[DocOp("backspace", "")])
+    shots = [long_phone, doc]
+    assert any("lasts" in p for p in plan_problems(shots, bs))   # pilot 3: a 7.9 s phone shot
+    split_long(shots, bs)
+    assert len(shots) == 3 and shots[1].type == "phone_notify" and shots[1].frame != shots[0].frame
+    assert [s.id for s in shots] == ["shot_01", "shot_02", "shot_03"]
+    fix_doc_ops(shots, {b.id: b.text for b in bs})
+    assert shots[2].ops[0].op == "backspace_all"   # "every letter" empties the page
+
+
+def test_close_screen_wraps_long_text():
+    from backend.film import graphics as g
+    f = g.font("nunito", 100, 800)
+    lines = g._wrap("Project Ideas for Notes for Project Ideas Okay", f, 800)
+    assert len(lines) >= 2 and all(f.getlength(x) <= 800 for x in lines)
