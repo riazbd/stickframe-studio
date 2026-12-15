@@ -194,6 +194,8 @@ def heard_by_whisper(clips: list[tuple[np.ndarray, int]], purpose: str = "speech
         res = groq_stt.transcribe(_pcm16(np.concatenate(parts), aligner.SR), purpose=purpose)
     except ProviderError as e:
         return None, {"error": str(e)[:200]}
+    except Exception as e:  # noqa: BLE001 - an unreadable answer is "not checked", never a crash of the narration
+        return None, {"error": f"unreadable Whisper answer ({type(e).__name__})"}
     out: list[list[str]] = [[] for _ in clips]
     for w in res["words"]:
         mid = (w["start"] + w["end"]) / 2
@@ -211,6 +213,8 @@ def check_clip(text: str, x: np.ndarray, sr: int, heard: list[str] | None, whisp
     if aligner.available():
         try:
             words, local_heard = aligner.align_audio(x, sr, tokens)
+            if words is not None:
+                words = aligner.refine_edges(words, x, sr)   # word edges moved onto the sound (see aligner)
         except Exception as e:  # noqa: BLE001 - the aligner is a second opinion; its failure is reported
             log.warning("aligner failed", extra={"error": str(e)[:200]})
     by_i = {k: w for k, w in enumerate(words or [])}

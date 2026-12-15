@@ -309,3 +309,125 @@ def generate_joined(pid: str, seg_ids: list[str], voice: str | None = None, mode
         out.append(_store(pid, s["id"], raw, "gemini", voice, res["model"]))
     log_activity("narration", f"Voiced {len(segs)} lines with one Gemini request", pid)
     return out
+
+
+# ------------------------------------------------------------------------------------------------ speech check
+# Phase B (owner 2026-12-15): a clip is checked against its script after it is made: one free Whisper request for the
+# whole batch, plus the local aligner, which also measures each word's time for captions and cuts. A clip that says
+# the wrong words is marked failed. "Keep retries bounded": a failed clip is made again at most MAX_VOICE_RETRIES
+# times, and the better of the takes is kept.
+MAX_VOICE_RETRIES = 1
+
+
+def speech_check_on() -> bool:
+    return bool(get_setting("speech_check", True))
+
+
+def _snapshot(seg_id: str) -> dict:
+    with session_scope() as s:
+        a = s.get(AudioSegment, seg_id)
+        return {k: getattr(a, k) for k in ("path", "original_path", "sha256", "duration", "source", "voice", "model",
+                                           "status", "validation", "error")}
+
+
+def _restore(seg_id: str, snap: dict) -> None:
+    with session_scope() as s:
+        a = s.get(AudioSegment, seg_id)
+        for k, v in snap.items():
+            setattr(a, k, v)
+
+
+def _drop_take(pid: str, rejected: dict, kept: dict) -> None:
+    """Delete the files of a retry take that was not kept (disk rule: keep no obsolete parts). Only files inside
+    this project's folder, and never a file the kept take still uses."""
+    from ..core.paths import from_root
+    from . import speech_check
+    keep = {kept.get("path"), kept.get("original_path")}
+    root = project_dir(pid).resolve()
+    for rel in (rejected.get("path"), rejected.get("original_path")):
+        if not rel or rel in keep:
+            continue
+        p = from_root(rel)
+        try:
+            if root in p.resolve().parents:
+                for f in (p, speech_check.sidecar_path(p)):
+                    f.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _errors(rep: dict | None) -> int:
+    if not rep:
+        return 10 ** 6
+    w = rep.get("whisper") or {}
+    return int(w.get("errors", 0)) + (1000 if rep.get("verdict") == "fail" else 0)
+
+
+def verify(pid: str, seg_ids: list[str]) -> dict[str, dict]:
+    """Check these segments' clips against their text. Writes each clip's measured-word sidecar and records the
+    verdict on the segment; a "fail" marks the segment failed with the words that were wrong."""
+    from ..core.paths import from_root
+    from . import speech_check
+    rows = []
+    with session_scope() as s:
+        for sid in seg_ids:
+            a = s.get(AudioSegment, sid)
+            if a is not None and a.project_id == pid and a.path:
+                rows.append((sid, a.text, from_root(a.path)))
+    items, keep = [], []
+    for sid, text, path in rows:
+        try:
+            items.append({"text": text, "audio": audio_io.load_any(path), "sr": audio_io.SR})
+            keep.append((sid, text, path))
+        except Exception as e:  # noqa: BLE001 - an unreadable clip is reported, not checked
+            log_activity("narration", f"Speech check could not read {sid}: {str(e)[:120]}", pid)
+    reps = speech_check.check_clips(items) if items else []
+    out: dict[str, dict] = {}
+    for (sid, text, path), rep in zip(keep, reps):
+        try:
+            speech_check.write_sidecar(path, text, rep)
+        except OSError:
+            pass
+        w = rep.get("whisper") or {}
+        summary = {"verdict": rep["verdict"], "reasons": rep["reasons"], "wer": w.get("wer"),
+                   "issues": [(o["op"], o["script"], o["heard"]) for o in w.get("issues", [])][:12],
+                   "aligner_mean_p": (rep.get("aligner") or {}).get("mean_score"), "whisper_request": w.get("request_id")}
+        with session_scope() as s:
+            a = s.get(AudioSegment, sid)
+            a.validation = {**(a.validation or {}), "speech": summary}
+            if rep["verdict"] == "fail":
+                a.status = "failed"
+                a.error = "Speech check: " + "; ".join(rep["reasons"])[:400]
+        out[sid] = rep
+    bad = [sid for sid, r in out.items() if r["verdict"] == "fail"]
+    log_activity("narration", f"Speech check: {len(out)} clip(s), {len(bad)} failed"
+                 + (f" ({'; '.join(out[b]['reasons'][0] for b in bad[:3])})" if bad else ""), pid)
+    return out
+
+
+def retry_failed(pid: str, reports: dict[str, dict], regenerate) -> dict[str, dict]:
+    """Make the failed clips again, at most MAX_VOICE_RETRIES times, and keep the better take of each.
+    `regenerate(seg_ids)` makes new takes of those segments with the video's own voice."""
+    bad = [sid for sid, r in reports.items() if r.get("verdict") == "fail"]
+    for attempt in range(MAX_VOICE_RETRIES):
+        if not bad:
+            break
+        before = {sid: (_snapshot(sid), reports[sid]) for sid in bad}
+        try:
+            regenerate(bad)
+        except Exception as e:  # noqa: BLE001 - the earlier takes stay as they were
+            for sid, (snap, _) in before.items():
+                _restore(sid, snap)
+            log_activity("narration", f"Speech check retry {attempt + 1} could not make new takes: {str(e)[:160]}", pid)
+            break
+        again = verify(pid, bad)
+        for sid in bad:
+            new = again.get(sid)
+            if _errors(new) > _errors(before[sid][1]):
+                rejected = _snapshot(sid)
+                _restore(sid, before[sid][0])          # the earlier take was better: keep it
+                _drop_take(pid, rejected, before[sid][0])
+            else:
+                reports[sid] = new
+        bad = [sid for sid in bad if reports[sid].get("verdict") == "fail"]
+    return reports

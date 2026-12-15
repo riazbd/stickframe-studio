@@ -350,12 +350,52 @@ def tts_batch(ctx, params):
                 engine = "kokoro"
                 continue
             break
+    speech = _speech_check(ctx, pid, done, engine, params)
     if done:
         projects.set_stage(pid, "narration")
     msg = f"Generated {len(done)} segment(s)" + (f"; {len(failed)} failed" if failed else "") + (f"; stopped: {stopped}" if stopped else "")
     log_activity("narration", msg, pid)
-    return {"generated": done, "failed": failed, "stopped": stopped, "fallback": fallback,
+    return {"generated": done, "failed": failed, "stopped": stopped, "fallback": fallback, "speech_check": speech,
             "remaining": max(0, (len(segs) if fallback else asked) - len(done) - len(failed))}
+
+
+def _speech_check(ctx, pid: str, done: list[dict], engine: str, params: dict) -> dict | None:
+    """Phase B: check the new clips against their script (one free Whisper request for the batch plus the local
+    aligner), and make a failed clip again at most once with the same voice. A check that cannot run leaves the
+    clips as they are and says so; it never stops the narration."""
+    from ..audio import segments_service
+    if not done or params.get("skip_speech_check") or not segments_service.speech_check_on():
+        return None
+    keys = {d["segment"] for d in done}
+    ids = [x["id"] for x in workflow.list_segments(pid) if x["segment_key"] in keys]
+    ctx.progress("tts", 0.97, f"Checking {len(ids)} clip(s) against the script")
+
+    def redo(bad: list[str]) -> None:
+        eng = engine or segments_service.project_engine(pid)
+        if eng == "chatterbox":
+            segments_service.generate_chatterbox(pid, bad, params.get("voice"), sleep=lambda sec: _sleep_checked(ctx, sec))
+            return
+        for sid in bad:
+            ctx.check()
+            if eng == "orpheus":
+                segments_service.generate_orpheus(pid, sid, params.get("voice"))
+            elif eng == "kokoro":
+                segments_service.generate_kokoro(pid, sid, params.get("voice"))
+            else:
+                segments_service.generate(pid, sid, params.get("voice"), params.get("model"))
+    try:
+        reps = segments_service.retry_failed(pid, segments_service.verify(pid, ids), redo)
+    except Exception as e:  # noqa: BLE001 - a check that cannot run is reported, the clips stay
+        from ..rendering.pipeline import RenderCancelled
+        if isinstance(e, RenderCancelled):
+            raise
+        log_activity("narration", f"Speech check could not run: {str(e)[:200]}", pid)
+        return {"error": str(e)[:200]}
+    verdicts: dict[str, int] = {}
+    for r in reps.values():
+        verdicts[r["verdict"]] = verdicts.get(r["verdict"], 0) + 1
+    return {"checked": len(reps), "verdicts": verdicts,
+            "failed": [k for k, r in reps.items() if r["verdict"] == "fail"]}
 
 
 def _with_provider(ctx, fn):

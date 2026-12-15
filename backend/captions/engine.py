@@ -37,7 +37,7 @@ class Cue:
     text: str
     words: list[Word] = field(default_factory=list)
     segment_id: str | None = None
-    timing: str = "audio"  # audio | estimate | manual
+    timing: str = "audio"  # measured | audio | estimate | manual
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -45,7 +45,24 @@ class Cue:
         return d
 
 
+def measured_timings(text: str, path: str | Path | None, duration: float, offset: float = 0.0) -> list[Word] | None:
+    """Word times measured in this exact clip by the speech check (Phase B), or None when there is no valid
+    measurement for this audio and these words. Times past the placed duration are clipped to it."""
+    from ..audio import speech_check
+    try:
+        got = speech_check.measured_words(text, Path(path) if path else None, offset)
+    except Exception:  # noqa: BLE001 - a damaged sidecar falls back to the estimate, which is labelled as such
+        return None
+    if not got:
+        return None
+    end = offset + duration
+    out = [Word(w, min(s, end), min(e, end)) for w, s, e in got]
+    return out if out and out[0].start < end else None
+
+
 def word_timings(text: str, duration: float, audio: np.ndarray | None = None, offset: float = 0.0) -> tuple[list[Word], str]:
+    """Estimated word times: syllable weights spread over the detected speech ("audio") or the duration
+    ("estimate"). Measured times (measured_timings) are used instead wherever a clip has them."""
     words = strip_tags(text).split()
     if not words or duration <= 0:
         return [], "estimate"
@@ -250,6 +267,10 @@ def build_captions(placements, segments: dict[str, dict], fmt: str, disabled_ran
     for p in placements:
         seg = segments.get(p.segment_id) or {}
         text = plain_punctuation(seg.get("text", ""))
+        measured = measured_timings(text, seg.get("path"), p.duration, p.start)
+        if measured:
+            cues.extend(phrase_cues(measured, max_chars, max_words, p.segment_id, "measured"))
+            continue
         audio = None
         if seg.get("path") and Path(seg["path"]).exists():
             try:

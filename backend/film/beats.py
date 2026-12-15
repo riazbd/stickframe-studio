@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..audio import audio_io
-from ..captions.engine import Word, word_timings
+from ..captions.engine import Word, measured_timings, word_timings
 
 LEAD_IN = 0.35       # silence before the first word
 GAP = 0.32           # between narration clips
@@ -58,7 +58,10 @@ def place_clips(segments: list[dict]) -> tuple[list[dict], float]:
 def words_for(clips: list[dict]) -> list[Word]:
     out: list[Word] = []
     for c in clips:
-        ws, _ = word_timings(c["text"], c["duration"], c.get("_audio"), offset=c["start"])
+        # Phase B: the words' measured times when the clip has them, so cuts land on the spoken word
+        ws = measured_timings(c["text"], c.get("path"), c["duration"], c["start"])
+        if not ws:
+            ws, _ = word_timings(c["text"], c["duration"], c.get("_audio"), offset=c["start"])
         for w in ws:
             w.segment_id = c["segment_id"]  # type: ignore[attr-defined]
         out.extend(ws)

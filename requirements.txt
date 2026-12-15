@@ -8,6 +8,7 @@ httpx==0.29.0
 keyring==25.7.0
 google-genai==3.8.0
 kokoro-onnx==0.6.1  # local narration fallback; model files via scripts/get_kokoro.py (phonemizer/espeak-ng are GPL-3.0)
+# onnxruntime (installed with kokoro-onnx) also runs the pinned word aligner for the speech check; model files via scripts/get_aligner.py
 numpy==2.5.5
 pillow==13.0.0
 aggdraw==1.5.0
