@@ -536,4 +536,4 @@ The owner decided that the studio login is enough for the public-hostname path. 
 
 - **Dev box isolation:** sufficient for the next architecture phase. The dev box can't write production files, can't reach the live app or its proxy from inside the server, and holds no login. It can reach the public login page like any visitor, which is accepted exposure (21.1).
 - **Open production findings, outside the dev box and for the owner to decide:** no login rate limiting at the server (check 4); no authorization or in-app authentication (check 3); and other projects' containers on the shared network can reach the app without a login (check 3). None of these was changed.
-
+- **Owner decision, 2026-12-15 19:56 UTC:** the missing login rate limit (check 4) is kept as a known issue. It does not block the next architecture phase. Nothing was changed for it.
