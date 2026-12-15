@@ -20,6 +20,8 @@ VIRAL SHORT RULES (follow all):
    Plain words, never poetry: no personified objects (a wallet does not breathe, hiss or eat), no image the viewer
    has to decode ("a glittering globe of coins"), and the place's weather or scenery only when the story uses it.
    Every sum you say must add up (60 days x $2 is $120, not $200): check each number before you write it.
+   Clock times: say as few as you can ("that evening", "an hour later"). Every time, gap and wait you name must
+   agree with the ones before it (2:40 PM to a 7 PM meetup is over four hours, not three), with AM or PM clear.
    A number only when it is true. In a story, never stop for invented science, lore, statistics or a "most people
    assume" aside: the story check rejects scripts that break their own spell that way. Keep ONE point of view all
    the way through (all "you", or all about one named person), never both.
@@ -230,6 +232,8 @@ LONG VIDEO RULES (an 8-10 minute horizontal YouTube video; follow all):
 3. "text" is exactly what the narrator SAYS out loud, like a friend explaining over coffee: concrete, uses "you".
    It NEVER describes the screen or camera ("appears", "shows", "on screen", "zooms"). Visuals go ONLY in "visual".
    Plain words, never poetry: no personified objects, no images the viewer has to decode, and every sum adds up.
+   Clock times: say as few as you can ("that evening", "an hour later"). Every time, gap and wait you name must
+   agree with the ones before it, with AM or PM clear: check them all before you write the next chapter.
 4. LENGTH: 1300-1600 spoken words in total. Fewer than 1150 words is a failure.
 5. Write 80-120 segments of 10-20 words each. Every segment is a new shot.
 6. Close with a one-line recap and a CTA of at most 5 words tied to the series. Never "like and subscribe".
