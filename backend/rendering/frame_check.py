@@ -16,6 +16,7 @@ after the video was made, by the visual judge or by eye. This check measures the
                    no floor under them: the judge's "floating in mid-air" on five Shorts (2026-12-13/14)
   words_on_face    words on screen over a person's head
   face_covered     a held thing over most of the holder's face (a worksheet held up hid her face, 2026-12-13)
+  thing_on_floor   a laptop, phone, book or the like standing alone on the floor: it goes into a free hand
 
 Each fault has a repair; the scene is repaired and checked again, and whatever is left is reported with the render.
 """
@@ -24,7 +25,12 @@ from __future__ import annotations
 import copy
 
 CODES = ("person_in_air", "person_cut_off", "off_the_seat", "thing_in_air", "wrong_place", "person_off_side",
-         "feet_on_edge", "words_on_face", "face_covered", "two_in_one_hand", "too_big_to_hold")
+         "feet_on_edge", "words_on_face", "face_covered", "two_in_one_hand", "too_big_to_hold", "thing_on_floor")
+# Things that belong on a desk or in a hand, never standing alone on the floor (2026-12-15, "Cursor Blink War": an
+# open laptop glowed on the floor under a sitter in four frames; both judges called her "sitting on laptops").
+HAND_THINGS = {"laptop", "phone", "book", "cup", "pen", "key", "note", "document", "envelope", "receipt", "credit_card",
+               "cash", "calculator", "camera", "headphones", "wallet", "ticket", "toast", "pizza", "apple", "popcorn",
+               "battery", "scissors", "flashlight", "hourglass", "microphone", "alarm_clock", "bottle", "price_tag"}
 EDGE_BAND = (0.9, 1.06)   # soles on screen in this band (share of the height) read as hanging off the bottom
 # A long video's captions sit at 0.9 of the height on a plate that starts near 0.86 (2026-12-15): soles there are
 # hidden behind it, so in a long video the feet stay above the plate.
@@ -140,6 +146,11 @@ def check(scene: dict, style, fmt: str, w: int, h: int) -> list[dict]:
                 continue
             if p.y < horizon - AIR_SLACK * h:
                 add("thing_in_air", p.ref, f"the {p.prop_id} stands above the floor")
+        for p in fs.props:
+            spec = pspecs.get(p.ref) or {}
+            if p.prop_id in HAND_THINGS and p.opacity >= 0.5 and not p.held_by and not spec.get("held_by") \
+                    and p.layer == "main" and p.ref not in moving:
+                add("thing_on_floor", p.ref, f"the {p.prop_id} stands alone on the floor")
         heads = _heads(rt, fs, k * dur)
         for ts in fs.texts:
             if ts.opacity < 0.5 or not ts.text.strip():
@@ -575,6 +586,25 @@ def _repair(scene: dict, issues: list[dict], fmt: str, style=None, w: int = 0, h
     if "words_on_face" in codes and "shot_keeps_feet_and_words_clear" not in done and style is not None \
             and _words_aside(scene, issues, style, fmt, w, h):
         done.append("words_moved_off_the_head")
+    loose = [i["ref"] for i in issues if i["code"] == "thing_on_floor"]
+    if loose:
+        people = [c for c in scene.get("characters") or [] if c.get("visible", True) and not c.get("in_vehicle")]
+        taken = {str(q.get("held_by") or "") for q in scene.get("props") or [] if q.get("held_by")}
+        for ref in loose:
+            q = next((q for q in scene.get("props") or [] if q.get("ref") == ref), None)
+            if q is None:
+                continue
+            qx = float(q.get("x", 0.5) or 0.5)
+            hand = next((f"{c['ref']}.{limb}" for c in sorted(people, key=lambda c: abs(float(c.get("x", 0.5) or 0.5) - qx))
+                         for limb in ("f", "b") if f"{c['ref']}.{limb}" not in taken), None)
+            if hand:
+                q["held_by"] = hand  # in the nearest free hand: a laptop on her lap, a phone in her hand
+                taken.add(hand)
+                done.append("thing_into_a_hand")
+            else:
+                q["visible"] = False  # nobody has a free hand: it is not drawn on the floor
+                scene["animation_events"] = [e for e in scene.get("animation_events") or [] if e.get("target") != ref]
+                done.append("loose_thing_left_out")
     big = {i["ref"]: i.get("scale") for i in issues if i["code"] == "too_big_to_hold"}
     for q in scene.get("props") or []:
         if isinstance(big.get(q.get("ref")), (int, float)) and big[q["ref"]] < float(q.get("scale", 1.0) or 1.0):

@@ -56,11 +56,15 @@ HARD = {
     "insert_without_her": dict(_scene([_sitter(pose="stand", x=0.3)], [{"ref": "c", "prop_id": "cat", "x": 0.75}],
                                       template="hallway"),
                                shots=[{"start": 0.0, "focus_x": 0.75, "focus_y": 0.52, "zoom": 2.0, "label": "insert"}]),
+    # Cursor Blink War (2026-12-15): an open laptop glowing on the floor in front of the sitter
+    "laptop_on_the_floor": _scene([_sitter()], [{"ref": "seat_a", "prop_id": "chair", "x": 0.3278},
+                                                {"ref": "lap", "prop_id": "laptop", "x": 0.45}]),
 }
 
 EXPECT = {"sitter_set_back": "off_the_seat", "sitter_moved_to_open_floor": None, "sitter_without_chair": "off_the_seat",
           "campfire_in_bedroom": "wrong_place", "person_in_the_air": "person_in_air", "box_in_the_air": "thing_in_air",
-          "tv_outdoors": "wrong_place", "walked_off_the_side": "person_off_side", "insert_without_her": "person_off_side"}
+          "tv_outdoors": "wrong_place", "walked_off_the_side": "person_off_side", "insert_without_her": "person_off_side",
+          "laptop_on_the_floor": "thing_on_floor"}
 
 
 @pytest.mark.parametrize("name", sorted(HARD))
