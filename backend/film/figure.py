@@ -384,7 +384,7 @@ def _pose_at(st: FigureState, u: float) -> Pose:
     return p
 
 
-@lru_cache(maxsize=4)    # consecutive frames share a state; more would only hold memory
+@lru_cache(maxsize=2)    # consecutive frames share a state; each entry is ~30 MB, so keep few (OOM on pilot 7)
 def _render(W: int, H: int, st_key: tuple, pose: Pose, u_key: float, look_key: tuple) -> Image.Image:
     name, frame, cue, t_cue = st_key
     bg_top, bg_bot, cool, accent = look_key
