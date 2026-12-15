@@ -500,7 +500,7 @@ Deploys can't remove it, because `ship.sh` only touches `/opt/projects/stickfram
 | 7 | Dev terminal, storage, integrations | Caddy to `stickframe-dev:7681/term/`: 200. `/work` and `/src` writable. `/prod` still read-only, and `stickframe.db` is readable (84 tables). `git ls-remote` over SSH works. Groq, Kaggle, Cloudflare API, Hugging Face and GitHub can be reached. |
 | 8 | Persistence | dev restart: rules applied again, still blocked, terminal 200. Dev recreated as a deploy would do it: the watcher applied the rules again within a second, still blocked, `/prod` still `rw=false`. Event stream killed: watcher restarted (`NRestarts=1`). Both tables deleted by hand: the timer restored them at about 2 min 15 s, while the timer still ran every 2 minutes; it now runs every minute to the second. A Docker daemon restart and a server reboot were **not** tested, because both would restart the live app; those are covered by the enabled units. |
 
-Counters after the first probe run: dev to app 16 packets dropped; dev TCP opens to the proxy 13 dropped; dev to host 80/443 4 rejected; the by-address and UDP rules 0. Inspect with `nft list table bridge sf_devfw` and `nft list table inet sf_devfw`; applies are logged in `journalctl -u sf-devfw-watch -u sf-devfw`.
+The counters reset each time the rules are applied again, which happens every minute and on any container event. Read them right after a probe. Counters after the first probe run: dev to app 16 packets dropped; dev TCP opens to the proxy 13 dropped; dev to host 80/443 4 rejected; the by-address and UDP rules 0. Inspect with `nft list table bridge sf_devfw` and `nft list table inet sf_devfw`; applies are logged in `journalctl -u sf-devfw-watch -u sf-devfw`.
 
 **Remaining exposure, stated plainly:** the dev box can still reach `studio.riaznur.com` through Cloudflare like any internet user. Cloudflare's addresses also serve the Cloudflare API, which the dev box needs, so this path can't be blocked by IP. It stops at Caddy's `basic_auth`. The dev box doesn't hold that password: it isn't in `secrets-dev.env`, and only its hash sits in the Caddyfile, which isn't mounted in the dev box. So production can be changed from the dev box only by someone who has the studio login. Closing even that would need a change to the shared Caddy configuration, for example refusing `studio.riaznur.com` requests whose `CF-Connecting-IP` is this server's own address. That is not done.
 
@@ -511,4 +511,29 @@ systemctl disable --now sf-devfw-watch.service sf-devfw.timer sf-devfw.service
 nft delete table bridge sf_devfw; nft delete table inet sf_devfw
 rm /etc/systemd/system/sf-devfw*.service /etc/systemd/system/sf-devfw.timer && systemctl daemon-reload
 ```
+
+## 21. Final read-only security check (2026-12-15, 19:50–20:00 UTC)
+
+The owner decided that the studio login is enough for the public-hostname path. Caddy was not changed, and nothing was restarted. Every check here only reads.
+
+### 21.1 Accepted residual exposure: the public login page
+
+`studio.riaznur.com` is intentionally reachable from the internet, through Cloudflare, like any public site. Anyone, the dev box included, can reach its login prompt. Caddy's `basic_auth` covers the whole site, `/term*` included, before any request reaches the app or the dev terminal. The owner accepted this on 2026-12-15 as normal internet-facing access, not an internal isolation bypass. The page is **not** inaccessible.
+
+### 21.2 Results
+
+| # | Check | Result |
+|---|---|---|
+| 1 | No studio password, session cookie, auth token or saved browser session in the dev box | **Pass.** No environment variable named like a login. No browser profile, cookie jar, `.har`, `.netrc`, `.git-credentials` or git credential helper. No shell history. No `user:pass@studio` URL or `Authorization: Basic` value in `/home/sf`, `/work` or `/src`. `~/.ssh` holds only the git key, its config and `known_hosts`. Basic auth uses no session cookie, and `ttyd` runs without its own credential. The Caddyfile, which holds only a bcrypt hash, isn't mounted in the dev box. |
+| 2 | Requests without the login can't read data or write | **Pass.** Through Cloudflare: `/`, `/api/health`, `/api/projects`, `/api/openapi.json`, `/term/` and a `POST` with `X-StickFrame: 1` all return 401, and so does a wrong password. Sent straight to this server's address with the studio host name, skipping Cloudflare: 401 over HTTPS, and plain HTTP only redirects (308). |
+| 3 | Every production API write needs authentication and authorization | **Partly.** From the internet, every write needs the studio login, which is authentication. There is no authorization: it is a single shared user with full access, and the app has no login or roles of its own. Inside the server, the only guard is the network. The dev box is now blocked (section 20), but the other projects' containers on `riaznur_proxy` (`riaznur-web`, `restock-web-1`, `riley-web`, `timeline-staging-web-1`, `timeline-staging-api-1`, `lantern-app-1`) share the bridge with `stickframe-web:8765` and could call it without a login. That is inferred from the network layout. It wasn't tested, so that nothing had to run inside other projects' containers. |
+| 4 | Login protections and rate limiting active | **Not met.** The password is stored as a bcrypt hash, and all traffic to the studio host name goes through Cloudflare (`server: cloudflare`). But nothing at the server limits login attempts: Caddy has no rate-limit module, and fail2ban runs only the `sshd` jail. Cloudflare's own rate-limit or WAF settings can't be seen from the server. The server also answers on its own address directly (`DOCKER-USER` is empty, and published ports bypass UFW), so any Cloudflare-only limit can be bypassed. This is about the public site, not the dev box. Closing it needs a Caddy, Cloudflare or host-firewall change, which is the owner's call. |
+| 5 | Internal firewall still effective | **Pass.** `sf-devfw-watch` and `sf-devfw.timer` are active, and `sf-devfw.service` is enabled. A new probe from the dev box: app timeout, proxy timeout, host 80/443 refused, outside APIs connected. Counters show the drops. |
+| 6 | `/prod` read-only | **Pass.** Docker `RW=false`, the kernel mount is `ro`, and a write fails with `Read-only file system`. |
+| 7 | Safeguards preserved | **Pass.** Host compose: dev uses `secrets-dev.env` and `/prod:ro`. The live container is the same, started `2026-12-15T09:04:47Z`, health 200. `agency.db` still has `paused = true`. `main` is still at `54cdfdc`. Nothing was merged, deployed or published. |
+
+### 21.3 Status
+
+- **Dev box isolation:** sufficient for the next architecture phase. The dev box can't write production files, can't reach the live app or its proxy from inside the server, and holds no login. It can reach the public login page like any visitor, which is accepted exposure (21.1).
+- **Open production findings, outside the dev box and for the owner to decide:** no login rate limiting at the server (check 4); no authorization or in-app authentication (check 3); and other projects' containers on the shared network can reach the app without a login (check 3). None of these was changed.
 
