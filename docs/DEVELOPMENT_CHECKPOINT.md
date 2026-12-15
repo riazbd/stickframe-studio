@@ -352,13 +352,13 @@ These are facts from the code and measurements. The narration has **not** been l
   - memory 1.2 GB (`memory.max` 1258291200) and 1 CPU (`cpu.max` 100000/100000);
   - runs as user `sf`;
   - a cut 8 render takes about 10 minutes to render plus about 9 minutes of checks, peaking near the memory limit, mostly page cache.
-- **Important risk found while writing this:** `/prod` is mounted **read-write** in the dev container, and `sf` can write to `/prod/data/stickframe.db`. It has been treated as read-only by rule only. Nothing has written to it.
+- **Dev isolation:** fixed and verified on 2026-12-15. See section 19.
 
 ## 18. Safe next development steps
 
 Each step is for the owner to approve. None has been started.
 
-1. **Make `/prod` read-only in the dev container.** This is an infrastructure change for the owner, and it needs a container restart.
+1. ~~Make `/prod` read-only in the dev container.~~ Done on 2026-12-15 (section 19). One network path to production remains open; see 19.4.
 2. **Pin the Chatterbox package version** and record it in each run's result, so the voice can't drift.
 3. **Teach the model planner the figure framings and the screen word,** then render a pilot from a *model* plan against the cut 8 baseline.
 4. **Character polish** within the current rig: drawn fingers, and a truer wide framing for the closing shot.
@@ -375,3 +375,61 @@ Each step is for the owner to approve. None has been started.
    This is the sequence in `docs/FILM_ENGINE.md`.
 
 Production stays paused. Nothing in this checkpoint changes code, data or settings.
+
+## 19. Dev environment isolation (verified 2026-12-15, 19:10–19:25 UTC)
+
+The owner asked for production data to be read-only from the dev box. What was changed, and what was checked afterwards.
+
+### 19.1 Before the change
+
+- Checkpoint `b268735` was on `origin/redesign/illustrated-film`, in the local clone and in dev `/src` (clean). `main` was untouched at `54cdfdc`.
+- No pilot, render, test or Kaggle process was running in `stickframe-dev` (only `tini` and `ttyd`).
+- Files that live only in the container layer, and would be lost on recreate, were copied to `/work/preserve-20261215/`: `~/.gitconfig`, the render logs `/tmp/r3.txt` to `/tmp/r8b.txt`, `/tmp/patch.py` and `/tmp/tile6.jpg`. `~/.gitconfig` was put back after the restart.
+- The host compose file was backed up as `/opt/projects/stickframe/compose.yml.bak-20261215`.
+
+### 19.2 What changed (dev service only)
+
+In `/opt/projects/stickframe/compose.yml`, and the same in this branch's `deploy/compose.yml`:
+
+| | Before | After |
+|---|---|---|
+| Production work dir | `./work:/prod` (read-write) | `./work:/prod:ro` |
+| Secrets | `env_file: ./secrets.env` (all 21 keys) | `env_file: ./secrets-dev.env` (13 keys) |
+
+`secrets-dev.env` sits beside `secrets.env` on the host (mode 600, root). It is `secrets.env` without these 8 keys: `YOUTUBE_OAUTH`, `DRIVE_OAUTH`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `CLOUDFLARE_GLOBAL_API_KEY`, `CLOUDFLARE_EMAIL`. Why: the YouTube OAuth token can change the live channel, the Drive token writes production backups, Telegram sends messages, Modal spends money, and the Cloudflare Global API Key controls the whole Cloudflare account. The painter and text providers use `CLOUDFLARE_API_TOKEN` first (`text_providers.py`, `auth_mode`), so dropping the global key changes nothing for them. The dev keyring is the null backend, so environment variables are the only source of secrets in the dev box.
+
+The container was recreated with `docker compose up -d --no-deps --no-build --pull never dev`. `stickframe-web` kept the same container id and start time (`2026-12-15T09:04:47Z`), and its `/api/health` answered 200 afterwards. No other container or service was touched.
+
+### 19.3 Verified afterwards
+
+| Check | Result |
+|---|---|
+| Docker mount table | `/prod rw=false`, `/src/models rw=false`; `/src`, `/work` and `~/.ssh` rw |
+| Kernel mount | `/prod` is `ro` in `/proc/mounts` |
+| Read `stickframe.db` | 84 tables via `?mode=ro`, from `sqlite3` and from Python |
+| Read `agency.db` | Needs `?mode=ro&immutable=1`, because it is in WAL mode and SQLite can't open its lock files on a read-only mount. Read that way, it shows `paused = true`. Plain `?mode=ro` fails with SQLite error 14. |
+| `touch`, `mkdir`, Python `open(..., "w")` under `/prod` | all denied: Read-only file system |
+| SQLite write to `/prod/data/stickframe.db` | denied: attempt to write a readonly database |
+| `/work`, `/src` writable | yes |
+| Git in `/src` | `b268735`, clean, identity restored |
+| Removed keys absent from the dev environment | yes, all 8 |
+| Keys the pilot needs (Groq, Kaggle, Cloudflare token and account id, Gemini, OpenRouter, HF, Pixabay, Freesound, YouTube API key, NVIDIA, Mistral) | present |
+| `tests/test_film.py` in the dev box | 41 passed |
+| Fast suite in the dev box, one file per process | 491 passed, 0 failed, 3 deselected (56 files) |
+
+Running the whole fast suite as one process in the dev box was killed by the container's 1.2 GB memory cap at about 73% (kernel OOM, about 1.2 GB resident). That is the dev box's existing limit, not the isolation; file by file, everything passes. Run the suite per file in the dev box, or on a bigger machine.
+
+Nothing in the app code reads `/prod`. Only the pilot script copies narration from it, and copying is a read.
+
+### 19.4 What is still open (not changed)
+
+- **No database server.** StickFrame uses SQLite files only. No Postgres or Redis host from other projects on this VPS can be resolved from the dev box, so there are no database network credentials to restrict.
+- **The live app's HTTP API is reachable from the dev box.** Both containers sit on the shared `riaznur_proxy` network. `stickframe-web:8765` answers the dev box. The app's only guard is a `Host` header allow-list (`127.0.0.1`, `localhost`) and an `X-StickFrame: 1` header on writes, and any client can send both. A GET with a spoofed `Host` returned 200. So code in the dev box *could* write production data by calling the live API, though no file or database path allows it any more. Closing this needs either a host firewall rule (dev to web on port 8765) or a dev-only network, which would also cut the dev box's browser terminal unless Caddy joins that network. Both change shared infrastructure, so they are the owner's call. Nothing in the dev code calls this API.
+- **Deploys from `main` would undo the isolation.** `deploy/ship.sh` copies `app/deploy/compose.yml` over the host's `compose.yml` and rebuilds the dev box. `main` still has the old dev service, so a deploy from `main` before this branch is merged would put `/prod` back to read-write and restore all 21 keys. Re-check section 19.3 after any deploy. Merging this branch carries the fix.
+- **`~/.ssh` (`devkeys`) stays read-write.** It holds the dev box's git key, which is needed to push.
+- **The GitHub `vps.yml` workflow runs as root on the host.** It can still write anywhere, `/opt/projects/stickframe/work` included. It is the operator's channel, not part of the dev box.
+
+### 19.5 To undo
+
+`cp compose.yml.bak-20261215 compose.yml && docker compose up -d --no-deps --no-build dev` in `/opt/projects/stickframe`.
+

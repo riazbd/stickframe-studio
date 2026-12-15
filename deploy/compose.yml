@@ -22,12 +22,12 @@ services:
     image: stickframe-dev:latest
     container_name: stickframe-dev
     restart: unless-stopped
-    env_file: ./secrets.env
+    env_file: ./secrets-dev.env  # no YouTube/Drive OAuth, Telegram, Modal or Cloudflare global key
     volumes:
       - ./src:/src
       - ./devwork:/work
       - ./models:/src/models:ro
-      - ./work:/prod
+      - ./work:/prod:ro  # production data, read-only
       - ./devkeys:/home/sf/.ssh
     cpus: 1.0
     mem_limit: 1200m
