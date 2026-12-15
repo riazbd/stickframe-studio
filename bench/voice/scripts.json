@@ -1,0 +1,13 @@
+{
+ "note": "Phase B blind voice audition scripts (2026-12-15). Same text for every voice. Written for the channel's tone; no diagnosis, treatment or statistics.",
+ "scripts": [
+  {"id": "s1", "style": "conversational",
+   "text": "So you open the laptop to pay one bill. Just one. Then a tab about cheap flights catches your eye, and twenty minutes later you know everything about Lisbon in March. The bill is still sitting there, open, patient, slightly judgmental. Here's a trick that helps: before you open anything else, say the task out loud. It sounds silly. It works more often than you'd think."},
+  {"id": "s2", "style": "reflective",
+   "text": "Some evenings the house goes quiet and the list in your head gets louder. Not the big things. The small ones you meant to do on Tuesday, and then on Wednesday. It's easy to read that list as proof of something about you. It isn't. It's just a list. Pick one line, the smallest one, and let the rest wait until morning. Tomorrow can carry some of it."},
+  {"id": "s3", "style": "energetic hook",
+   "text": "Stop. Before you scroll, try this. Set a timer for five minutes. Not twenty-five. Five. Pick the task you've been dodging all week and do only the first, tiniest piece. Open the document. Write one ugly sentence. When the timer rings, you're allowed to quit. Most days you won't. That's the whole trick, and it costs you nothing but five minutes."},
+  {"id": "s4", "style": "serious persuasive",
+   "text": "Here's something worth saying plainly. Missing a deadline once doesn't define your work, and it doesn't erase what you've already done well. What matters is what happens next. Tell the person who's waiting, early and honestly. Offer a new date you can actually keep. Then protect that date like it matters, because it does. People remember how you recover far longer than how you slipped."}
+ ]
+}
