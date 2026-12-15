@@ -489,7 +489,6 @@ save()
 def build_job(out: Path) -> dict:
     an = json.loads((out / "analysis.json").read_text())
     jp = json.loads((out / "job_pieces.json").read_text())
-    k = blind_key(out)
     tags = {c["name"]: c["tag"] for c in vb.CONFIGS}
     rows = {(r["script"], r["config"]): r for r in an["clips"]}
     clips = {}
