@@ -915,6 +915,56 @@ def gates(M: dict) -> dict:
     return res
 
 
+EVALUATOR_METRICS = ["dnsmos_ovrl", "dnsmos_sig", "dnsmos_p808", "distillmos", "aes_pq", "aes_ce", "squim_stoi",
+                     "squim_pesq", "squim_si_sdr", "qwen_natural", "qwen_prosody", "qwen_pacing", "qwen_clarity",
+                     "qwen_artifacts", "qwen_style"]
+
+
+def anchor_check(out: Path, main: dict) -> dict | None:
+    """For every evaluator: how often each known-worse copy scored below its own source, the mean drop, and how far
+    a second run's scores of the real clips moved from the first run's."""
+    rp = out / "eval" / "result_anchors.json"
+    if not rp.exists():
+        return None
+    r = json.loads(rp.read_text())
+    clips = r.get("clips") or {}
+    qa = (r.get("qwen") or {}).get("abs") or {}
+    names = {"natural": "qwen_natural", "prosody": "qwen_prosody", "pacing": "qwen_pacing", "clarity": "qwen_clarity",
+             "artifacts": "qwen_artifacts", "style": "qwen_style"}
+    def val(k, m):
+        if m.startswith("qwen_"):
+            q = next((a for a, b in names.items() if b == m), None)
+            return (qa.get(k) or {}).get(q)
+        return (clips.get(k) or {}).get(m)
+    kinds = sorted({k.split("~")[1] for k in clips if "~" in k})
+    res = {"kinds": kinds, "metrics": {}, "errors": r.get("errors"), "n_anchors": r.get("n_anchors")}
+    for m in EVALUATOR_METRICS:
+        row = {}
+        for kind in kinds:
+            pairs = [(val(k.split("~")[0], m), val(k, m)) for k in clips if k.endswith("~" + kind)]
+            pairs = [(a, b) for a, b in pairs if a is not None and b is not None]
+            if pairs:
+                row[kind] = {"below_source": f"{sum(b < a for a, b in pairs)}/{len(pairs)}",
+                             "mean_drop": round(float(np.mean([a - b for a, b in pairs])), 4)}
+        rerun = [abs(val(k, m) - main[k][m]) for k in main
+                 if "~" not in k and main[k].get(m) is not None and val(k, m) is not None]
+        caught = sum(int(v["below_source"].split("/")[0]) for v in row.values())
+        total = sum(int(v["below_source"].split("/")[1]) for v in row.values())
+        res["metrics"][m] = {"anchors": row, "caught": f"{caught}/{total}",
+                             "rerun_max_abs_diff": round(max(rerun), 4) if rerun else None}
+    # the judge's pairwise answers on anchor against source, both orders averaged
+    pr = [p for p in ((r.get("qwen") or {}).get("pairs") or []) if p.get("script") == "anchor"]
+    pref = {}
+    for p in pr:
+        a, b = p["first"], p["second"]
+        anchor_first = "~" in a
+        k = a if anchor_first else b
+        pref.setdefault(k, []).append(1 - p["p_first"] if anchor_first else p["p_first"])
+    res["qwen_pairwise_prefers_source"] = {k: round(float(np.mean(v)), 3) for k, v in sorted(pref.items())}
+    res["qwen_pairwise_first_bias"] = round(float(np.mean([p["p_first"] for p in pr])), 3) if pr else None
+    return res
+
+
 def step_score(out: Path) -> dict:
     M, diag = collect_metrics(out)
     fams, w = RULE["families"], {f: v["weight"] for f, v in RULE["families"].items()}
@@ -1010,6 +1060,25 @@ def step_score(out: Path) -> dict:
         "naturalness_orders": agree, "confidence": level, "best_chatterbox_24k_setting": default_perf,
         "per_style": per_style, "position_bias_first": diag.get("position_bias"),
     }
+    sel["anchor_check"] = anchor_check(out, M)
+    # sensitivity (not the rule): the same scoring using only the evaluators that put at least 3 in 4 known-worse
+    # copies below their source
+    if sel["anchor_check"]:
+        good = {m for m, v in sel["anchor_check"]["metrics"].items()
+                if v["caught"] and int(v["caught"].split("/")[1]) and
+                int(v["caught"].split("/")[0]) / int(v["caught"].split("/")[1]) >= 0.75}
+        good |= {m for f in fams.values() for m in f["metrics"] if m not in EVALUATOR_METRICS and m != "qwen_pairwise"}
+        if sel["anchor_check"]["qwen_pairwise_prefers_source"] and np.mean(
+                list(sel["anchor_check"]["qwen_pairwise_prefers_source"].values())) >= 0.75:
+            good.add("qwen_pairwise")
+        sub_f = {f: {"weight": v["weight"], "metrics": [m for m in v["metrics"] if m in good]} for f, v in fams.items()}
+        sub_f = {f: v for f, v in sub_f.items() if v["metrics"]}
+        sc2 = by_config(M, score(M, sub_f, {f: v["weight"] for f, v in sub_f.items()}))
+        el2 = {c: v for c, v in sc2.items() if gate[c]["pass"]}
+        sel["sensitivity_valid_evaluators_only"] = {
+            "evaluators": sorted(good & set(EVALUATOR_METRICS + ["qwen_pairwise"])),
+            "scores": {c: round(v, 3) for c, v in sorted(sc2.items(), key=lambda x: -x[1])},
+            "top": max(el2, key=el2.get) if el2 else None}
     (out / "eval" / "metrics.json").write_text(json.dumps(M, indent=1))
     (out / "eval" / "selection.json").write_text(json.dumps({**sel, "diagnostics": diag}, indent=1))
     log("overall", sel["overall_scores"])
