@@ -108,6 +108,16 @@ def pick_fresh(cands: list[dict], recent: list[str]) -> dict:
     return cands[0]
 
 
+IDEA_TRIES = 2   # drafts of one idea before the next idea gets the remaining drafts
+
+
+def next_idea(cands: list[dict], tried: list[dict], recent: list[str]) -> dict | None:
+    """The best fresh idea not tried yet in this video, or None when there is no other idea."""
+    titles = {str(t.get("title") or "") for t in tried}
+    rest = [c for c in cands if str(c.get("title") or "") not in titles]
+    return pick_fresh(rest, recent) if rest else None
+
+
 STORYBOARD_TRIES = 2
 # A storyboard is asked for in parts of 10 lines (a story Short has 3, a long video 8-12), and on a day the fast free
 # models are used up each part takes about 5 minutes: the $5 Habit Short's 3 parts ran past 15 minutes (2026-12-13).
@@ -338,6 +348,19 @@ class Factory:
         except Exception as e:
             raise FactoryError(f"[{pid}] {e}") from e
 
+    def _choose(self, pid: str, cand: dict, log) -> dict:
+        idea = {k: v for k, v in cand.items() if k not in ("score", "source")}
+        self.post(f"/projects/{pid}/ideas/choose", idea)
+        # The project name is what StickFrame's originality check compares new ideas against.
+        self._ok(self.c.patch(f"/projects/{pid}", json={"name": str(idea.get("title") or "")[:190] or pid}))
+        log(f"idea: {idea.get('title')}")
+        return idea
+
+    def _settle(self, pid: str, brief: str, idea: dict) -> str:
+        notes = settle_place(brief, idea)
+        self._ok(self.c.patch(f"/projects/{pid}", json={"settings": {"notes": notes[:4000]}}))
+        return notes
+
     def _run(self, pid: str, niche: dict, notes: str, log, fmt: str = "short", min_words: int | None = None) -> dict:
         min_words = min_words or (playbook.LONG["min_words"] if fmt == "long" else MIN_WORDS)
         self.wait(self.post(f"/projects/{pid}/ideas/generate", {"topic": niche["topic"], "pillar": niche["pillar"],
@@ -347,15 +370,10 @@ class Factory:
             raise FactoryError("no ideas")
         cands.sort(key=lambda i: (i.get("score") or {}).get("total", 0) if isinstance(i.get("score"), dict) else (i.get("score") or 0),
                    reverse=True)
-        idea = {k: v for k, v in pick_fresh(cands, getattr(self, "recent", [])).items() if k not in ("score", "source")}
-        self.post(f"/projects/{pid}/ideas/choose", idea)
-        # The project name is what StickFrame's originality check compares new ideas against.
-        self._ok(self.c.patch(f"/projects/{pid}", json={"name": str(idea.get("title") or "")[:190] or pid}))
-        log(f"idea: {idea.get('title')}")
-        settled = settle_place(notes, idea)
-        if settled != notes:
-            notes = settled
-            self._ok(self.c.patch(f"/projects/{pid}", json={"settings": {"notes": notes[:4000]}}))
+        brief = notes
+        idea = self._choose(pid, pick_fresh(cands, getattr(self, "recent", [])), log)
+        notes = self._settle(pid, brief, idea)
+        tried = [idea]
 
         sc, fallback = None, None
         for attempt in range(4):
@@ -394,6 +412,15 @@ class Factory:
             if verdict["verdict"] != "pass":
                 log(f"script attempt {attempt + 1} failed the story check ({verdict['score']}): "
                     + "; ".join(verdict.get("problems") or [])[:300])
+                nxt = next_idea(cands, tried, getattr(self, "recent", [])) if attempt == IDEA_TRIES - 1 else None
+                if nxt is not None:
+                    # 2026-12-15: "The Echoed Promise" (a 5 vs 7 o'clock mix-up) failed all four drafts on the same
+                    # timeline knot: a premise that fails twice is the cause, so the last drafts try the next idea.
+                    log("this idea failed the story check twice: trying the next idea")
+                    idea = self._choose(pid, nxt, log)
+                    tried.append(idea)
+                    notes = self._settle(pid, brief, idea)
+                    continue
                 notes = story_check.notes_for_rewrite(notes, verdict)
                 self._ok(self.c.patch(f"/projects/{pid}", json={"settings": {"notes": notes[:4000]}}))
                 continue

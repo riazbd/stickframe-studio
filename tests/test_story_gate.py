@@ -68,3 +68,10 @@ def test_recent_titles_include_the_chosen_idea(monkeypatch):
         {"title": "The Sunk Cost Trap: 40 Hours Lost", "idea": '{"title": "The Sunk Cost Swing Set"}'},
         {"title": None, "idea": None}])
     assert strategist.recent_titles("n1") == ["The Sunk Cost Trap: 40 Hours Lost", "The Sunk Cost Swing Set"]
+
+
+def test_next_idea_skips_tried_ideas():
+    from agency.factory import next_idea
+    cands = [{"title": "The Echoed Promise"}, {"title": "The Laundry Pile Summit"}, {"title": "The Phone in the Fridge"}]
+    assert next_idea(cands, [{"title": "The Echoed Promise"}], [])["title"] == "The Laundry Pile Summit"
+    assert next_idea(cands, cands, []) is None
