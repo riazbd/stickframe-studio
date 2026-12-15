@@ -365,7 +365,8 @@ def condense(prompt: str) -> str:
 def build_source(jobs: list[dict]) -> str:
     clean = []
     for i, j in enumerate(jobs[:MAX_JOBS]):
-        clean.append({"name": f"img{i:02d}", "prompt": condense(j["prompt"]),
+        # raw: a film shot's prompt (backend/film/paint.py) is already short and ordered for SDXL's 77 tokens
+        clean.append({"name": f"img{i:02d}", "prompt": str(j["prompt"])[:1200] if j.get("raw") else condense(j["prompt"]),
                       "width": max(256, min(2048, int(j["width"]) // 16 * 16)),
                       "height": max(256, min(2048, int(j["height"]) // 16 * 16)),
                       "seed": int(j.get("seed", 0)) % (2 ** 31)})

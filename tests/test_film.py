@@ -1,0 +1,184 @@
+"""The film engine (backend/film): plan validation, beats, document tracks, drawing, sound plan and checks."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from backend.audio import audio_io
+from backend.film import beats as B
+from backend.film import editor, graphics as g, planner, qc
+from backend.film.shots import DocOp, Shot, paint_subject, sanitize
+
+
+def _speech(path: Path, words: int, rate: float = 2.6) -> Path:
+    """Fake narration: one noise burst per word with short pauses, so the silence finder sees words."""
+    sr = audio_io.SR
+    out = [np.zeros(int(0.08 * sr))]
+    rng = np.random.default_rng(words)
+    for i in range(words):
+        n = int(sr / rate * 0.75)
+        env = np.sin(np.linspace(0, np.pi, n)) ** 0.5
+        out.append((rng.standard_normal(n) * 0.2 * env).astype(np.float32))
+        out.append(np.zeros(int(sr / rate * (0.25 if i % 4 else 0.6))))
+    audio_io.write_wav(path, np.concatenate(out).astype(np.float32))
+    return path
+
+
+# ------------------------------------------------------------------ plan validation
+def test_sanitize_clamps_unknowns_and_covers_every_beat():
+    raw = {"shots": [{"beats": ["b01"], "type": "hologram", "camera": "orbit", "subject": "your tired face"},
+                     {"beats": ["b03", "b01"], "type": "kinetic_text", "text": "invented slogan"},
+                     "nonsense"]}
+    text = {"b01": "The cursor blinks.", "b02": "You don't.", "b03": "Who wins tonight?"}
+    shots, notes = sanitize(raw, ["b01", "b02", "b03"], text)
+    assert [s.beat_ids for s in shots] == [["b01"], ["b02"], ["b03"]]
+    assert shots[0].type == "detail_insert" and shots[0].camera == "push_in"
+    assert "face" not in shots[0].subject and "your" not in shots[0].subject
+    assert shots[1].type == "kinetic_text" and shots[1].text == "You don't."          # uncovered beat -> its own words
+    assert shots[2].text == "Who wins tonight?"                                         # invented words replaced
+    assert [s.id for s in shots] == ["shot_01", "shot_02", "shot_03"]
+    assert any("unknown type" in n for n in notes)
+
+
+def test_paint_subject_never_names_people():
+    assert paint_subject("a man rubbing his eyes at a desk") == "a rubbing at a desk"
+    assert paint_subject("you") == "an empty desk at night"
+
+
+def test_rule_planner_and_variety_repair():
+    bs = [B.Beat(f"b{i:02d}", "s", t, i * 2.0, i * 2.0 + 1.5) for i, t in enumerate(
+        ["The cursor blinks.", "You type a title.", "Backspace again.", "You delete it.", "Phone buzzes.",
+         "Three minutes pass.", "Goodnight?"], 1)]
+    p = planner.plan("t", bs, {}, use_model=False)
+    shots = p["shots"]
+    assert len(shots) == len(bs) and shots[0].type == "kinetic_text" and shots[-1].type == "kinetic_text"
+    assert {s.type for s in shots} >= {"screen_doc", "phone_notify", "clock"}
+    assert not planner.variety_problems(shots)
+
+
+# ------------------------------------------------------------------ beats
+def test_beats_follow_the_audio(tmp_path):
+    a = _speech(tmp_path / "a.wav", 8)
+    b = _speech(tmp_path / "b.wav", 5)
+    clips, end = B.place_clips([{"id": "s1", "text": "The cursor blinks. You don't. Who wins tonight?", "path": a},
+                                {"id": "s2", "text": "Blank document. Type something.", "path": b}])
+    assert clips[0]["start"] == B.LEAD_IN and clips[1]["start"] > clips[0]["start"] + clips[0]["duration"]
+    words = B.words_for(clips)
+    assert len(words) == 12
+    beats = B.make_beats(clips, words)
+    assert all(b.dur >= B.MIN_BEAT - 1e-6 or b is beats[-1] for b in beats)
+    assert " ".join(b.text for b in beats).split() == [w.text for w in words]
+    bounds = B.shot_bounds(beats, [[b.id] for b in beats], end)
+    assert bounds[0][0] == 0 and bounds[-1][1] == end
+    for (s, _), bt in zip(bounds[1:], beats[1:]):
+        assert bt.start - 0.13 <= s <= bt.start
+
+
+# ------------------------------------------------------------------ document
+def test_doc_track_types_deletes_and_carries_over():
+    s1 = Shot("shot_01", ["b01"], "screen_doc", ops=[DocOp("type", "Project Notes")])
+    t1 = g.doc_track(s1, 3.0, g.DocState())
+    assert t1.end.text == "Project Notes" and t1.at(0.0)[0] == "" and t1.at(3.0)[0] == "Project Notes"
+    assert len([x for x in t1.sounds if x[1] == "click"]) == len("ProjectNotes")
+    times = [k[0] for k in t1.keys]
+    assert times == sorted(times) and times[-1] < 3.0
+    s2 = Shot("shot_02", ["b02"], "screen_doc", ops=[DocOp("backspace_all"), DocOp("type", "Okay")])
+    t2 = g.doc_track(s2, 3.0, t1.end)
+    assert t2.at(0.0)[0] == "Project Notes" and t2.end.text == "Okay"
+    s3 = Shot("shot_03", ["b03"], "screen_doc", ops=[DocOp("highlight"), DocOp("delete")])
+    t3 = g.doc_track(s3, 2.0, t2.end)
+    assert any(sel for _, _, sel in t3.keys) and t3.end.text == ""
+
+
+@pytest.mark.parametrize("typ", ["screen_doc", "phone_notify", "clock", "kinetic_text", "compare"])
+def test_every_code_shot_draws(typ):
+    s = Shot("shot_01", ["b01"], typ, text="The cursor blinks", ops=[DocOp("type", "Okay")], clock_from="2:47",
+             clock_to="2:50", left="cursor", right="breath", frame="close")
+    tr = g.doc_track(s, 3.0, g.DocState())
+    for u in (0.0, 1.5, 2.95):
+        tl = editor.Timeline(shots=[s], beats=[B.Beat("b01", "s", "The cursor blinks", 0, 3)], words=[], clips=[], end=3.0,
+                             W=540, H=960, tracks={s.id: tr})
+        s.start, s.end = 0.0, 3.0
+        img = editor.frame_at(tl, s, u, editor._Pictures(540, 960), g.NIGHT, None)
+        assert img.size == (540, 960)
+        a = np.asarray(img)
+        assert a.std() > 4   # not a blank frame
+
+
+def test_clock_reaches_its_end_time_and_ticks():
+    s = Shot("shot_01", ["b01"], "clock", clock_from="2:47", clock_to="2:50")
+    assert g.clock_value(s, 0.0, 3.0)[0] == "2:47" and g.clock_value(s, 3.0, 3.0)[0] == "2:50"
+    assert len(g.clock_ticks(s, 3.0)) == 3
+
+
+def test_camera_box_stays_inside_the_picture():
+    for cam in ("still", "push_in", "pull_out", "pan_left", "pan_right", "drift_up", "drift_down"):
+        for k in (0.0, 0.5, 1.0):
+            x0, y0, x1, y1 = editor.camera_box(cam, k, 1253, 2228, 1080, 1920)
+            assert x0 >= -1e-6 and y0 >= -1e-6 and x1 <= 1253 + 1e-6 and y1 <= 2228 + 1e-6
+            assert abs((x1 - x0) / (y1 - y0) - 1080 / 1920) < 1e-3
+
+
+# ------------------------------------------------------------------ sound and checks
+def _timeline(tmp_path) -> editor.Timeline:
+    a = _speech(tmp_path / "a.wav", 6)
+    b = _speech(tmp_path / "b.wav", 6)
+    clips, end = B.place_clips([{"id": "s1", "text": "Blank document. You type Okay.", "path": a},
+                                {"id": "s2", "text": "Phone lights up. You refuse it.", "path": b}])
+    words = B.words_for(clips)
+    beats = B.make_beats(clips, words)
+    raw = {"shots": [{"beats": [beats[0].id], "type": "screen_doc", "ops": [{"op": "type", "text": "Okay"}]}]
+           + [{"beats": [bt.id], "type": "phone_notify" if "Phone" in bt.text else "kinetic_text"} for i, bt in enumerate(beats[1:], 1)]}
+    shots, _ = sanitize(raw, [b.id for b in beats], {b.id: b.text for b in beats})
+    for s, (x, y) in zip(shots, B.shot_bounds(beats, [s.beat_ids for s in shots], end)):
+        s.start, s.end = x, y
+    tl = editor.Timeline(shots=shots, beats=beats, words=words, clips=clips, end=end, W=540, H=960)
+    editor.prepare(tl)
+    return tl
+
+
+def test_sound_plan_and_temporal_checks(tmp_path):
+    tl = _timeline(tmp_path)
+    plan = editor.sound_plan(tl)
+    names = [x["sfx"] for x in plan["sfx"]]
+    assert "click" in names and "phone_buzz" in names
+    assert len(plan["narration"]) == 2
+    res = qc.temporal(tl, plan)
+    assert all(r["ok"] for r in res), [r for r in res if not r["ok"]]
+    # a sound moved off its shot is caught
+    plan["sfx"].append({"sfx": "phone_buzz", "at": 0.5, "volume_db": -20})
+    assert not next(r for r in qc.temporal(tl, plan) if "buzz" in r["check"])["ok"]
+
+
+def test_semantic_check_without_answers_is_not_a_pass(tmp_path):
+    tl = _timeline(tmp_path)
+    from PIL import Image
+    fr = {}
+    for s in tl.shots:
+        p = tmp_path / f"{s.id}.png"
+        Image.new("RGB", (54, 96), (30, 30, 30)).save(p)
+        fr[s.id] = p
+    res = qc.semantic(tl, fr, ask=lambda *a, **k: [])
+    assert res and all(r["level"] == "unchecked" for r in res)
+    assert not qc.summary(res)["passed"]
+    good = qc.semantic(tl, fr, ask=lambda *a, **k: [{"model": "m", "matches": True, "readable": True, "defect": False}])
+    assert qc.summary(good)["passed"]
+
+
+def test_dhash_tells_different_pictures_apart():
+    from PIL import Image
+    a = Image.linear_gradient("L").convert("RGB")
+    b = a.transpose(Image.FLIP_TOP_BOTTOM)
+    assert qc.hamming(qc.dhash(a), qc.dhash(a)) == 0 and qc.hamming(qc.dhash(a), qc.dhash(b)) > 20
+
+
+@pytest.mark.slow
+def test_small_film_renders_and_passes_hard_checks(tmp_path):
+    tl = _timeline(tmp_path)
+    rr = editor.render(tl, tmp_path, "t")
+    fr = qc.frames(Path(rr["path"]), tl, tmp_path / "frames")
+    res = qc.hard(tl, Path(rr["path"]), fr, rr["audio"], rr["video"]["caption_box"])
+    enc = next(r for r in res if r["check"].startswith("encoding"))
+    assert enc["ok"], enc
