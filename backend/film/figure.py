@@ -97,7 +97,7 @@ class _View:
             fx, fy = head_xy[0] + 70, head_xy[1] + 150
         elif frame == "medium":   # the face and the laptop screen together, for words about looking at the screen
             self.z = 1.5
-            fx, fy = 600.0, 1180.0
+            fx, fy = 570.0, 1180.0
         elif frame == "wide":     # the whole room with the figure well inside it, for the closing lines
             self.z = 1.15
             fx, fy = 480.0, 1160.0
