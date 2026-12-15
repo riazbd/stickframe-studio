@@ -69,7 +69,8 @@ def test_the_kaggle_script_carries_the_lines_and_the_voice_to_follow():
     import re
     src = chatterbox_tts.build_source(["One.", "Two."], b"RIFFfake")
     assert "@@" not in src and "prepare_conditionals" in src and "from_local" in src
-    job = json.loads(base64.b64decode(re.search(r'b64decode\("([^"]+)"\)', src).group(1)))
+    import zlib
+    job = json.loads(zlib.decompress(base64.b64decode(re.search(r'b64decode\("([^"]+)"\)', src).group(1))))
     assert job["pieces"] == ["One.", "Two."] and base64.b64decode(job["refs"]["main"]) == b"RIFFfake"
     # Phase B: exact versions, one model revision checked by hash, written-down settings, one voice per run
     assert "chatterbox-tts==0.1.7" in job["pins"] and "torch==2.6.0" in job["pins"] and "torchvision==0.21.0" in job["pins"]
@@ -269,8 +270,14 @@ def test_a_voice_run_stuck_in_kaggles_queue_is_cleared_and_pushed_again_while_th
     assert state["cleared"] == 1 and state["pushes"] == 2
 
 
-def test_the_kaggle_script_is_valid_python():
+def test_the_kaggle_script_is_valid_python_and_fits_kaggles_size_limit():
+    import numpy as np
     compile(chatterbox_tts.build_source(["One."], b"RIFFfake"), "kernel", "exec")
+    # the longest voice reference (10 s at 24 kHz) and a long video's lines still fit under Kaggle's 1 MB
+    rng = np.random.default_rng(0)
+    ref = chatterbox_tts._pcm_wav((0.3 * rng.standard_normal(10 * 24000)).astype(np.float32), 24000)
+    src = chatterbox_tts.build_source(["A line of narration that is long enough to matter."] * 120, ref)
+    assert len(src) < chatterbox_tts.KERNEL_MAX_CHARS
 
 
 def _speechy(seconds, sr, pauses=()):

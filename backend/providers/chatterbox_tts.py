@@ -69,7 +69,8 @@ KERNEL_TEMPLATE = r"""
 import base64, hashlib, json, os, random, subprocess, sys, time, traceback
 OUT = "/kaggle/working"
 out = {"t0": time.time()}
-JOB = json.loads(base64.b64decode("@@JOB_B64@@").decode())
+import zlib
+JOB = json.loads(zlib.decompress(base64.b64decode("@@JOB_B64@@")).decode())
 
 
 def digest(path, kind):
@@ -119,8 +120,9 @@ try:
         g = cfg["gen"]
         prompt = None
         if cfg.get("ref"):
-            prompt = os.path.join(OUT, "voice_ref_%s.wav" % cfg["ref"])
-            open(prompt, "wb").write(base64.b64decode(JOB["refs"][cfg["ref"]]))
+            data = base64.b64decode(JOB["refs"][cfg["ref"]])
+            prompt = os.path.join(OUT, "voice_ref_%s.%s" % (cfg["ref"], "flac" if data[:4] == b"fLaC" else "wav"))
+            open(prompt, "wb").write(data)
         if prompt and cfg.get("once", True):
             m.prepare_conditionals(prompt, exaggeration=g["exaggeration"])   # one voice for the whole run
         for i, s in enumerate(JOB["pieces"]):
@@ -340,8 +342,15 @@ def build_source(all_pieces: list[str], ref: bytes | None) -> str:
     return build_job_source(make_job(all_pieces, {"main": ref} if ref else {}, [cfg]))
 
 
+KERNEL_MAX_CHARS = 1_000_000   # Kaggle refuses a kernel source of 1 MB or more
+
+
 def build_job_source(job: dict) -> str:
-    return KERNEL_TEMPLATE.replace("@@JOB_B64@@", base64.b64encode(json.dumps(job).encode()).decode())
+    import zlib
+    src = KERNEL_TEMPLATE.replace("@@JOB_B64@@", base64.b64encode(zlib.compress(json.dumps(job).encode(), 9)).decode())
+    if len(src) >= KERNEL_MAX_CHARS:
+        raise ChatterboxUnavailable(f"the Kaggle job is {len(src)} characters; Kaggle takes under {KERNEL_MAX_CHARS}")
+    return src
 
 
 def _read_native(b: bytes) -> tuple[np.ndarray, int]:

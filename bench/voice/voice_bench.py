@@ -75,9 +75,10 @@ try:
             if parts:
                 embs["%s_%s" % (cfg["tag"], sid)] = _emb(torch.cat(parts), sr)
     for k, b64 in JOB["extra_audio"].items():
-        p = "/tmp/extra_%s.flac" % k
+        p = "/tmp/extra_%s.ogg" % k
         open(p, "wb").write(base64.b64decode(b64))
-        w, sr = ta.load(p)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", p, "-ac", "1", "-ar", "16000", p + ".wav"], check=True)
+        w, sr = ta.load(p + ".wav")
         embs["O_" + k] = _emb(w, sr)
     names = sorted(embs)
     M = torch.stack([embs[n] for n in names])
@@ -143,9 +144,18 @@ def legacy_reference(x24: np.ndarray) -> bytes | None:
 
 
 # ------------------------------------------------------------------------------------------------ 2. Kaggle
-def flac16k(p: Path) -> bytes:
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-ac", "1", "-ar", "16000", "-f", "flac", "-"],
-                       capture_output=True, check=True)
+def flac(p: Path) -> bytes:
+    """Lossless copy at the file's own rate (Kaggle takes a job of under 1 MB, so references go as FLAC)."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-c:a", "flac", "-f", "flac", "-"], capture_output=True, check=True)
+    return r.stdout
+
+
+def opus_for_embedding(p: Path, seconds: float = 12.0) -> bytes:
+    """A small 16 kHz Opus copy of an Orpheus clip, used ONLY to compute its speaker embedding in the Kaggle run (the
+    same copy is the target for every Chatterbox setting, so the comparison between settings stays fair). Never
+    listened to."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-t", str(seconds), "-ac", "1", "-ar", "16000",
+                        "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "-"], capture_output=True, check=True)
     return r.stdout
 
 
@@ -168,10 +178,10 @@ def build(out: Path) -> tuple[str, dict]:
         groups[s["id"]] = list(range(len(flat), len(flat) + len(ps)))
         flat += ps
     configs = [{"tag": c["tag"], "ref": c["ref"], "once": c["once"], "gen": c["gen"]} for c in CONFIGS]
-    job = cbx.make_job(flat, refs, configs, speaker_sim=SPEAKER_SIM)
+    job = cbx.make_job(flat, {k: flac(rd / f"{k}.wav") for k in refs}, configs, speaker_sim=SPEAKER_SIM)
     job["groups"] = groups
     job["ecapa"] = list(ECAPA)
-    job["extra_audio"] = {name: base64.b64encode(flac16k(o / f"{name}.wav")).decode()
+    job["extra_audio"] = {name: base64.b64encode(opus_for_embedding(o / f"{name}.wav")).decode()
                           for name in ["ref"] + [s["id"] for s in scripts()]}
     (out / "job_pieces.json").write_text(json.dumps({"pieces": flat, "groups": groups, "configs": CONFIGS}, indent=1))
     return cbx.build_job_source(job), job
