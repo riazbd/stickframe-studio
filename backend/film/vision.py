@@ -104,7 +104,8 @@ def ask(img: Image.Image, prompt: str, keys: list[str], want: int = 2) -> list[d
     return answers
 
 
-PAINT_KEYS = ["shows_subject", "person", "writing", "broken", "flat_illustration"]
+PAINT_KEYS = ["shows_subject", "person", "writing", "broken", "flat_illustration", "abstract"]
+JUDGE_VERSION = 2  # pilot 2: an abstract swirl passed as "a laptop fan vent"; "abstract" now fails on any model's word
 
 
 def paint_prompt(subject: str) -> str:
@@ -114,7 +115,9 @@ def paint_prompt(subject: str) -> str:
             '"person": true or false (any human, face, hand, body part, silhouette or reflection of a person), '
             '"writing": true or false (any readable letters, words or numbers), '
             '"broken": true or false (melted, doubled or impossible objects, or the picture split into panels), '
-            '"flat_illustration": true or false (a clean flat illustration, not a photo and not a rough painting)}')
+            '"flat_illustration": true or false (a clean flat illustration, not a photo and not a rough painting), '
+            '"abstract": true or false (mostly an abstract pattern, texture or swirl, so a viewer could not name the object '
+            'or the room in one glance)}')
 
 
 def judge_painting(img: Image.Image, subject: str) -> dict:
@@ -126,9 +129,9 @@ def judge_painting(img: Image.Image, subject: str) -> dict:
     """
     ans = ask(img, paint_prompt(subject), PAINT_KEYS)
     if not ans:
-        return {"ok": False, "unchecked": True, "why": ["no free vision model could read it"], "answers": []}
+        return {"ok": False, "unchecked": True, "why": ["no free vision model could read it"], "answers": [], "v": JUDGE_VERSION}
     why = []
-    for k in ("person", "writing"):
+    for k in ("person", "writing", "abstract"):
         for a in ans:
             if a[k]:
                 why.append(f"{a['model']}: {k}")
@@ -138,7 +141,7 @@ def judge_painting(img: Image.Image, subject: str) -> dict:
         votes = [a for a in ans if a[k] is bad]
         if lead[k] is bad or len(votes) == len(ans):
             why.append(f"{', '.join(a['model'] for a in votes)}: {label}")
-    return {"ok": not why, "unchecked": False, "why": why, "answers": ans}
+    return {"ok": not why, "unchecked": False, "why": why, "answers": ans, "v": JUDGE_VERSION}
 
 
 def locate(img: Image.Image, thing: str) -> tuple[float, float, float, float] | None:

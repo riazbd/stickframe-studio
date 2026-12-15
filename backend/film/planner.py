@@ -47,9 +47,15 @@ Rules:
    laptop is shut. effect "lid_close" shows the lid shutting.
 8. "clock" uses "clock_from" and "clock_to" as "H:MM"; they must agree with the words (three minutes pass: 2:47 -> 2:50).
 9. "phone_notify" uses "title" (the app, one or two words, e.g. "Messages") and "body" (two to four plain words, e.g.
-   "New message"; never a person's name, never words the narrator does not imply) and "pulses" (1 to 3).
+   "New message"; never a person's name, never words the narrator does not imply), "pulses" (1 to 3) and "frame"
+   ("full" shows the phone on the desk, "close" fills the frame with the notification).
 10. "compare" uses "left", "right" (one or two words each) and "left_pattern"/"right_pattern" from {patterns}.
 11. camera is one of {cameras}; effect one of {effects}; sfx one of {sfx}.
+12. At most a third of the shots are "screen_doc". When the words stay on the screen for several beats, put the typing in
+   fewer, longer screen shots and cut away for a beat to a painted detail of the room or a short kinetic line.
+13. Painted "detail_insert" and "metaphor" subjects are simple solid everyday objects that a painter draws well and a
+   viewer names at a glance: a mug, a desk lamp, a notebook, a pen, a sticky note, a phone lying face down, a window, the
+   closed laptop seen from the side. Never a fan, vent, cable, small light, glow, sound, pattern or texture on its own.
 
 Answer with JSON only:
 {{"place": "the story's place in a few words", "time_of_day": one of {times},
@@ -110,13 +116,22 @@ def variety_problems(shots: list[Shot]) -> list[str]:
     return out
 
 
+FRAMED = ("screen_doc", "phone_notify")
+
+
 def repair_variety(shots: list[Shot]) -> list[str]:
-    """Break up three same shots in a row without changing what they show: vary the screen framing or the camera."""
+    """Break up repeats without changing what they show: two neighbouring screen or phone shots never share a framing
+    (pilot 2: two identical phone shots ran for eight seconds), and three same shots in a row get another camera."""
     notes = []
+    for i in range(1, len(shots)):
+        a, b = shots[i - 1], shots[i]
+        if a.type == b.type and a.type in FRAMED and a.frame == b.frame and not b.dark and b.effect != "lid_close":
+            b.frame = "close" if a.frame == "full" else "full"
+            notes.append(f"{b.id}: {b.type} framing changed to {b.frame} so it differs from {a.id}")
     for i in range(2, len(shots)):
         a, b, c = shots[i - 2], shots[i - 1], shots[i]
         if a.type == b.type == c.type:
-            if b.type == "screen_doc":
+            if b.type in FRAMED and a.frame == c.frame == b.frame:
                 b.frame = "close" if a.frame == "full" else "full"
                 notes.append(f"{b.id}: screen framing changed to {b.frame} for variety")
             else:

@@ -103,7 +103,9 @@ class Painter:
                 if not self._path(key).exists():
                     continue
                 meta = self._meta(key)
-                if not meta.get("check", {}).get("ok") and self.recheck and not meta.get("rechecked"):
+                chk = meta.get("check", {})
+                stale = chk.get("v") != vision.JUDGE_VERSION and not chk.get("unchecked", False) and "answers" in chk
+                if self.recheck and ((not chk.get("ok") and not meta.get("rechecked")) or (chk.get("ok") and stale)):
                     # judged again under the current rules (cheap), so a better check can rescue a good picture
                     img = Image.open(self._path(key)).convert("RGB")
                     meta["check"], meta["rechecked"] = self._judge(s, img), True

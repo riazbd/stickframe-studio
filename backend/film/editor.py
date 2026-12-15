@@ -245,7 +245,8 @@ def sound_plan(tl: Timeline, music_profile: str = "tiptoe", seed: str = "film") 
         elif s.type == "clock":
             for t in g.clock_ticks(s, d):
                 add("clock_tick", s.start + t, -21, 0.2)
-        elif s.sfx in SFX_NAME and s.sfx not in ("buzz", "tick"):
+        elif s.sfx in SFX_NAME and s.sfx not in ("buzz", "tick", "click", "blip", "chime", "thud"):
+            # a key, buzz, tick or thud is heard only over the thing that makes it (pilot 2: a UI blip over the end card)
             add(SFX_NAME[s.sfx], s.start + 0.05, -22)
         # a soft air movement on cuts into a painted shot from a code shot, so the change of world is heard
         if i > 0 and s.kind == "paint" and tl.shots[i - 1].kind == "code":

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import ImageChops, Image, ImageDraw, ImageFilter
 
 from ..rendering.text import get_font
 from .shots import Shot
@@ -200,6 +200,21 @@ def _screen_base(w: int, h: int, look: Look, dark: bool) -> tuple[Image.Image, t
         lamp = _glow(int((sx1 - sx0) * 0.55), int((sy1 - sy0) * 0.7), look.accent, 1.0, 1.0)
         img.paste(Image.new("RGB", lamp.size, look.accent), (int(sx1 - (sx1 - sx0) * 0.5), int(sy0 + (sy1 - sy0) * 0.05)),
                   lamp.getchannel("A").point(lambda a: a * 0.30))
+        # pilot 2: the dark glass still read as an empty smudge, and the words say it "reflects your tired face": a soft,
+        # featureless head-and-shoulders shape in the glass, lit from behind by the lamp (code-drawn, no face to get wrong)
+        sil = Image.new("L", (w, h), 0)
+        sd = ImageDraw.Draw(sil)
+        cx, sw = (sx0 + sx1) // 2 + int((sx1 - sx0) * 0.06), sx1 - sx0
+        hy = sy0 + int((sy1 - sy0) * 0.26)
+        sd.ellipse((cx - int(sw * 0.12), hy, cx + int(sw * 0.12), hy + int(sw * 0.30)), fill=255)
+        sd.ellipse((cx - int(sw * 0.40), hy + int(sw * 0.33), cx + int(sw * 0.40), sy1 + int(sw * 0.45)), fill=255)
+        clip = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(clip).rounded_rectangle((sx0, sy0, sx1, sy1), radius=14, fill=255)
+        # the lamp behind the viewer, then the viewer's dark shape in front of it
+        lamp2 = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(lamp2).ellipse((cx - int(sw * 0.30), hy - int(sw * 0.10), cx + int(sw * 0.30), hy + int(sw * 0.42)), fill=90)
+        img.paste(look.accent, (0, 0), ImageChops.multiply(lamp2.filter(ImageFilter.GaussianBlur(60)), clip))
+        img.paste((10, 11, 15), (0, 0), ImageChops.multiply(sil.filter(ImageFilter.GaussianBlur(12)).point(lambda a: a * 0.85), clip))
         band = Image.new("L", (w, h), 0)
         ImageDraw.Draw(band).rectangle((sx0 + int((sx1 - sx0) * 0.12), sy0 + 30, sx0 + int((sx1 - sx0) * 0.34), sy1 - 60), fill=34)
         img.paste(look.cool, (0, 0), band.filter(ImageFilter.GaussianBlur(26)))
@@ -223,14 +238,17 @@ def _screen_base(w: int, h: int, look: Look, dark: bool) -> tuple[Image.Image, t
 
 def draw_screen_close(shot: Shot, u: float, d: float, W: int, H: int, look: Look, track: DocTrack) -> Image.Image:
     """Close on the screen: the page fills the frame and the line being written is big enough to read at a glance."""
-    img = _gradient(W, H, (250, 251, 253), (232, 235, 240)).copy()
+    # pilot 2: a white page filling a night film flashed like a camera; at night the editor is in dark mode, as most are
+    night = look.bg_top[0] < 100
+    ink = (226, 230, 238) if night else (28, 30, 36)
+    img = (_gradient(W, H, (34, 37, 46), (22, 24, 31)) if night else _gradient(W, H, (250, 251, 253), (232, 235, 240))).copy()
     dr = ImageDraw.Draw(img)
     for i in range(1, 9):   # faint ruled lines below the line being written
         y = int(H * 0.47) + i * int(H * 0.055)
-        dr.line((int(W * 0.08), y, int(W * 0.92), y), fill=(222, 226, 233), width=3)
-    dr.rectangle((0, 0, W, int(H * 0.045)), fill=(26, 28, 34))           # the laptop's bezel at the top edge
+        dr.line((int(W * 0.08), y, int(W * 0.92), y), fill=(44, 48, 58) if night else (222, 226, 233), width=3)
+    dr.rectangle((0, 0, W, int(H * 0.045)), fill=(12, 13, 17) if night else (26, 28, 34))  # the laptop's bezel
     dr.ellipse((W // 2 - 9, int(H * 0.0225) - 9, W // 2 + 9, int(H * 0.0225) + 9), fill=(52, 56, 66))
-    dr.rectangle((0, int(H * 0.045), W, int(H * 0.075)), fill=(238, 240, 244))  # the editor's toolbar
+    dr.rectangle((0, int(H * 0.045), W, int(H * 0.075)), fill=(46, 50, 60) if night else (238, 240, 244))  # toolbar
     for k, c in enumerate(((255, 95, 86), (255, 189, 46), (39, 201, 63))):
         x = int(W * 0.05) + k * 46
         dr.ellipse((x, int(H * 0.06) - 13, x + 26, int(H * 0.06) + 13), fill=c)
@@ -243,14 +261,13 @@ def draw_screen_close(shot: Shot, u: float, d: float, W: int, H: int, look: Look
         tw = f.getlength(text)
         if sel:
             dr.rectangle((tx - 10, ty - 14, tx + tw + 10, ty + f.size + 24), fill=look.select)
-        dr.text((tx, ty), text, font=f, fill=(255, 255, 255) if sel else (28, 30, 36))
+        dr.text((tx, ty), text, font=f, fill=(255, 255, 255) if sel else ink)
         cx = tx + int(tw) + 10
     on = (u % BLINK) < BLINK / 2
     typing = any(abs(t - u) < 0.25 for t, _ in track.sounds)
     if on or typing:
-        dr.rectangle((cx, ty - 8, cx + 12, ty + f.size + 22), fill=(28, 30, 36))
-    # the screen's own light falls off toward the corners
-    return Image.blend(img, Image.new("RGB", img.size, (205, 212, 226)), 0.0)
+        dr.rectangle((cx, ty - 8, cx + 12, ty + f.size + 22), fill=look.cool if night else ink)
+    return img
 
 
 def draw_screen_doc(shot: Shot, u: float, d: float, W: int, H: int, look: Look, track: DocTrack) -> Image.Image:
@@ -318,8 +335,14 @@ def draw_phone(shot: Shot, u: float, d: float, W: int, H: int, look: Look, backd
         x = u - p
         if 0 <= x < 2.8:   # a phone screen stays on for a couple of seconds after it lights, as real ones do
             lit = max(lit, min(1.0, x / 0.08) * (1.0 if x < 2.2 else max(0.0, 1 - (x - 2.2) / 0.6)))
-    pw, ph = int(W * 0.50), int(W * 1.02)
-    px0, py0 = (W - pw) // 2, int(H * 0.50 - ph / 2)
+    if shot.frame == "close":
+        # close: the phone fills the frame and its notification sits at eye level (pilot 2: two identical phone shots
+        # in a row, and the banner too small to read on a phone)
+        pw, ph = int(W * 0.96), int(W * 1.96)
+        px0, py0 = (W - pw) // 2, int(H * 0.30)
+    else:
+        pw, ph = int(W * 0.62), int(W * 1.26)
+        px0, py0 = (W - pw) // 2, int(H * 0.47 - ph / 2)
     if lit > 0:  # the screen's light spills onto the desk
         g = _glow(int(pw * 2.6), int(ph * 1.7), look.cool, 1.0, 1.0)
         img.paste(Image.new("RGB", g.size, (200, 220, 255)), (px0 - int(pw * 0.8), py0 - int(ph * 0.35)),
@@ -344,16 +367,18 @@ def draw_phone(shot: Shot, u: float, d: float, W: int, H: int, look: Look, backd
         # the banner slides down from the top of the screen
         k = ease(lit * 1.4)
         bx0, bx1 = scr[0] + 26, scr[2] - 26
-        by0 = scr[1] + 40 + int((1 - k) * -60)
-        by1 = by0 + 236
+        k2 = pw / (W * 0.62)
+        q = lambda v: int(v * k2)  # noqa: E731
+        by0 = scr[1] + q(150) + int((1 - k) * -60)
+        by1 = by0 + q(236)
         bann = Image.new("RGBA", (bx1 - bx0, by1 - by0), (0, 0, 0, 0))
         bd = ImageDraw.Draw(bann)
-        bd.rounded_rectangle((0, 0, bann.width - 1, bann.height - 1), radius=34, fill=(235, 238, 244, int(235 * lit)))
-        bd.rounded_rectangle((24, 36, 96, 108), radius=18, fill=look.select + (int(255 * lit),))
-        tf = _fit_font(shot.title or "Messages", "nunito", 54, bann.width - 140, 800)
-        bf = _fit_font(shot.body or "New message", "nunito", 46, bann.width - 140, 600)
-        bd.text((118, 34), shot.title or "Messages", font=tf, fill=(30, 32, 40, int(255 * lit)))
-        bd.text((118, 118), shot.body or "New message", font=bf, fill=(70, 76, 92, int(255 * lit)))
+        bd.rounded_rectangle((0, 0, bann.width - 1, bann.height - 1), radius=q(34), fill=(235, 238, 244, int(235 * lit)))
+        bd.rounded_rectangle((q(24), q(36), q(96), q(108)), radius=q(18), fill=look.select + (int(255 * lit),))
+        tf = _fit_font(shot.title or "Messages", "nunito", q(54), bann.width - q(140), 800)
+        bf = _fit_font(shot.body or "New message", "nunito", q(46), bann.width - q(140), 600)
+        bd.text((q(118), q(34)), shot.title or "Messages", font=tf, fill=(30, 32, 40, int(255 * lit)))
+        bd.text((q(118), q(118)), shot.body or "New message", font=bf, fill=(70, 76, 92, int(255 * lit)))
         img.paste(bann, (bx0, by0), bann)
     # camera notch
     dr.ellipse((px0 + pw // 2 - 12, py0 + 30, px0 + pw // 2 + 12, py0 + 54), fill=(12, 12, 16))

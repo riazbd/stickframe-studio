@@ -226,7 +226,8 @@ def test_factory_skips_the_puppet_storyboard_for_the_film_engine(monkeypatch):
 def test_painting_judge_trusts_the_first_model_for_judgement_calls(monkeypatch):
     from PIL import Image
     from backend.film import vision
-    base = {"shows_subject": True, "person": False, "writing": False, "broken": False, "flat_illustration": True}
+    base = {"shows_subject": True, "person": False, "writing": False, "broken": False, "flat_illustration": True,
+            "abstract": False}
     img = Image.new("RGB", (8, 8))
     monkeypatch.setattr(vision, "ask", lambda *a, **k: [{"model": "a", **base}, {"model": "b", **base, "broken": True}])
     assert vision.judge_painting(img, "x")["ok"]
@@ -234,6 +235,8 @@ def test_painting_judge_trusts_the_first_model_for_judgement_calls(monkeypatch):
     assert not vision.judge_painting(img, "x")["ok"]
     monkeypatch.setattr(vision, "ask", lambda *a, **k: [{"model": "a", **base}, {"model": "b", **base, "person": True}])
     assert not vision.judge_painting(img, "x")["ok"]
+    monkeypatch.setattr(vision, "ask", lambda *a, **k: [{"model": "a", **base}, {"model": "b", **base, "abstract": True}])
+    assert not vision.judge_painting(img, "x")["ok"]   # pilot 2: an abstract swirl passed as a laptop vent
     monkeypatch.setattr(vision, "ask", lambda *a, **k: [])
     r = vision.judge_painting(img, "x")
     assert not r["ok"] and r["unchecked"]
@@ -246,3 +249,22 @@ def test_region_keeps_the_output_shape_and_stays_inside():
         assert 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1
         assert abs((x1 - x0) * 768 / ((y1 - y0) * 1344) - 1080 / 1920) < 0.01
         assert (x1 - x0) >= 0.5 - 1e-6
+
+
+def test_neighbouring_phone_or_screen_shots_get_different_framing():
+    from backend.film.planner import repair_variety
+    from backend.film.shots import Shot
+    a = Shot(id="shot_01", beat_ids=["b1"], type="phone_notify")
+    b = Shot(id="shot_02", beat_ids=["b2"], type="phone_notify")
+    notes = repair_variety([a, b])
+    assert b.frame == "close" and notes
+
+
+def test_phone_close_and_night_editor_draw():
+    from backend.film import graphics as g
+    from backend.film.shots import DocOp, Shot
+    p = Shot(id="shot_01", beat_ids=["b1"], type="phone_notify", frame="close", pulses=1)
+    assert g.draw_phone(p, 1.0, 3.0, 540, 960, g.NIGHT, None).size == (540, 960)
+    s = Shot(id="shot_02", beat_ids=["b2"], type="screen_doc", frame="close", ops=[DocOp.from_any({"op": "type", "text": "Hi"})])
+    img = g.draw_screen_close(s, 2.0, 3.0, 540, 960, g.NIGHT, g.doc_track(s, 3.0, g.DocState()))
+    assert sum(img.convert("L").resize((1, 1)).getpixel((0, 0)) for _ in [0]) < 90   # dark mode at night, no white flash
