@@ -26,7 +26,7 @@ scored.
 
 Run on the development box from /src:
   PYTHONPATH=/src python bench/voice/voice_eval.py all /work/bench/voice
-Steps: carriers, push, collect, local, score.
+Steps: carriers, push, collect, dnsmos, local, score.
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ EVAL_TIMEOUT_S = 90 * 60
 
 QWEN = ("Qwen/Qwen2-Audio-7B-Instruct", "0a095220c30b7b31434169c3086508ef3ea5bf0a", "apache-2.0")
 AESTHETICS = ("facebook/audiobox-aesthetics", "9b1dd8e5df9af7216e836a98974fe3b82c56ded6", "cc-by-4.0")
-PIP = ["speechmos==0.0.1.1", "distillmos==0.9.1", "audiobox_aesthetics==0.0.4", "praat-parselmouth==0.4.7",
+PIP = ["onnxruntime==1.23.2", "speechmos==0.0.1.1", "distillmos==0.9.1", "audiobox_aesthetics==0.0.4", "praat-parselmouth==0.4.7",
        vb.ECAPA[2]]
 
 STYLE_WORDS = {
@@ -321,6 +321,8 @@ def put(k, **kw):
     R["clips"].setdefault(k, {}).update({a: (None if b is None else round(float(b), 4)) for a, b in kw.items()})
 
 def stage(name, fn):
+    if JOB.get("stages") and name not in JOB["stages"]:
+        return
     t = time.time()
     try:
         fn()
@@ -511,8 +513,10 @@ def build_job(out: Path) -> dict:
             "join_pause_s": vb.cbx.JOIN_PAUSE_S, "sr": vb.SR, "blind_key_sha256": (out / "blind_key.sha256").read_text().strip()}
 
 
-def eval_source(out: Path) -> str:
+def eval_source(out: Path, stages: list[str] | None = None) -> str:
     job = build_job(out)
+    if stages:
+        job["stages"] = stages
     blob = base64.b64encode(zlib.compress(json.dumps(job).encode(), 9)).decode()
     src = EVAL_KERNEL.replace("__JOB__", blob)
     if len(src) >= MAX_SRC:
@@ -589,6 +593,44 @@ def step_collect(out: Path, wait_s: float = 100 * 60) -> bool:
     return True
 
 
+DNSMOS_SLUG = "stickframe-voice-eval-dnsmos"
+
+
+def step_dnsmos(out: Path, wait_s: float = 40 * 60) -> bool:
+    """Run 2026-12-15 23:12: DNSMOS could not load (Kaggle's image has no onnxruntime and the first run did not
+    install it). The same clips, rebuilt and checked the same way, scored by DNSMOS alone on a CPU run."""
+    import httpx
+    from backend.painting import kaggle_painter as kp
+    ed = out / "eval"
+    rp = ed / "result_dnsmos.json"
+    if rp.exists() and json.loads(rp.read_text()).get("clips"):
+        return True
+    src = eval_source(out, stages=["dnsmos"])
+    user = kp._creds()[0]
+    sources = [f"{user}/{vb.SLUG}"] + [f"{user}/{s}" for s in sorted(carrier_sources(out))]
+    with httpx.Client() as c:
+        st = kp._status(c, DNSMOS_SLUG)
+        if st in ("queued", "running"):
+            log(DNSMOS_SLUG, "is already", st)
+            since = time.time() - 200
+        else:
+            save_kernel(c, DNSMOS_SLUG, src, gpu=False, sources=sources, timeout_s=30 * 60)
+            since = time.time()
+            log("pushed", DNSMOS_SLUG)
+        st = wait_end(c, DNSMOS_SLUG, since, wait_s)
+        for f in list_outputs(c, DNSMOS_SLUG):
+            name, url = str(f.get("fileName", "")), str(f.get("url", ""))
+            if url.startswith("https://") and os.path.basename(name) == "result.json":
+                rp.write_bytes(c.get(url, timeout=120, follow_redirects=True).content)
+    if not rp.exists():
+        log("dnsmos run", st, "with no result")
+        return False
+    r = json.loads(rp.read_text())
+    log("dnsmos:", st, "errors", {k: v[-300:] for k, v in r.get("errors", {}).items()}, "verify",
+        sum(v["sha_match"] for v in r.get("verify", {}).values()))
+    return bool(r.get("clips"))
+
+
 # ------------------------------------------------------------------------------------------------ 3. local timing
 def step_local(out: Path) -> None:
     """Word times from the local aligner on every blind clip: where the pauses fall against the punctuation."""
@@ -662,6 +704,14 @@ def kendall_w(ranks: np.ndarray) -> float:
 def collect_metrics(out: Path) -> tuple[dict, dict]:
     """key (script_letter) -> metric -> value, plus diagnostics."""
     r = json.loads((out / "eval" / "result.json").read_text())
+    dp = out / "eval" / "result_dnsmos.json"
+    if dp.exists():                                   # the separate DNSMOS run (see step_dnsmos)
+        d = json.loads(dp.read_text())
+        if all(v.get("sha_match") for v in d.get("verify", {}).values()):
+            for k, v in (d.get("clips") or {}).items():
+                r.setdefault("clips", {}).setdefault(k, {}).update(v)
+            r.setdefault("versions", {}).update({"dnsmos_run": d.get("versions")})
+            r.get("errors", {}).pop("dnsmos", None)
     loc = json.loads((out / "eval" / "local.json").read_text())
     an = json.loads((out / "analysis.json").read_text())
     rows = {(x["script"], x["config"]): x for x in an["clips"]}
@@ -886,6 +936,8 @@ def main() -> None:
     if step in ("collect", "all"):
         if not step_collect(out):
             raise SystemExit("no evaluation result yet")
+    if step in ("dnsmos", "all"):
+        step_dnsmos(out)
     if step in ("local", "all"):
         step_local(out)
     if step in ("score", "all"):
