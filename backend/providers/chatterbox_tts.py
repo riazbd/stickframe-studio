@@ -39,46 +39,114 @@ MAX_REPUSH = 2       # stuck runs cleared and pushed again within one video's wa
 POLL_S = 20
 MAX_WAIT_S = 50 * 60
 QUEUE_LIMIT_S = 15 * 60
-REF_MIN_S, REF_MAX_S = 4.0, 9.0
-REF_SR = 16000
+# Phase B (owner 2026-12-15, "Pin the exact Orpheus and Chatterbox model checkpoints, dependencies and
+# configurations"): the run installs exact versions, loads the model files of one fixed revision and checks their
+# hashes before use, and records what it ran with in result.json.
+PIP_PINS = ["chatterbox-tts==0.1.7", "torch==2.6.0", "torchaudio==2.6.0", "torchvision==0.21.0"]
+HF_REPO = "ResembleAI/chatterbox"
+HF_REVISION = "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18"   # read 2026-12-15 (lastModified 2026-06-10)
+# file -> sha256 (large files), or "git:<blob sha1>" for the small file stored without LFS
+HF_FILES = {
+    "ve.safetensors": "f0921cab452fa278bc25cd23ffd59d36f816d7dc5181dd1bef9751a7fb61f63c",
+    "t3_cfg.safetensors": "914cb1696f47527fe8852ca8f1fe1fa63cb34f76f9c715e84e067b744dd0da81",
+    "s3gen.safetensors": "2b78103c654207393955e4900aac14a12de8ef25f4b09424f1ef91941f161d4e",
+    "tokenizer.json": "git:abd07c710243ba89bf1b21780e7c37ddde92334e",
+    "conds.pt": "6552d70568833628ba019c6b03459e77fe71ca197d5c560cef9411bee9d87f4e",
+}
+# chatterbox-tts 0.1.7 defaults, now written down instead of implied; the same seed scheme makes a run repeatable
+GEN = {"exaggeration": 0.5, "cfg_weight": 0.5, "temperature": 0.8, "repetition_penalty": 1.2, "min_p": 0.05, "top_p": 1.0}
+SEED = 20261215
 
-KERNEL_TEMPLATE = r'''
-import base64, json, os, subprocess, sys, time, traceback
+# The voice to follow. Chatterbox reads it at 24 kHz for its decoder's voice (first 10 s) and at 16 kHz for its
+# speaker embedding and prompt (first 6 s). Before 2026-12-15 the studio sent a 16 kHz clip, so the decoder's voice
+# had nothing above 8 kHz to copy, and the clip was cut at a fixed 9 s, often mid-word. Orpheus speaks at 24 kHz, so
+# its clip now goes at its own rate (never upsampled), cut at a pause, at a steady speech level.
+REF_SR = 24000
+REF_MIN_S, REF_MAX_S = 5.0, 10.0
+REF_RMS_DB, REF_PEAK_DB = -20.0, -1.0
+
+KERNEL_TEMPLATE = r"""
+import base64, hashlib, json, os, random, subprocess, sys, time, traceback
 OUT = "/kaggle/working"
 out = {"t0": time.time()}
-PIECES = json.loads(base64.b64decode("@@PIECES_B64@@").decode())
-REF = "@@REF_B64@@"
+JOB = json.loads(base64.b64decode("@@JOB_B64@@").decode())
+
+
+def digest(path, kind):
+    h = hashlib.sha1() if kind == "git" else hashlib.sha256()
+    if kind == "git":
+        h.update(b"blob %d\0" % os.path.getsize(path))
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 22), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 try:
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chatterbox-tts", "torchvision==0.21.0"],
-                       capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q"] + JOB["pins"], capture_output=True, text=True)
     out["pip_s"] = round(time.time() - out["t0"], 1)
     out["pip_tail"] = (r.stdout + r.stderr)[-400:]
+    import importlib.metadata as md
+    import numpy as np
+    import torch
     import torchaudio as ta
+    from huggingface_hub import hf_hub_download
     from chatterbox.tts import ChatterboxTTS
-    t = time.time()
-    m = ChatterboxTTS.from_pretrained(device="cuda")
-    out["load_s"] = round(time.time() - t, 1)
-    prompt = None
-    if REF:
-        prompt = os.path.join(OUT, "voice_ref.wav")
-        open(prompt, "wb").write(base64.b64decode(REF))
-    secs, errs = {}, {}
-    for i, s in enumerate(PIECES):
-        name = "v%03d" % i
+    vers = {}
+    for name in ("chatterbox-tts", "torch", "torchaudio", "torchvision", "transformers", "librosa", "resemble-perth",
+                 "huggingface-hub", "safetensors", "numpy"):
         try:
-            t = time.time()
-            wav = m.generate(s, audio_prompt_path=prompt, exaggeration=0.5, cfg_weight=0.5)
-            ta.save(os.path.join(OUT, name + ".wav"), wav, m.sr)
-            secs[name] = round(time.time() - t, 1)
-        except Exception as e:
-            errs[name] = str(e)[:300]
-    if prompt:
-        os.remove(prompt)
-    out.update(secs=secs, errors=errs)
+            vers[name] = md.version(name)
+        except Exception:
+            vers[name] = None
+    out["versions"] = vers
+    out["gpu"] = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"
+    t = time.time()
+    hashes, folder = {}, None
+    for name, want in JOB["hf"]["files"].items():
+        path = hf_hub_download(JOB["hf"]["repo"], name, revision=JOB["hf"]["revision"])
+        folder = os.path.dirname(path)
+        kind, want = ("git", want[4:]) if want.startswith("git:") else ("sha256", want)
+        got = digest(path, kind)
+        hashes[name] = got
+        if got != want:
+            raise RuntimeError("model file %s does not match its pinned hash" % name)
+    out["hashes_ok"] = hashes
+    m = ChatterboxTTS.from_local(folder, "cuda")
+    out["load_s"] = round(time.time() - t, 1)
+    secs, errs = {}, {}
+    for cfg in JOB["configs"]:
+        g = cfg["gen"]
+        prompt = None
+        if cfg.get("ref"):
+            prompt = os.path.join(OUT, "voice_ref_%s.wav" % cfg["ref"])
+            open(prompt, "wb").write(base64.b64decode(JOB["refs"][cfg["ref"]]))
+        if prompt and cfg.get("once", True):
+            m.prepare_conditionals(prompt, exaggeration=g["exaggeration"])   # one voice for the whole run
+        for i, s in enumerate(JOB["pieces"]):
+            name = "%sv%03d" % (cfg.get("tag", ""), i)
+            seed = JOB["seed"] + i
+            random.seed(seed)
+            np.random.seed(seed)
+            torch.manual_seed(seed)
+            torch.cuda.manual_seed_all(seed)
+            try:
+                t = time.time()
+                again = prompt if (prompt and not cfg.get("once", True)) else None
+                wav = m.generate(s, audio_prompt_path=again, **g)
+                ta.save(os.path.join(OUT, name + ".wav"), wav, m.sr)
+                secs[name] = round(time.time() - t, 1)
+            except Exception as e:
+                errs[name] = str(e)[:300]
+        if prompt:
+            os.remove(prompt)
+    out.update(secs=secs, errors=errs, sr=m.sr)
+    if JOB.get("speaker_sim"):
+        exec(base64.b64decode(JOB["speaker_sim"]).decode())
 except Exception:
     out["fatal"] = traceback.format_exc()[-3000:]
 json.dump(out, open(os.path.join(OUT, "result.json"), "w"))
-'''
+"""
 
 
 # Owner 2026-12-14: "When Orpheus runs out for the day, keep coming with Chatterbox." Kaggle's two GPU places were taken
@@ -142,45 +210,98 @@ REF_LINE = ("Here is the part nobody tells you. The price was never about the th
             "it was about how many people wanted it at the same moment.")
 
 
-def _ref_wav(x: np.ndarray) -> bytes | None:
-    nz = np.flatnonzero(np.abs(x) > 0.01)
-    if len(nz) < REF_MIN_S * REF_SR:
+def _speech_rms_db(x: np.ndarray, sr: int) -> float:
+    from ..audio import audio_io
+    env = audio_io.rms_envelope(x, sr, 0.02)
+    loud = env[env > 10 ** (-45 / 20)]
+    return 20 * np.log10(float(np.sqrt(np.mean(loud ** 2))) + 1e-12) if len(loud) else -120.0
+
+
+def prepare_reference(x: np.ndarray, sr: int = REF_SR) -> tuple[np.ndarray, dict] | None:
+    """Speech-only reference of REF_MIN_S..REF_MAX_S seconds, ending at a pause (or the clip's own end), at a steady
+    speech level with a peak ceiling. Never resampled here: the caller gives it at its own rate."""
+    from ..audio import audio_io
+    x = np.asarray(x, dtype=np.float32)
+    if x.ndim > 1:
+        x = x.mean(axis=1)
+    if not len(x):
         return None
-    x = x[nz[0]:nz[-1] + 1][: int(REF_MAX_S * REF_SR)]
-    if len(x) < REF_MIN_S * REF_SR:
+    a, b = audio_io.speech_bounds(x, sr, -45.0)
+    x = x[int(a * sr):int(b * sr)]
+    dur = len(x) / sr
+    if dur < REF_MIN_S:
         return None
-    x = x / max(1e-6, float(np.max(np.abs(x)))) * 0.9
+    cut_how = "whole clip"
+    if dur > REF_MAX_S:
+        pauses = [(s0, s1) for s0, s1 in audio_io.find_silences(x, sr, -40.0, 0.12, 0.01) if REF_MIN_S <= s0 <= REF_MAX_S]
+        if pauses:
+            end = pauses[-1][0] + 0.03
+            cut_how = "at a pause"
+        else:  # no pause in the window: cut at its quietest 20 ms, with a short fade, rather than mid-sound
+            env = audio_io.rms_envelope(x, sr, 0.02)
+            hop = len(x) / max(1, len(env))
+            lo, hi = int(REF_MIN_S * sr / hop), int(REF_MAX_S * sr / hop)
+            end = (lo + int(np.argmin(env[lo:hi]))) * hop / sr
+            cut_how = "at the quietest point"
+        x = x[:int(end * sr)]
+    fade = int(0.02 * sr)
+    if len(x) > 2 * fade:
+        x = x.copy()
+        x[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    gain = 10 ** ((REF_RMS_DB - _speech_rms_db(x, sr)) / 20)
+    peak = float(np.max(np.abs(x))) * gain
+    ceiling = 10 ** (REF_PEAK_DB / 20)
+    if peak > ceiling:
+        gain *= ceiling / peak
+    x = (x * gain).astype(np.float32)
+    info = {"sr": sr, "seconds": round(len(x) / sr, 3), "cut": cut_how,
+            "speech_rms_db": round(_speech_rms_db(x, sr), 1),
+            "peak_db": round(20 * np.log10(float(np.max(np.abs(x))) + 1e-12), 1)}
+    return x, info
+
+
+def _pcm_wav(x: np.ndarray, sr: int) -> bytes:
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
-        w.setframerate(REF_SR)
-        w.writeframes((x * 32767).astype("<i2").tobytes())
+        w.setframerate(sr)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
     return buf.getvalue()
 
 
+def _ref_wav(x: np.ndarray, sr: int = REF_SR) -> bytes | None:
+    got = prepare_reference(x, sr)
+    return _pcm_wav(got[0], sr) if got else None
+
+
 def reference_clip(gemini_voice: str | None) -> bytes | None:
-    """A few seconds of the channel's own voice as a 16 kHz mono WAV: an Orpheus clip of the same project voice from
-    narration the studio already made, else one kept from before, else one line asked of Orpheus now and kept. None
-    when there is none (Orpheus's free day may be spent)."""
+    """5-10 s of the channel's own voice as a 24 kHz mono WAV: an Orpheus clip of the same project voice from
+    narration the studio already made (its untouched 24 kHz original when kept), else one kept from before, else one
+    line asked of Orpheus now and kept. None when there is none (Orpheus's free day may be spent)."""
     from ..audio import audio_io
     from ..core.paths import CACHE_DIR, from_root, safe_filename
     from ..database.db import session_scope
     from ..database.models import AudioSegment
     voice = (gemini_voice or "").strip()
     with session_scope() as s:
-        rows = (s.query(AudioSegment.path, AudioSegment.duration)
+        rows = (s.query(AudioSegment.original_path, AudioSegment.path, AudioSegment.duration)
                 .filter(AudioSegment.source == "orpheus", AudioSegment.voice == voice, AudioSegment.path.isnot(None),
                         AudioSegment.duration >= REF_MIN_S)
                 .order_by(AudioSegment.updated_at.desc()).limit(12).all())
-    for path, _dur in rows:
-        try:
-            ref = _ref_wav(audio_io.load_any(from_root(path), REF_SR))
-        except Exception:  # noqa: BLE001 - a missing or unreadable file: try the next clip
-            continue
-        if ref:
-            return ref
-    kept = CACHE_DIR / "voice_refs" / f"orpheus_{safe_filename(voice or 'default')}.wav"
+    for original, path, _dur in rows:
+        for cand in (original, path):
+            if not cand:
+                continue
+            try:
+                # Orpheus's own file is 24 kHz; the processed copy is 48 kHz and comes DOWN to 24 kHz
+                ref = _ref_wav(audio_io.load_any(from_root(cand), REF_SR))
+            except Exception:  # noqa: BLE001 - a missing or unreadable file: try the next clip
+                continue
+            if ref:
+                return ref
+    # "_24k": references kept before 2026-12-15 were 16 kHz and are not reused
+    kept = CACHE_DIR / "voice_refs" / f"orpheus_{safe_filename(voice or 'default')}_24k.wav"
     if kept.exists():
         return kept.read_bytes()
     try:
@@ -188,9 +309,7 @@ def reference_clip(gemini_voice: str | None) -> bytes | None:
         if not orpheus_on():
             return None
         res = OrpheusTTS().synthesize(REF_LINE, voice)
-        x = _read(res["wav"])
-        x = np.interp(np.linspace(0, len(x) - 1, int(len(x) * REF_SR / SR)), np.arange(len(x)), x).astype(np.float32)
-        ref = _ref_wav(x)
+        ref = _ref_wav(*_read_native(res["wav"]))
     except Exception as e:  # noqa: BLE001 - Orpheus refused (its day is spent): no clip to follow
         log.info("no Orpheus reference clip: %s", str(e)[:200])
         return None
@@ -200,9 +319,40 @@ def reference_clip(gemini_voice: str | None) -> bytes | None:
     return ref
 
 
+def reference_info(ref: bytes | None) -> dict | None:
+    if not ref:
+        return None
+    import hashlib
+    with wave.open(io.BytesIO(ref)) as w:
+        sr, n = w.getframerate(), w.getnframes()
+    return {"sha256": hashlib.sha256(ref).hexdigest(), "sr": sr, "seconds": round(n / sr, 3)}
+
+
+def make_job(all_pieces: list[str], refs: dict[str, bytes], configs: list[dict], speaker_sim: str | None = None) -> dict:
+    return {"pins": PIP_PINS, "hf": {"repo": HF_REPO, "revision": HF_REVISION, "files": HF_FILES}, "seed": SEED,
+            "pieces": all_pieces, "refs": {k: base64.b64encode(v).decode() for k, v in refs.items()},
+            "configs": configs, "speaker_sim": base64.b64encode(speaker_sim.encode()).decode() if speaker_sim else None}
+
+
 def build_source(all_pieces: list[str], ref: bytes | None) -> str:
-    return (KERNEL_TEMPLATE.replace("@@PIECES_B64@@", base64.b64encode(json.dumps(all_pieces).encode()).decode())
-            .replace("@@REF_B64@@", base64.b64encode(ref).decode() if ref else ""))
+    """The production run: one voice, conditionals prepared once, the pinned generation settings."""
+    cfg = {"tag": "", "ref": "main" if ref else None, "once": True, "gen": dict(GEN)}
+    return build_job_source(make_job(all_pieces, {"main": ref} if ref else {}, [cfg]))
+
+
+def build_job_source(job: dict) -> str:
+    return KERNEL_TEMPLATE.replace("@@JOB_B64@@", base64.b64encode(json.dumps(job).encode()).decode())
+
+
+def _read_native(b: bytes) -> tuple[np.ndarray, int]:
+    with wave.open(io.BytesIO(b)) as w:
+        if w.getsampwidth() != 2:
+            raise ValueError("unexpected sample width")
+        sr = w.getframerate()
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+        if w.getnchannels() > 1:
+            x = x.reshape(-1, w.getnchannels()).mean(axis=1)
+    return x, sr
 
 
 def _read(b: bytes) -> np.ndarray:
@@ -340,4 +490,7 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
         wavs.append(_wav(np.concatenate(parts[:-1])))
     log.info("chatterbox voiced %d lines (%d pieces) in %.0f s", len(lines), len(flat), time.time() - t0)
     return {"wavs": wavs, "model": MODEL_ID, "voice": f"follows the Orpheus {gemini_voice} voice" if ref else "chatterbox default",
-            "wall_s": round(time.time() - t0, 1), "load_s": meta.get("load_s"), "pip_s": meta.get("pip_s")}
+            "wall_s": round(time.time() - t0, 1), "load_s": meta.get("load_s"), "pip_s": meta.get("pip_s"),
+            "provenance": {"pins": PIP_PINS, "hf_repo": HF_REPO, "hf_revision": HF_REVISION, "gen": GEN, "seed": SEED,
+                           "reference": reference_info(ref), "versions": meta.get("versions"), "gpu": meta.get("gpu"),
+                           "hashes_checked": sorted(meta.get("hashes_ok") or {})}}

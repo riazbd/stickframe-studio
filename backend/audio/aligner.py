@@ -240,3 +240,35 @@ def align_audio(x: np.ndarray, sr: int, tokens: list[str]) -> tuple[list[Aligned
     """Audio at any rate -> (aligned words or None, plain local reading of the audio)."""
     em, fs = emissions(resample(x, sr, SR))
     return align_tokens(em, fs, tokens), greedy_text(em)
+
+
+def refine_edges(words: list[Aligned], x: np.ndarray, sr: int, thresh_db: float = -45.0,
+                 max_back: float = 0.25, max_fwd: float = 0.6) -> list[Aligned]:
+    """CTC puts a character on its most typical 20 ms frame, so a word's measured start is a little late and its
+    end clearly early. Move each start back, and each end forward, across sound (10 ms energy above `thresh_db`)
+    until silence or the neighbouring word. Words in continuous speech end where the next one begins."""
+    x = np.asarray(x, dtype=np.float32)
+    if x.ndim > 1:
+        x = x.mean(axis=1)
+    hop = max(1, int(sr * 0.01))
+    m = len(x) // hop
+    if m == 0:
+        return words
+    env = 20 * np.log10(np.sqrt(np.mean(x[:m * hop].reshape(m, hop).astype(np.float64) ** 2, axis=1)) + 1e-9)
+    loud = env >= thresh_db
+    spoken = [k for k, w in enumerate(words) if w.end > w.start]
+    out = list(words)
+    for n, k in enumerate(spoken):
+        w = words[k]
+        prev_end = words[spoken[n - 1]].end if n else 0.0
+        next_start = words[spoken[n + 1]].start if n + 1 < len(spoken) else m * 0.01
+        f = int(w.start / 0.01)
+        lo = max(int(prev_end / 0.01), int((w.start - max_back) / 0.01), 0)
+        while f - 1 >= lo and f - 1 < m and loud[f - 1]:
+            f -= 1
+        g = int(np.ceil(w.end / 0.01))
+        hi = min(int(next_start / 0.01), int((w.end + max_fwd) / 0.01), m)
+        while g < hi and loud[g]:
+            g += 1
+        out[k] = Aligned(w.token, round(min(w.start, f * 0.01), 3), round(max(w.end, g * 0.01), 3), w.score)
+    return out

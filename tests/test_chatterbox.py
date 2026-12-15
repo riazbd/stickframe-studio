@@ -64,8 +64,18 @@ def test_a_male_voice_is_not_read_in_chatterboxs_own_womans_voice(monkeypatch):
 
 
 def test_the_kaggle_script_carries_the_lines_and_the_voice_to_follow():
+    import base64
+    import json
+    import re
     src = chatterbox_tts.build_source(["One.", "Two."], b"RIFFfake")
-    assert "@@" not in src and "audio_prompt_path=prompt" in src and "torchvision==0.21.0" in src
+    assert "@@" not in src and "prepare_conditionals" in src and "from_local" in src
+    job = json.loads(base64.b64decode(re.search(r'b64decode\("([^"]+)"\)', src).group(1)))
+    assert job["pieces"] == ["One.", "Two."] and base64.b64decode(job["refs"]["main"]) == b"RIFFfake"
+    # Phase B: exact versions, one model revision checked by hash, written-down settings, one voice per run
+    assert "chatterbox-tts==0.1.7" in job["pins"] and "torch==2.6.0" in job["pins"] and "torchvision==0.21.0" in job["pins"]
+    assert job["hf"]["revision"] == chatterbox_tts.HF_REVISION and len(job["hf"]["files"]) == 5
+    assert job["configs"] == [{"tag": "", "ref": "main", "once": True, "gen": chatterbox_tts.GEN}]
+    assert isinstance(job["seed"], int)
     long = "A sentence that keeps going on. " * 20
     assert all(len(p) <= chatterbox_tts.MAX_CHUNK for p in chatterbox_tts.pieces(long))
 
@@ -257,3 +267,66 @@ def test_a_voice_run_stuck_in_kaggles_queue_is_cleared_and_pushed_again_while_th
     with pytest.raises(chatterbox_tts.ChatterboxUnavailable, match="output list failed"):
         chatterbox_tts.narrate(["Hello there."], "Kore", wait_s=90 * 60, sleep=sleep)
     assert state["cleared"] == 1 and state["pushes"] == 2
+
+
+def test_the_kaggle_script_is_valid_python():
+    compile(chatterbox_tts.build_source(["One."], b"RIFFfake"), "kernel", "exec")
+
+
+def _speechy(seconds, sr, pauses=()):
+    """Noise bursts standing in for speech, with silent pauses at the given (start, end) seconds."""
+    import numpy as np
+    rng = np.random.default_rng(1)
+    x = (0.05 * rng.standard_normal(int(seconds * sr))).astype(np.float32)
+    for a, b in pauses:
+        x[int(a * sr):int(b * sr)] = 0.0
+    return x
+
+
+def test_the_voice_reference_keeps_24khz_and_ends_at_a_pause():
+    import numpy as np
+    sr = chatterbox_tts.REF_SR
+    x = _speechy(14.0, sr, pauses=[(3.0, 3.3), (7.2, 7.6), (11.5, 11.9)])
+    got, info = chatterbox_tts.prepare_reference(x, sr)
+    assert info["sr"] == 24000 and info["cut"] == "at a pause"
+    assert 7.2 <= info["seconds"] <= 7.3          # the last pause inside 5-10 s, not a hard cut at 10 s
+    assert info["speech_rms_db"] == pytest.approx(-20.0, abs=0.6) and info["peak_db"] <= -1.0 + 1e-6
+    assert np.abs(got[-10:]).max() < 1e-3         # faded to silence at the cut
+
+
+def test_a_reference_without_pauses_is_cut_at_its_quietest_point_and_short_ones_are_refused():
+    import numpy as np
+    sr = chatterbox_tts.REF_SR
+    x = _speechy(12.0, sr)
+    x[int(8.0 * sr):int(8.02 * sr)] *= 0.05
+    _, info = chatterbox_tts.prepare_reference(x, sr)
+    assert info["cut"] == "at the quietest point" and 7.95 <= info["seconds"] <= 8.05
+    assert chatterbox_tts.prepare_reference(_speechy(3.0, sr), sr) is None
+    assert chatterbox_tts.prepare_reference(np.zeros(sr * 8, np.float32), sr) is None
+
+
+def test_the_reference_prefers_orpheus_untouched_24khz_original(client, monkeypatch):  # noqa: F811
+    import wave
+    import io
+    from backend.audio import audio_io
+    loaded = []
+    monkeypatch.setattr(audio_io, "load_any", lambda p, sr=48000: (loaded.append((str(p), sr)), _speechy(8.0, sr))[1])
+
+    from backend.database import db
+
+    class Q:
+        def __init__(self, *a): pass
+        def filter(self, *a): return self
+        def order_by(self, *a): return self
+        def limit(self, n): return self
+        def all(self): return [("projects/p/raw_orpheus.wav", "projects/p/processed.wav", 8.0)]
+
+    class S:
+        def query(self, *a): return Q()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(db, "session_scope", lambda: S())
+    ref = chatterbox_tts.reference_clip("Puck")
+    with wave.open(io.BytesIO(ref)) as w:
+        assert w.getframerate() == 24000
+    assert loaded[0][0].endswith("raw_orpheus.wav") and loaded[0][1] == 24000
