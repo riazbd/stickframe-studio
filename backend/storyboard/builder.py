@@ -1476,6 +1476,10 @@ def tense_leads(scenes: list[dict], narration: dict[str, str], poses: set | None
     return notes
 
 
+GOES_OUT = re.compile(r"\b(?:outside|outdoors?|street|sidewalk|road|park|garden|yard|bus stop|walk(?:s|ed|ing)? out|"
+                      r"step(?:s|ped|ping)? out|head(?:s|ed|ing)? out|leav(?:e|es|ing)|left the)\b", re.I)
+
+
 def vary_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str]]:
     """A style with place neighbours never keeps a video in one place: the judge rejected every night short with
     "nearly identical backgrounds", the AI kept 10 of 10 scenes in one bedroom though told to use two to four places,
@@ -1510,6 +1514,12 @@ def vary_places(data: dict, script: dict, style_id: str) -> tuple[dict, list[str
         options = [(top[0], v) for v in views]
     used = set(counts)
     options = [o for o in options if (o[0], o[1].lower()) not in used]
+    story = " ".join(strip_tags(s.get("text", "")) for s in (script or {}).get("segments") or [])
+    if top[0] in INDOOR_TEMPLATES and not GOES_OUT.search(story):
+        # 2026-12-15, "Cursor Blink War": a story at a desk moved its later scenes to "the street outside the
+        # office", painted as a night path by a lake; both judges: "shifts randomly between an office desk and
+        # outdoor nighttime paths". An indoor story goes outdoors only when its words take it there.
+        options = [o for o in options if o[0] in INDOOR_TEMPLATES]
     if not options:
         return data, []
     acts = min(1 + len(options), 1 + len(stay) // 3)  # two places from 4 scenes, three from 6

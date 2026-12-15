@@ -53,3 +53,15 @@ def test_two_readings_are_averaged():
     assert a["verdict"] == "fail"
     out = judge.combine([a, b])
     assert out["places"] == 4.5 and out["model"] == "m1+m2" and out["problems"] == ["x", "y"]
+
+
+def test_a_desk_story_stays_indoors_when_its_scenes_spread_out():
+    scenes = [{"scene_id": f"s{i}", "background": {"template": "office", "location": "the office"},
+               "narration_segment_ids": [f"n{i}"]} for i in range(9)]
+    script = {"segments": [{"id": f"n{i}", "text": "The cursor blinks. You stare. You walk to the printer."} for i in range(9)]}
+    data, _ = B.vary_places({"scenes": scenes}, script, "CARTOON")
+    assert {sc["background"]["template"] for sc in data["scenes"]} <= B.INDOOR_TEMPLATES
+    script["segments"][0]["text"] = "You step outside onto the street."
+    data, _ = B.vary_places({"scenes": [dict(sc, background={"template": "office", "location": "the office"})
+                                        for sc in scenes]}, script, "CARTOON")
+    assert len({sc["background"]["location"] for sc in data["scenes"]}) > 1
