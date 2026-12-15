@@ -56,8 +56,9 @@ SPEAKER_SIM = r'''
 try:
     r2 = subprocess.run([sys.executable, "-m", "pip", "install", "-q", JOB["ecapa"][2]], capture_output=True, text=True)
     from speechbrain.inference.speaker import EncoderClassifier
-    enc = EncoderClassifier.from_hparams(source=JOB["ecapa"][0], revision=JOB["ecapa"][1], savedir="/tmp/ecapa",
-                                         run_opts={"device": "cuda"})
+    from huggingface_hub import snapshot_download
+    snapshot_download(JOB["ecapa"][0], revision=JOB["ecapa"][1], local_dir="/tmp/ecapa_src")
+    enc = EncoderClassifier.from_hparams(source="/tmp/ecapa_src", savedir="/tmp/ecapa", run_opts={"device": "cuda"})
     def _emb(w, sr):
         if w.dim() > 1:
             w = w.mean(0)
@@ -88,6 +89,43 @@ try:
                       "model": "%s@%s" % (JOB["ecapa"][0], JOB["ecapa"][1]), "speechbrain": md.version("speechbrain")}
 except Exception:
     out["speaker_error"] = traceback.format_exc()[-1500:]
+'''
+
+
+SPEAKER_SLUG = "stickframe-voice-speaker"
+# Run 2026-12-15 21:34: the in-run speaker score failed (speechbrain 1.0.3 passes use_auth_token, which
+# huggingface_hub 1.x refuses). This separate small run scores the finished clips. Every clip, Orpheus and Chatterbox
+# alike, goes through the SAME 16 kHz Opus copy of its first EMB_S seconds, so no setting gets a cleaner input.
+EMB_S, EMB_KBPS = 12.0, 16
+SPEAKER_KERNEL = r'''
+import base64, json, os, subprocess, sys, traceback, zlib
+import importlib.metadata as md
+OUT = "/kaggle/working"
+JOB = json.loads(zlib.decompress(base64.b64decode("__JOB__")))
+out = {}
+try:
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", JOB["ecapa"][2]], check=True, capture_output=True)
+    import numpy as np, soundfile as sf, torch
+    from huggingface_hub import snapshot_download
+    from speechbrain.inference.speaker import EncoderClassifier
+    snapshot_download(JOB["ecapa"][0], revision=JOB["ecapa"][1], local_dir="/tmp/ecapa_src")
+    enc = EncoderClassifier.from_hparams(source="/tmp/ecapa_src", savedir="/tmp/ecapa", run_opts={"device": "cpu"})
+    embs = {}
+    for k, b64 in JOB["audio"].items():
+        p = "/tmp/a_%s.ogg" % k
+        open(p, "wb").write(base64.b64decode(b64))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", p, "-ac", "1", "-ar", "16000", p + ".wav"], check=True)
+        w, sr = sf.read(p + ".wav", dtype="float32")
+        e = enc.encode_batch(torch.from_numpy(np.asarray(w))[None]).squeeze().float()
+        embs[k] = e / e.norm()
+    names = sorted(embs)
+    M = torch.stack([embs[n] for n in names])
+    out["speaker"] = {"names": names, "cos": [[round(float(v), 4) for v in row] for row in (M @ M.T)],
+                      "model": "%s@%s" % (JOB["ecapa"][0], JOB["ecapa"][1]), "speechbrain": md.version("speechbrain"),
+                      "input": JOB["input"]}
+except Exception:
+    out["speaker_error"] = traceback.format_exc()[-2000:]
+json.dump(out, open(os.path.join(OUT, "result.json"), "w"))
 '''
 
 
@@ -304,6 +342,69 @@ def pauses(x: np.ndarray, sr: int) -> dict:
             "longest_pause_s": round(max([s1 - s0 for s0, s1 in sil], default=0.0), 2)}
 
 
+def opus_copy(p: Path) -> bytes:
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-t", str(EMB_S), "-ac", "1", "-ar", "16000",
+                        "-c:a", "libopus", "-b:a", f"{EMB_KBPS}k", "-f", "ogg", "-"], capture_output=True, check=True)
+    return r.stdout
+
+
+def speaker_key(script: str, config: str) -> str:
+    tag_of = {c["name"]: c["tag"] for c in CONFIGS}
+    return ("O_" + script) if config == "orpheus_daniel" else f"{tag_of[config]}_{script}"
+
+
+def step_speaker(out: Path, wait_s: float = 40 * 60) -> bool:
+    """Speaker similarity (ECAPA, pinned) of every finished clip to Orpheus's reference line and to Orpheus reading
+    the same text, on a small separate Kaggle run."""
+    import zlib
+
+    import httpx
+
+    from backend.painting import kaggle_painter as kp
+    kd = out / "kaggle_speaker"
+    if (kd / "result.json").exists():
+        return True
+    audio = {"O_ref": opus_copy(out / "orpheus" / "ref.wav")}
+    for p in sorted((out / "clips").glob("*.wav")):
+        script, config = p.stem.split("_", 1)
+        audio[speaker_key(script, config)] = opus_copy(p)
+    job = {"ecapa": list(ECAPA), "input": f"first {EMB_S:.0f} s, 16 kHz Opus {EMB_KBPS} kb/s, same for every clip",
+           "audio": {k: base64.b64encode(v).decode() for k, v in audio.items()}}
+    blob = base64.b64encode(zlib.compress(json.dumps(job).encode(), 9)).decode()
+    src = SPEAKER_KERNEL.replace("__JOB__", blob)
+    if len(src) >= 1_000_000:
+        raise RuntimeError(f"speaker job is {len(src)} chars; Kaggle takes under 1 MB")
+    log("speaker job", len(src), "chars,", len(audio), "clips")
+    with httpx.Client() as c:
+        st = kp._status(c, SPEAKER_SLUG)
+        if st and st not in kp.ENDED:
+            raise RuntimeError(f"{SPEAKER_SLUG} is still {st}; not pushing a second run")
+        kp._push(src, c, SPEAKER_SLUG)
+        t0 = time.time()
+        log("pushed", SPEAKER_SLUG)
+        while True:
+            time.sleep(30)
+            st = kp._status(c, SPEAKER_SLUG)
+            if st in kp.ENDED and time.time() - t0 > 180:
+                break
+            if time.time() - t0 > wait_s:
+                log("speaker run still", st)
+                return False
+        code, data = kp._call(c, "ListKernelSessionOutput", {"userName": kp._creds()[0], "kernelSlug": SPEAKER_SLUG,
+                                                              "pageSize": 50})
+        kd.mkdir(parents=True, exist_ok=True)
+        for f in data.get("files") or []:
+            name, url = str(f.get("fileName", "")), str(f.get("url", ""))
+            if url.startswith("https://") and name == "result.json":
+                (kd / "result.json").write_bytes(c.get(url, timeout=120, follow_redirects=True).content)
+    if not (kd / "result.json").exists():
+        log("speaker run ended", st, "with no result")
+        return False
+    r = json.loads((kd / "result.json").read_text())
+    log("speaker:", "error " + r["speaker_error"][-300:] if r.get("speaker_error") else f"{len(r['speaker']['names'])} clips scored")
+    return bool(r.get("speaker"))
+
+
 def step_analyze(out: Path) -> None:
     kd = out / "kaggle"
     meta = json.loads((kd / "result.json").read_text())
@@ -330,6 +431,8 @@ def step_analyze(out: Path) -> None:
     reps = speech_check.check_clips([{"text": texts[c["script"]], "audio": c["audio"], "sr": c["sr"]} for c in clips],
                                     purpose="benchmark")
     sp = meta.get("speaker") or {}
+    if (out / "kaggle_speaker" / "result.json").exists():
+        sp = json.loads((out / "kaggle_speaker" / "result.json").read_text()).get("speaker") or sp
     names = sp.get("names") or []
 
     def cos(a: str, b: str) -> float | None:
@@ -341,7 +444,7 @@ def step_analyze(out: Path) -> None:
     for cl, r in zip(clips, reps):
         x, sr = cl["audio"], cl["sr"]
         loud = audio_io.loudness(Path(cl["path"]))
-        key = ("O_" + cl["script"]) if cl["config"] == "orpheus_daniel" else f"{tag_of[cl['config']]}_{cl['script']}"
+        key = speaker_key(cl["script"], cl["config"])
         others = [f"O_{s['id']}" for s in scripts() if s["id"] != cl["script"]]
         w = r.get("whisper", {})
         row = {"script": cl["script"], "config": cl["config"], "sr": sr, "seconds": round(len(x) / sr, 2),
@@ -432,6 +535,9 @@ def main() -> None:
             return
     if step in ("analyze", "all"):
         step_analyze(out)
+    if step in ("speaker", "all"):
+        if step_speaker(out):
+            step_analyze(out)          # again, now with the speaker scores (Whisper answers come from the cache)
     if step in ("blind", "all"):
         step_blind(out)
 

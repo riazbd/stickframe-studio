@@ -33,3 +33,10 @@ def test_the_reference_flac_records_its_length(tmp_path):
     data = vb.flac(p)
     assert data[:4] == b"fLaC" and vb.flac_samples(data) == n
     assert vb.flac_samples(b"fLaC" + bytes(40)) == 0
+
+
+def test_speaker_scores_use_one_name_per_clip():
+    vb = _bench()
+    assert vb.speaker_key("s2", "orpheus_daniel") == "O_s2"
+    tags = {vb.speaker_key("s1", c["name"]) for c in vb.CONFIGS}
+    assert len(tags) == len(vb.CONFIGS) and all(t.endswith("_s1") for t in tags)
