@@ -196,7 +196,7 @@ def render_video(tl: Timeline, out: Path, progress=None) -> dict:
     backdrop = Image.open(bd_src).convert("RGB") if bd_src else None
     caps = Captions(tl)
     n = int(round(tl.end * FPS))
-    enc = FrameEncoder(out, VideoParams(tl.W, tl.H, FPS, crf=19, preset="medium", threads=2))  # the dev box gives a render 1.2 GB; x264 at full threads took ~400 MB of it
+    enc = FrameEncoder(out, VideoParams(tl.W, tl.H, FPS, crf=18, preset="veryfast", threads=2))  # the dev box gives a render 1.2 GB; "medium" x264 alone took ~470 MB of it
     black = Image.new("RGB", (tl.W, tl.H), (0, 0, 0))
     try:
         for i in range(n):
