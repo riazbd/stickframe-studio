@@ -377,7 +377,7 @@ def step_speaker(out: Path, wait_s: float = 40 * 60) -> bool:
     log("speaker job", len(src), "chars,", len(audio), "clips")
     with httpx.Client() as c:
         st = kp._status(c, SPEAKER_SLUG)
-        if st and st not in kp.ENDED:
+        if st and st != "missing" and st not in kp.ENDED:   # "missing": no run of this name yet
             raise RuntimeError(f"{SPEAKER_SLUG} is still {st}; not pushing a second run")
         kp._push(src, c, SPEAKER_SLUG)
         t0 = time.time()
