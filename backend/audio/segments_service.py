@@ -108,13 +108,28 @@ def generate_orpheus(pid: str, seg_id: str, voice: str | None = None) -> dict:
     return _store(pid, seg_id, raw, "orpheus", gvoice, f"{res['model']}:{res['voice']}", res.get("provenance"))
 
 
+def style_plan(pid: str, seg_ids: list[str]) -> list[dict]:
+    """Narration style and Chatterbox setting for each of these segments, read from the whole video's script in
+    order, so voicing one segment again keeps the style the rest of the video has."""
+    from . import voice_selection
+    with session_scope() as s:
+        rows = [(a.id, a.text or "") for a in s.query(AudioSegment).filter(AudioSegment.project_id == pid)
+                .order_by(AudioSegment.sequence)]
+    by_id = dict(zip([i for i, _ in rows], voice_selection.plan([t for _, t in rows])))
+    missing = [i for i in seg_ids if i not in by_id]
+    if missing:
+        raise KeyError(missing[0])
+    return [by_id[i] for i in seg_ids]
+
+
 def generate_chatterbox(pid: str, seg_ids: list[str], voice: str | None = None, sleep=None) -> list[dict]:
     """Voice these segments with Chatterbox in one Kaggle run. All or nothing: raises before storing anything when a
     line did not come back, so a video never mixes two voices."""
     from ..providers import chatterbox_tts
     segs = [_seg(pid, i) for i in seg_ids]
     gvoice = _voice(pid, segs[0], voice) if segs else (voice or "Puck")
-    res = chatterbox_tts.narrate([x["text"] for x in segs], gvoice, **({"sleep": sleep} if sleep else {}))
+    styles = style_plan(pid, seg_ids)
+    res = chatterbox_tts.narrate([x["text"] for x in segs], gvoice, styles=styles, **({"sleep": sleep} if sleep else {}))
     out = []
     stamp = time.strftime("%Y%m%d-%H%M%S")
     for sid, x, wav in zip(seg_ids, segs, res["wavs"]):

@@ -224,7 +224,7 @@ def _sleep_checked(ctx, seconds: float) -> None:
 
 @handler("tts_batch", "task")
 def tts_batch(ctx, params):
-    from ..audio import segments_service
+    from ..audio import segments_service, voice_selection
     pid = ctx.project_id
     segs = [s for s in workflow.list_segments(pid)
             if not s["locked"] and (params.get("regenerate") or s["status"] in ("pending", "failed", "stale") or s["source"] in ("none", "synthetic-test"))]
@@ -276,20 +276,28 @@ def tts_batch(ctx, params):
                     waited += pause
             done.append({"segment": sg["segment_key"], "duration": info["duration"], "issues": info["issues"]})
         except QuotaExhausted as e:
-            # owner 2026-12-13: "no gemini tts. first orpheus, then chatterbox and then others"
+            # owner 2026-12-13: "no gemini tts. first orpheus, then chatterbox and then others"; owner 2026-12-15:
+            # "Select the best overall voice configuration automatically": voice_selection.ENGINE_ORDER now holds the
+            # order the automated evaluation chose (Chatterbox following the Orpheus voice first, Orpheus next)
             why = str(e)[:160]
-            if segments_service.project_engine(pid) == "gemini" and orpheus_tts.fits(
-                    [x["text"] for x in workflow.list_segments(pid) if not x["locked"] and x["source"] != "imported"]):
-                fallback = f"Narrated with Groq Orpheus for one consistent voice ({why})"
-                engine = "orpheus"
-            elif segments_service.project_engine(pid) == "gemini" and chatterbox_tts.enabled():
-                fallback = f"Narrated with Chatterbox on Kaggle for one consistent voice; Orpheus has no room left today ({why})"
-                engine = "chatterbox"
-            elif chatterbox_tts.kokoro_allowed() and kokoro_tts.enabled() and kokoro_tts.status()["ready"]:
-                fallback = f"Narrated with local Kokoro for one consistent voice ({why})"
-                engine = "kokoro"
-            else:
-                stopped = str(e)
+            fresh = segments_service.project_engine(pid) == "gemini"
+            fits = fresh and orpheus_tts.fits(
+                [x["text"] for x in workflow.list_segments(pid) if not x["locked"] and x["source"] != "imported"])
+            for cand in voice_selection.ENGINE_ORDER:
+                if cand == "chatterbox" and fresh and chatterbox_tts.enabled():
+                    fallback = f"Narrated with Chatterbox on Kaggle for one consistent voice ({why})"
+                    engine = "chatterbox"
+                    break
+                if cand == "orpheus" and fits:
+                    fallback = f"Narrated with Groq Orpheus for one consistent voice ({why})"
+                    engine = "orpheus"
+                    break
+            if not engine:
+                if chatterbox_tts.kokoro_allowed() and kokoro_tts.enabled() and kokoro_tts.status()["ready"]:
+                    fallback = f"Narrated with local Kokoro for one consistent voice ({why})"
+                    engine = "kokoro"
+                else:
+                    stopped = str(e)
             break
         except Exception as e:  # noqa: BLE001 - per-segment failure is recorded on the segment
             failed.append({"segment": sg["segment_key"], "error": str(e)[:300]})
@@ -303,7 +311,9 @@ def tts_batch(ctx, params):
         # voices the whole video again.
         log_activity("narration", fallback, pid)
         wanted = set(params.get("segment_ids") or [])
+        tried = set()
         while True:
+            tried.add(engine)
             segs = [x for x in workflow.list_segments(pid) if not x["locked"] and x["source"] != "imported"
                     and (not wanted or x["id"] in wanted or x["source"] in ("gemini", "orpheus", "chatterbox"))]
             done, failed = [], []
@@ -319,7 +329,9 @@ def tts_batch(ctx, params):
                     from ..rendering.pipeline import RenderCancelled
                     if isinstance(ce, RenderCancelled):
                         raise
-                    if chatterbox_tts.kokoro_allowed() and kokoro_tts.enabled() and kokoro_tts.status()["ready"]:
+                    if "orpheus" not in tried and orpheus_tts.fits([x["text"] for x in segs]):
+                        engine = "orpheus"
+                    elif chatterbox_tts.kokoro_allowed() and kokoro_tts.enabled() and kokoro_tts.status()["ready"]:
                         engine = "kokoro"
                     else:
                         stopped = f"Chatterbox could not voice it ({str(ce)[:160]}); no Kokoro by the owner's choice"
@@ -338,7 +350,7 @@ def tts_batch(ctx, params):
                     failed.append({"segment": x["segment_key"], "error": str(ke)[:300]})
                     if engine == "orpheus":
                         break
-            if engine == "orpheus" and failed and chatterbox_tts.enabled():
+            if engine == "orpheus" and failed and "chatterbox" not in tried and chatterbox_tts.enabled():
                 fallback = f"Orpheus stopped partway ({failed[0]['error'][:160]}); narrated with Chatterbox instead."
                 log_activity("narration", fallback, pid)
                 engine = "chatterbox"

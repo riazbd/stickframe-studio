@@ -126,6 +126,10 @@ try:
         if prompt and cfg.get("once", True):
             m.prepare_conditionals(prompt, exaggeration=g["exaggeration"])   # one voice for the whole run
         for i, s in enumerate(JOB["pieces"]):
+            gi = g
+            if isinstance(s, dict):          # a piece with its own performance setting of the same voice
+                gi = dict(g, **(s.get("gen") or {}))
+                s = s["text"]
             name = "%sv%03d" % (cfg.get("tag", ""), i)
             seed = JOB["seed"] + i
             random.seed(seed)
@@ -135,7 +139,7 @@ try:
             try:
                 t = time.time()
                 again = prompt if (prompt and not cfg.get("once", True)) else None
-                wav = m.generate(s, audio_prompt_path=again, **g)
+                wav = m.generate(s, audio_prompt_path=again, **gi)
                 ta.save(os.path.join(OUT, name + ".wav"), wav, m.sr)
                 secs[name] = round(time.time() - t, 1)
             except Exception as e:
@@ -336,7 +340,19 @@ def make_job(all_pieces: list[str], refs: dict[str, bytes], configs: list[dict],
             "configs": configs, "speaker_sim": base64.b64encode(speaker_sim.encode()).decode() if speaker_sim else None}
 
 
-def build_source(all_pieces: list[str], ref: bytes | None) -> str:
+def styled_pieces(split: list[list[str]], styles: list[dict] | None) -> list:
+    """Kernel pieces: plain text, or {"text", "gen"} where a line's style changes a setting of the same voice."""
+    out = []
+    for i, ps in enumerate(split):
+        gen = dict((styles[i].get("gen") or {})) if styles is not None else {}
+        bad = set(gen) - set(GEN)
+        if bad:
+            raise ValueError(f"unknown generation settings {sorted(bad)}")
+        out += [{"text": p, "gen": gen} if gen else p for p in ps]
+    return out
+
+
+def build_source(all_pieces: list, ref: bytes | None) -> str:
     """The production run: one voice, conditionals prepared once, the pinned generation settings."""
     cfg = {"tag": "", "ref": "main" if ref else None, "once": True, "gen": dict(GEN)}
     return build_job_source(make_job(all_pieces, {"main": ref} if ref else {}, [cfg]))
@@ -387,9 +403,11 @@ def _wav(x: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAIT_S, sleep=time.sleep) -> dict:
+def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAIT_S, sleep=time.sleep,
+            styles: list[dict] | None = None) -> dict:
     """Voice every line in one Kaggle run. Returns {wavs: [bytes per line], model, voice, wall_s}. Raises
-    ChatterboxUnavailable unless every line came back; ChatterboxBusy when Kaggle had no GPU place for `wait_s`."""
+    ChatterboxUnavailable unless every line came back; ChatterboxBusy when Kaggle had no GPU place for `wait_s`.
+    `styles` (voice_selection.plan, one per line) gives each line its performance setting of the same voice."""
     import fcntl
 
     import httpx
@@ -401,15 +419,18 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
     ref = reference_clip(gemini_voice)
     if ref is None and male:
         raise ChatterboxUnavailable(f"no Orpheus clip of the {gemini_voice} voice to follow yet; Chatterbox's own voice is a woman's")
+    if styles is not None and len(styles) != len(lines):
+        raise ValueError(f"{len(styles)} styles for {len(lines)} lines")
     split = [pieces(t) for t in lines]
     flat = [p for ps in split for p in ps]
     if not flat or len(flat) > MAX_PIECES:
         raise ChatterboxUnavailable(f"{len(flat)} pieces to read")
+    job_pieces = styled_pieces(split, styles)
     t0 = time.time()
     with open("/tmp/stickframe-kaggle-voice.lock", "w") as lock, httpx.Client() as c:
         fcntl.flock(lock, fcntl.LOCK_EX)
         deadline = t0 + wait_s
-        src = build_source(flat, ref)
+        src = build_source(job_pieces, ref)
         pushed = None
         while True:
             left_paused = kp.quota_paused_until() - time.time()
@@ -502,4 +523,6 @@ def narrate(lines: list[str], gemini_voice: str | None, wait_s: float = BUSY_WAI
             "wall_s": round(time.time() - t0, 1), "load_s": meta.get("load_s"), "pip_s": meta.get("pip_s"),
             "provenance": {"pins": PIP_PINS, "hf_repo": HF_REPO, "hf_revision": HF_REVISION, "gen": GEN, "seed": SEED,
                            "reference": reference_info(ref), "versions": meta.get("versions"), "gpu": meta.get("gpu"),
-                           "hashes_checked": sorted(meta.get("hashes_ok") or {})}}
+                           "hashes_checked": sorted(meta.get("hashes_ok") or {}),
+                           "styles": [{"style": x.get("style"), "config": x.get("config"), "gen": dict(GEN, **(x.get("gen") or {}))}
+                                      for x in styles] if styles is not None else None}}
