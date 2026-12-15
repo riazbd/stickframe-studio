@@ -26,7 +26,7 @@ scored.
 
 Run on the development box from /src:
   PYTHONPATH=/src python bench/voice/voice_eval.py all /work/bench/voice
-Steps: carriers, push, collect, dnsmos, local, score.
+Steps: carriers, push, collect, dnsmos, anchors, local, score.
 """
 from __future__ import annotations
 
@@ -313,6 +313,45 @@ if len(CLIPS) != len(JOB["clips"]):
     save(); raise SystemExit(0)
 
 import torchaudio
+# ---- known-worse copies ("anchors"): if an evaluator cannot score these below their source, its verdict on the
+# real clips means little. Same level as the source; fixed seed.
+def anchors():
+    import parselmouth
+    from parselmouth.praat import call
+    rng = np.random.default_rng(20261215)
+    for base in JOB.get("anchors") or []:
+        c = CLIPS[base]
+        x, sr = c["x"], c["sr"]
+        rms = float(np.sqrt(np.mean(x ** 2)) + 1e-9)
+        t = torch.from_numpy(np.ascontiguousarray(x))[None]
+        made = {}
+        y = t
+        for _ in range(4):
+            y = torchaudio.functional.lowpass_biquad(y, sr, 3400.0)
+        made["lowpass3k"] = y[0].numpy()
+        made["noise15db"] = x + rng.normal(0, rms / 10 ** (15 / 20), len(x)).astype(np.float32)
+        n8 = torchaudio.functional.resample(t, sr, 8000)
+        q = torchaudio.functional.mu_law_decoding(torchaudio.functional.mu_law_encoding(n8.clamp(-1, 1), 64), 64)
+        made["codec8k"] = torchaudio.functional.resample(q, 8000, sr)[0].numpy()[: len(x)]
+        snd = parselmouth.Sound(x.astype(np.float64), sampling_frequency=sr)
+        man = call(snd, "To Manipulation", 0.01, 65, 400)
+        pt = call(man, "Extract pitch tier")
+        f0 = snd.to_pitch(time_step=0.01, pitch_floor=65, pitch_ceiling=400).selected_array["frequency"]
+        call(pt, "Formula", "%.3f" % float(np.median(f0[f0 > 0])))
+        call([pt, man], "Replace pitch tier")
+        made["monotone"] = np.asarray(call(man, "Get resynthesis (overlap-add)").values[0], dtype=np.float32)[: len(x)]
+        for kind, y in made.items():
+            y = np.asarray(y, dtype=np.float32)
+            y = y * (rms / (float(np.sqrt(np.mean(y ** 2))) + 1e-9))
+            CLIPS["%s~%s" % (base, kind)] = {"x": np.clip(y, -1, 1), "sr": sr, "config": "anchor:" + kind,
+                                            "script": c["script"], "anchor": base}
+if JOB.get("anchors"):
+    try:
+        anchors()
+    except Exception:
+        R["errors"]["anchors"] = traceback.format_exc()[-1500:]
+    R["n_anchors"] = sum(1 for c in CLIPS.values() if c.get("anchor"))
+    save()
 def to16(x, sr):
     t = torch.from_numpy(np.ascontiguousarray(x))[None]
     return torchaudio.functional.resample(t, sr, 16000)[0].numpy().astype(np.float32) if sr != 16000 else x
@@ -467,7 +506,14 @@ def s_qwen():
     one, two = tok.convert_tokens_to_ids("1"), tok.convert_tokens_to_ids("2")
     by_script = {}
     for k, c in CLIPS.items():
-        by_script.setdefault(c["script"], []).append(k)
+        if not c.get("anchor"):
+            by_script.setdefault(c["script"], []).append(k)
+    for k, c in CLIPS.items():
+        if c.get("anchor"):        # each known-worse copy against its own source, both orders
+            for a, b in ((k, c["anchor"]), (c["anchor"], k)):
+                lg = last_logits(prompt(2, JOB["pair_q"]), [X16[a], X16[b]])
+                p1 = float(torch.softmax(lg[[one, two]], -1)[0])
+                R["qwen"]["pairs"].append({"script": "anchor", "first": a, "second": b, "p_first": round(p1, 4)})
     for s, ks in sorted(by_script.items()):
         for a in ks:
             for b in ks:
@@ -477,6 +523,8 @@ def s_qwen():
                 R["qwen"]["pairs"].append({"script": s, "first": a, "second": b, "p_first": round(p1, 4)})
         save()
     for k, x in X16.items():
+        if CLIPS[k].get("anchor") and not k.endswith("~monotone"):
+            continue
         i = inputs(prompt(1, JOB["critique_q"]), [x])
         with torch.no_grad():
             g = model.generate(**i, max_new_tokens=70, do_sample=False)
@@ -628,6 +676,50 @@ def step_dnsmos(out: Path, wait_s: float = 40 * 60) -> bool:
     r = json.loads(rp.read_text())
     log("dnsmos:", st, "errors", {k: v[-300:] for k, v in r.get("errors", {}).items()}, "verify",
         sum(v["sha_match"] for v in r.get("verify", {}).values()))
+    return bool(r.get("clips"))
+
+
+ANCHOR_SLUG = "stickframe-voice-eval-anchors"
+ANCHOR_BASES = ["s1_B", "s1_C", "s3_D", "s3_A"]     # Orpheus and Chatterbox 24 kHz, conversational and energetic
+
+
+def step_anchors(out: Path, wait_s: float = 100 * 60) -> bool:
+    """Added 2026-12-15 23:30 after the first run: the audio judge's scores barely moved between the five settings
+    and its pairwise answers leaned to the second clip about four times in five. This run checks every evaluator
+    against known-worse copies of four clips (band-limited to 3.4 kHz, noise at 15 dB, an 8 kHz 6-bit codec, and
+    the pitch flattened to a monotone), so the report can say which evaluators notice a clear fault at all. It
+    rescored the real clips too, which also shows whether a rerun gives the same numbers."""
+    import httpx
+    from backend.painting import kaggle_painter as kp
+    ed = out / "eval"
+    rp = ed / "result_anchors.json"
+    if rp.exists() and json.loads(rp.read_text()).get("clips"):
+        return True
+    job = build_job(out)
+    job["anchors"] = ANCHOR_BASES
+    blob = base64.b64encode(zlib.compress(json.dumps(job).encode(), 9)).decode()
+    src = EVAL_KERNEL.replace("__JOB__", blob)
+    user = kp._creds()[0]
+    sources = [f"{user}/{vb.SLUG}"] + [f"{user}/{s}" for s in sorted(carrier_sources(out))]
+    with httpx.Client() as c:
+        st = kp._status(c, ANCHOR_SLUG)
+        if st in ("queued", "running"):
+            log(ANCHOR_SLUG, "is already", st)
+            since = time.time() - 200
+        else:
+            save_kernel(c, ANCHOR_SLUG, src, gpu=True, sources=sources, timeout_s=EVAL_TIMEOUT_S)
+            since = time.time()
+            log("pushed", ANCHOR_SLUG)
+        st = wait_end(c, ANCHOR_SLUG, since, wait_s)
+        for f in list_outputs(c, ANCHOR_SLUG):
+            name, url = str(f.get("fileName", "")), str(f.get("url", ""))
+            if url.startswith("https://") and os.path.basename(name) == "result.json":
+                rp.write_bytes(c.get(url, timeout=120, follow_redirects=True).content)
+    if not rp.exists():
+        log("anchor run", st, "with no result")
+        return False
+    r = json.loads(rp.read_text())
+    log("anchors:", st, "errors", {k: v[-300:] for k, v in r.get("errors", {}).items()}, "n", r.get("n_anchors"))
     return bool(r.get("clips"))
 
 
@@ -938,6 +1030,8 @@ def main() -> None:
             raise SystemExit("no evaluation result yet")
     if step in ("dnsmos", "all"):
         step_dnsmos(out)
+    if step in ("anchors", "all"):
+        step_anchors(out)
     if step in ("local", "all"):
         step_local(out)
     if step in ("score", "all"):
