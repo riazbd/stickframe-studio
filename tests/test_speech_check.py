@@ -190,3 +190,31 @@ def test_sidecar_records_pinned_aligner(tmp_path):
     p = speech_check.write_sidecar(wav, "hi", {"words": [{"t": "hi", "s": 0, "e": 0.2, "p": 1}]})
     d = json.loads(p.read_text())
     assert d["aligner"]["revision"] == aligner.REVISION and len(d["audio_sha256"]) == 64
+
+
+def test_viterbi_handles_long_lines(monkeypatch):
+    """2026-12-15: a 100-letter line overflowed the 8-bit back-pointer index while tracing the path back."""
+    monkeypatch.setattr(aligner, "vocab", lambda: VOC)
+    words = ["cat", "dog", "bed", "goat"] * 12
+    frames = []
+    for w in words:
+        frames += ["_"] + [c for c in w.upper()] + ["|"]
+    out = aligner.align_tokens(_emissions(frames, VOC), 0.02, words)
+    assert out is not None and len(out) == len(words) and all(w.score > 0.8 for w in out)
+    assert all(b.start >= a.end for a, b in zip(out, out[1:]))
+
+
+def test_refine_edges_moves_to_the_sound_but_not_past_a_neighbour():
+    sr = 16000
+    x = np.zeros(sr * 2, dtype=np.float32)
+    x[int(0.40 * sr):int(0.90 * sr)] = 0.1          # word one sounds 0.40-0.90
+    x[int(0.90 * sr):int(1.30 * sr)] = 0.1          # word two follows with no gap, 0.90-1.30
+    ws = [aligner.Aligned("one", 0.46, 0.70, 0.9), aligner.Aligned("two", 0.96, 1.12, 0.9)]
+    out = aligner.refine_edges(ws, x, sr)
+    assert out[0].start == pytest.approx(0.40, abs=0.011)     # back to where the sound starts
+    assert out[0].end == pytest.approx(0.92, abs=0.011)       # continuous speech: they meet just before word two
+    assert out[1].start == out[0].end
+    assert out[1].end == pytest.approx(1.30, abs=0.011)       # forward to the silence
+    x[int(0.80 * sr):int(1.0 * sr)] = 0.0                    # now a pause 0.80-1.00 between them
+    out = aligner.refine_edges([aligner.Aligned("one", 0.46, 0.70, 0.9), aligner.Aligned("two", 1.04, 1.12, 0.9)], x, sr)
+    assert out[0].end == pytest.approx(0.80, abs=0.011) and out[1].start == pytest.approx(1.00, abs=0.011)

@@ -189,7 +189,7 @@ def viterbi(em: np.ndarray, labels: list[int]) -> np.ndarray | None:
     path = np.empty(T, dtype=np.int64)
     for t in range(T - 1, -1, -1):
         path[t] = s
-        s -= back[t, s]
+        s -= int(back[t, s])
     return np.where(path % 2 == 1, (path - 1) // 2, -1)
 
 
@@ -243,32 +243,44 @@ def align_audio(x: np.ndarray, sr: int, tokens: list[str]) -> tuple[list[Aligned
 
 
 def refine_edges(words: list[Aligned], x: np.ndarray, sr: int, thresh_db: float = -45.0,
-                 max_back: float = 0.25, max_fwd: float = 0.6) -> list[Aligned]:
-    """CTC puts a character on its most typical 20 ms frame, so a word's measured start is a little late and its
-    end clearly early. Move each start back, and each end forward, across sound (10 ms energy above `thresh_db`)
-    until silence or the neighbouring word. Words in continuous speech end where the next one begins."""
+                 max_back: float = 0.25, max_fwd: float = 0.6, lead: float = 0.04) -> list[Aligned]:
+    """CTC puts a character on its most typical 20 ms frame, so a measured start is a little late and an end clearly
+    early. Between two words: when there is silence between them, the first ends where the sound stops and the next
+    starts where it comes back; in continuous speech they meet `lead` seconds before the next word's measured start
+    (about how late CTC starts were against known edges). The first word's start moves back, and the last word's end
+    forward, across sound until silence."""
     x = np.asarray(x, dtype=np.float32)
     if x.ndim > 1:
         x = x.mean(axis=1)
     hop = max(1, int(sr * 0.01))
     m = len(x) // hop
-    if m == 0:
+    spoken = [k for k, w in enumerate(words) if w.end > w.start]
+    if m == 0 or not spoken:
         return words
     env = 20 * np.log10(np.sqrt(np.mean(x[:m * hop].reshape(m, hop).astype(np.float64) ** 2, axis=1)) + 1e-9)
     loud = env >= thresh_db
-    spoken = [k for k, w in enumerate(words) if w.end > w.start]
+    st = {k: words[k].start for k in spoken}
+    en = {k: words[k].end for k in spoken}
+    first, last = spoken[0], spoken[-1]
+    f = min(int(st[first] / 0.01), m)
+    lo = max(0, int((st[first] - max_back) / 0.01))
+    while f - 1 >= lo and loud[f - 1]:
+        f -= 1
+    st[first] = min(st[first], f * 0.01)
+    g = int(np.ceil(en[last] / 0.01))
+    hi = min(m, int((en[last] + max_fwd) / 0.01))
+    while g < hi and loud[g]:
+        g += 1
+    en[last] = max(en[last], g * 0.01)
+    for p, n in zip(spoken, spoken[1:]):
+        a, b = int(np.ceil(words[p].end / 0.01)), int(words[n].start / 0.01)
+        quiet = [i for i in range(a, min(b, m)) if not loud[i]]
+        if quiet:
+            en[p], st[n] = quiet[0] * 0.01, (quiet[-1] + 1) * 0.01
+        else:
+            meet = max(words[p].end, words[n].start - lead)
+            en[p], st[n] = meet, meet
     out = list(words)
-    for n, k in enumerate(spoken):
-        w = words[k]
-        prev_end = words[spoken[n - 1]].end if n else 0.0
-        next_start = words[spoken[n + 1]].start if n + 1 < len(spoken) else m * 0.01
-        f = int(w.start / 0.01)
-        lo = max(int(prev_end / 0.01), int((w.start - max_back) / 0.01), 0)
-        while f - 1 >= lo and f - 1 < m and loud[f - 1]:
-            f -= 1
-        g = int(np.ceil(w.end / 0.01))
-        hi = min(int(next_start / 0.01), int((w.end + max_fwd) / 0.01), m)
-        while g < hi and loud[g]:
-            g += 1
-        out[k] = Aligned(w.token, round(min(w.start, f * 0.01), 3), round(max(w.end, g * 0.01), 3), w.score)
+    for k in spoken:
+        out[k] = Aligned(words[k].token, round(st[k], 3), round(max(en[k], st[k] + 0.02), 3), words[k].score)
     return out

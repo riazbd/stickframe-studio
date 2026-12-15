@@ -29,7 +29,8 @@ def _seg(pid: str, seg_id: str) -> dict:
         return {"key": a.segment_key, "text": a.text, "delivery": a.delivery, "voice": a.voice}
 
 
-def _store(pid: str, seg_id: str, raw: Path, source: str, voice: str | None = None, model: str | None = None) -> dict:
+def _store(pid: str, seg_id: str, raw: Path, source: str, voice: str | None = None, model: str | None = None,
+           provenance: dict | None = None) -> dict:
     base = project_dir(pid) / "audio" / "narration"
     seg = _seg(pid, seg_id)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -47,6 +48,8 @@ def _store(pid: str, seg_id: str, raw: Path, source: str, voice: str | None = No
         a.status = "generated" if info["ok"] else "failed"
         a.approved = False
         a.validation = {k: info[k] for k in ("issues", "level_db", "raw_peak_db", "source_clipping", "estimated_duration", "silences")}
+        if provenance:
+            a.validation["provenance"] = provenance   # Phase B: exact model, voice, settings and requests of this take
         a.error = None if info["ok"] else "; ".join(i["message"] for i in info["issues"] if i["level"] == "error")
     log_activity("narration", f"Segment {seg['key']}: {source} audio ({info['duration']:.2f}s)", pid)
     return info
@@ -102,7 +105,7 @@ def generate_orpheus(pid: str, seg_id: str, voice: str | None = None) -> dict:
                          f"{safe_filename(seg['key'])}_orpheus_raw_{time.strftime('%Y%m%d-%H%M%S')}.wav")
     raw.parent.mkdir(parents=True, exist_ok=True)
     raw.write_bytes(res["wav"])
-    return _store(pid, seg_id, raw, "orpheus", gvoice, f"{res['model']}:{res['voice']}")
+    return _store(pid, seg_id, raw, "orpheus", gvoice, f"{res['model']}:{res['voice']}", res.get("provenance"))
 
 
 def generate_chatterbox(pid: str, seg_ids: list[str], voice: str | None = None, sleep=None) -> list[dict]:
@@ -118,7 +121,8 @@ def generate_chatterbox(pid: str, seg_ids: list[str], voice: str | None = None, 
         raw = resolve_inside(project_dir(pid) / "audio" / "narration", f"{safe_filename(x['key'])}_chatterbox_raw_{stamp}.wav")
         raw.parent.mkdir(parents=True, exist_ok=True)
         raw.write_bytes(wav)
-        out.append(_store(pid, sid, raw, "chatterbox", _voice(pid, x, voice), f"{res['model']}:{res['voice']}"))
+        out.append(_store(pid, sid, raw, "chatterbox", _voice(pid, x, voice), f"{res['model']}:{res['voice']}",
+                          res.get("provenance")))
     log_activity("narration", f"Chatterbox voiced {len(out)} segment(s) on Kaggle in {res['wall_s']:.0f}s "
                               f"(install {res.get('pip_s')}s, load {res.get('load_s')}s; {res['voice']})", pid)
     return out

@@ -149,6 +149,9 @@ def _wav(samples: np.ndarray, sr: int) -> bytes:
 class OrpheusTTS:
     id = PROVIDER
 
+    def __init__(self) -> None:
+        self.requests: list[dict] = []
+
     def _key(self) -> str:
         v = secrets.get_secret("GROQ_API_KEY")
         if not v:
@@ -189,6 +192,10 @@ class OrpheusTTS:
                          purpose="narration", error=str(err))
             raise err
         quota.record(PROVIDER, MODEL_ID, True, r.status_code, tokens_in=tokens_for(piece), latency_ms=lat, purpose="narration")
+        # Phase B: the model is hosted, so its weights can't be pinned here; each take records which request and
+        # region produced it, next to the pinned model id and voice
+        self.requests.append({"id": r.headers.get("x-request-id"), "region": r.headers.get("x-groq-region"),
+                              "chars": len(piece)})
         if not r.content.startswith(b"RIFF"):
             raise ProviderError("Orpheus returned something other than WAV audio", provider=PROVIDER, model=MODEL_ID)
         return r.content
@@ -223,4 +230,6 @@ class OrpheusTTS:
                 parts.append(np.zeros(int(JOIN_PAUSE_S * sr), dtype=np.float32))
             parts.append(x)
         log.info("orpheus narration", extra={"voice": voice, "pieces": len(pieces)})
-        return {"wav": _wav(np.concatenate(parts), int(sr)), "model": MODEL_ID, "voice": voice, "mime": "audio/wav"}
+        return {"wav": _wav(np.concatenate(parts), int(sr)), "model": MODEL_ID, "voice": voice, "mime": "audio/wav",
+                "provenance": {"provider": "groq", "model": MODEL_ID, "voice": voice, "sr": int(sr),
+                               "join_pause_s": JOIN_PAUSE_S, "requests": list(self.requests[-len(pieces):])}}
