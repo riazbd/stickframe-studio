@@ -58,7 +58,7 @@ try:
     from speechbrain.inference.speaker import EncoderClassifier
     from huggingface_hub import snapshot_download
     snapshot_download(JOB["ecapa"][0], revision=JOB["ecapa"][1], local_dir="/tmp/ecapa_src")
-    enc = EncoderClassifier.from_hparams(source="/tmp/ecapa_src", savedir="/tmp/ecapa", run_opts={"device": "cuda"})
+    enc = EncoderClassifier.from_hparams(source="/tmp/ecapa_src", savedir="/tmp/ecapa", overrides={"pretrained_path": "/tmp/ecapa_src"}, run_opts={"device": "cuda"})
     def _emb(w, sr):
         if w.dim() > 1:
             w = w.mean(0)
@@ -111,7 +111,7 @@ try:
     from huggingface_hub import snapshot_download
     from speechbrain.inference.speaker import EncoderClassifier
     snapshot_download(JOB["ecapa"][0], revision=JOB["ecapa"][1], local_dir="/tmp/ecapa_src")
-    enc = EncoderClassifier.from_hparams(source="/tmp/ecapa_src", savedir="/tmp/ecapa", run_opts={"device": "cpu"})
+    enc = EncoderClassifier.from_hparams(source="/tmp/ecapa_src", savedir="/tmp/ecapa", overrides={"pretrained_path": "/tmp/ecapa_src"}, run_opts={"device": "cpu"})
     embs = {}
     for k, b64 in JOB["audio"].items():
         p = "/tmp/a_%s.ogg" % k
