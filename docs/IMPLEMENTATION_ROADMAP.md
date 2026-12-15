@@ -13,11 +13,13 @@ Why first: every cut, caption and effect hangs on word times, and the voice is t
 2. TTS quality gate: free CPU speech recogniser plus forced alignment on the dev box; word accuracy check; real word
    times replace the estimates. Measure memory and time against the dev box's 1.2 GB limit first.
 3. Chatterbox reference fixes: 24 kHz reference, cut on a sentence end, proper resampling (FFmpeg), crossfaded joins.
-4. Voice benchmark (document 4 section 6): 4 scripts, blinded files, measured facts, the owner listens and ranks.
-Acceptance: the gate catches a deliberately dropped sentence and a repeated word in a test file; the owner picks the
-voice identity from the benchmark.
+4. Voice benchmark (document 4 section 6): 4 scripts, blinded files, measured facts.
+5. Automated voice selection (owner 2026-12-15: nobody listens; the studio decides): pinned free evaluators, a rule
+   fixed before the run, a check against known-worse copies, a style per video. Done: PHASE_B_VOICE_RELIABILITY.md.
+Acceptance: the gate catches a deliberately dropped sentence and a repeated word in a test file; the voice and its
+per-style settings are chosen automatically and documented with their evidence and limits.
 
-## Phase C: unified timeline
+## Phase C: unified timeline (detailed plan: PHASE_C_PLAN.md)
 1. Convert today's `Timeline` and `sound_plan` into `timeline.json`; prove cut 8 renders the same frames.
 2. Move the editor and mixer to read only `timeline.json`.
 3. Timeline validation (document 6 section 2.1).
