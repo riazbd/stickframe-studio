@@ -221,3 +221,28 @@ def test_factory_skips_the_puppet_storyboard_for_the_film_engine(monkeypatch):
     with pytest.raises(F.FactoryError):
         f._make("prj_x", "short", lambda m: None, {"doc": {}}, {})
     assert "storyboard" not in calls and "paint" not in calls
+
+
+def test_painting_judge_trusts_the_first_model_for_judgement_calls(monkeypatch):
+    from PIL import Image
+    from backend.film import vision
+    base = {"shows_subject": True, "person": False, "writing": False, "broken": False, "flat_illustration": True}
+    img = Image.new("RGB", (8, 8))
+    monkeypatch.setattr(vision, "ask", lambda *a, **k: [{"model": "a", **base}, {"model": "b", **base, "broken": True}])
+    assert vision.judge_painting(img, "x")["ok"]
+    monkeypatch.setattr(vision, "ask", lambda *a, **k: [{"model": "a", **base, "broken": True}, {"model": "b", **base}])
+    assert not vision.judge_painting(img, "x")["ok"]
+    monkeypatch.setattr(vision, "ask", lambda *a, **k: [{"model": "a", **base}, {"model": "b", **base, "person": True}])
+    assert not vision.judge_painting(img, "x")["ok"]
+    monkeypatch.setattr(vision, "ask", lambda *a, **k: [])
+    r = vision.judge_painting(img, "x")
+    assert not r["ok"] and r["unchecked"]
+
+
+def test_region_keeps_the_output_shape_and_stays_inside():
+    from backend.film.paint import region
+    for box in (None, (0.4, 0.5, 0.5, 0.6), (0.0, 0.0, 0.1, 0.1), (0.9, 0.9, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0)):
+        x0, y0, x1, y1 = region(box, 768, 1344, 1080 / 1920)
+        assert 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1
+        assert abs((x1 - x0) * 768 / ((y1 - y0) * 1344) - 1080 / 1920) < 0.01
+        assert (x1 - x0) >= 0.5 - 1e-6

@@ -105,7 +105,14 @@ def camera_box(camera: str, k: float, iw: int, ih: int, W: int, H: int) -> tuple
 
 def draw_painted(s: Shot, u: float, d: float, W: int, H: int, pics: _Pictures) -> Image.Image:
     im = pics.get(s.picture)
-    box = camera_box(s.camera, u / max(0.01, d), im.width, im.height, W, H)
+    crop = s.checks.get("crop")
+    if crop:   # a close-up cut out of another shot's painting: the camera moves inside that part of the picture
+        rx0, ry0 = crop[0] * im.width, crop[1] * im.height
+        rw, rh = (crop[2] - crop[0]) * im.width, (crop[3] - crop[1]) * im.height
+        x0, y0, x1, y1 = camera_box(s.camera, u / max(0.01, d), max(1, int(rw)), max(1, int(rh)), W, H)
+        box = (rx0 + x0, ry0 + y0, rx0 + x1, ry0 + y1)
+    else:
+        box = camera_box(s.camera, u / max(0.01, d), im.width, im.height, W, H)
     return im.resize((W, H), Image.BICUBIC, box=box)
 
 

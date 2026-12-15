@@ -128,7 +128,8 @@ def doc_track(shot: Shot, d: float, start: DocState) -> DocTrack:
             if sel:            # typing over a selection replaces it
                 text, sel = "", False
             add = o.text if not text else (" " + o.text if not text.endswith(" ") else o.text)
-            rate = min(14.0, max(5.0, len(add) / max(0.3, slot * 0.8)))
+            # natural speed, faster when the words must fit their slot (pilot 1: keys ran past the cut)
+            rate = min(30.0, max(5.0, len(add) / max(0.3, slot * 0.8)))
             for i, ch in enumerate(add):
                 tt = t + i / rate
                 text += ch
@@ -138,7 +139,7 @@ def doc_track(shot: Shot, d: float, start: DocState) -> DocTrack:
         elif o.op in ("backspace_all", "backspace"):
             target = "" if o.op == "backspace_all" else text.rsplit(" ", 1)[0] if " " in text.strip() else ""
             n = len(text) - len(target)
-            rate = min(22.0, max(8.0, n / max(0.25, slot * 0.6)))
+            rate = min(40.0, max(8.0, n / max(0.25, slot * 0.6)))
             for i in range(n):
                 tt = t + i / rate
                 text = text[:-1]
@@ -190,10 +191,21 @@ def _screen_base(w: int, h: int, look: Look, dark: bool) -> tuple[Image.Image, t
     if dark:
         dr.rounded_rectangle((sx0, sy0, sx1, sy1), radius=14, fill=(8, 9, 12))
         # a glossy streak: the shut lid reflects the room
+        # pilot 1: a near-black screen read as "nothing" to people and to both vision models; the dark glass now shows
+        # the room in it: a soft sheen, the lamp behind the viewer as a warm blur, the window as a cool band
         streak = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(streak).polygon([(sx0 + 80, sy0), (sx0 + 260, sy0), (sx0 + 60, sy1), (sx0 - 120, sy1)], fill=26)
-        streak = streak.filter(ImageFilter.GaussianBlur(30))
-        img.paste((180, 190, 210), (0, 0), streak)
+        ImageDraw.Draw(streak).polygon([(sx0 + 80, sy0), (sx0 + 300, sy0), (sx0 + 90, sy1), (sx0 - 130, sy1)], fill=70)
+        streak = streak.filter(ImageFilter.GaussianBlur(34))
+        img.paste((170, 182, 205), (0, 0), streak)
+        lamp = _glow(int((sx1 - sx0) * 0.55), int((sy1 - sy0) * 0.7), look.accent, 1.0, 1.0)
+        img.paste(Image.new("RGB", lamp.size, look.accent), (int(sx1 - (sx1 - sx0) * 0.5), int(sy0 + (sy1 - sy0) * 0.05)),
+                  lamp.getchannel("A").point(lambda a: a * 0.30))
+        band = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(band).rectangle((sx0 + int((sx1 - sx0) * 0.12), sy0 + 30, sx0 + int((sx1 - sx0) * 0.34), sy1 - 60), fill=34)
+        img.paste(look.cool, (0, 0), band.filter(ImageFilter.GaussianBlur(26)))
+        # the screen's edge catches a little light so the laptop's shape stays readable
+        dr = ImageDraw.Draw(img)
+        dr.rounded_rectangle((sx0 - 22, sy0 - 22, sx1 + 22, sy1 + 22), radius=34, outline=(58, 64, 80), width=3)
         return img, (sx0, sy0, sx1, sy1)
     dr.rounded_rectangle((sx0, sy0, sx1, sy1), radius=14, fill=look.page)
     # toolbar
@@ -209,7 +221,41 @@ def _screen_base(w: int, h: int, look: Look, dark: bool) -> tuple[Image.Image, t
     return img, (sx0, sy0, sx1, sy1)
 
 
+def draw_screen_close(shot: Shot, u: float, d: float, W: int, H: int, look: Look, track: DocTrack) -> Image.Image:
+    """Close on the screen: the page fills the frame and the line being written is big enough to read at a glance."""
+    img = _gradient(W, H, (250, 251, 253), (232, 235, 240)).copy()
+    dr = ImageDraw.Draw(img)
+    for i in range(1, 9):   # faint ruled lines below the line being written
+        y = int(H * 0.47) + i * int(H * 0.055)
+        dr.line((int(W * 0.08), y, int(W * 0.92), y), fill=(222, 226, 233), width=3)
+    dr.rectangle((0, 0, W, int(H * 0.045)), fill=(26, 28, 34))           # the laptop's bezel at the top edge
+    dr.ellipse((W // 2 - 9, int(H * 0.0225) - 9, W // 2 + 9, int(H * 0.0225) + 9), fill=(52, 56, 66))
+    dr.rectangle((0, int(H * 0.045), W, int(H * 0.075)), fill=(238, 240, 244))  # the editor's toolbar
+    for k, c in enumerate(((255, 95, 86), (255, 189, 46), (39, 201, 63))):
+        x = int(W * 0.05) + k * 46
+        dr.ellipse((x, int(H * 0.06) - 13, x + 26, int(H * 0.06) + 13), fill=c)
+    longest = max((tx_ for _, tx_, _ in track.keys), key=len, default="")
+    f = _fit_font(longest or "M", "nunito", 150, int(W * 0.82), 800)
+    text, sel = track.at(u)
+    tx, ty = int(W * 0.09), int(H * 0.40)
+    cx = tx
+    if text:
+        tw = f.getlength(text)
+        if sel:
+            dr.rectangle((tx - 10, ty - 14, tx + tw + 10, ty + f.size + 24), fill=look.select)
+        dr.text((tx, ty), text, font=f, fill=(255, 255, 255) if sel else (28, 30, 36))
+        cx = tx + int(tw) + 10
+    on = (u % BLINK) < BLINK / 2
+    typing = any(abs(t - u) < 0.25 for t, _ in track.sounds)
+    if on or typing:
+        dr.rectangle((cx, ty - 8, cx + 12, ty + f.size + 22), fill=(28, 30, 36))
+    # the screen's own light falls off toward the corners
+    return Image.blend(img, Image.new("RGB", img.size, (205, 212, 226)), 0.0)
+
+
 def draw_screen_doc(shot: Shot, u: float, d: float, W: int, H: int, look: Look, track: DocTrack) -> Image.Image:
+    if shot.frame == "close" and not shot.dark and shot.effect != "lid_close":
+        return draw_screen_close(shot, u, d, W, H, look, track)
     dark = shot.dark
     lid = 0.0
     if shot.effect == "lid_close":
@@ -240,23 +286,15 @@ def draw_screen_doc(shot: Shot, u: float, d: float, W: int, H: int, look: Look, 
         if on or typing:  # a cursor stays solid while keys are pressed, like a real editor
             dr.rectangle((cx, ty - 4, cx + 6, ty + f.size + 12), fill=(28, 30, 36))
     if lid > 0:
-        # the lid comes down: the screen's top edge falls toward the keyboard, and the room goes dark
-        drop = int((sy1 - sy0 + 40) * lid)
-        dr.rectangle((sx0 - 24, sy0 - 24, sx1 + 24, sy0 - 24 + drop), fill=(18, 20, 26))
-        dr.line((sx0 - 24, sy0 - 24 + drop, sx1 + 24, sy0 - 24 + drop), fill=(70, 76, 90), width=6)
-        img = Image.blend(img, Image.new("RGB", img.size, (4, 5, 8)), 0.55 * lid)
-    if shot.frame == "close" and not dark and lid <= 0:
-        # tight on the line being written: the crop starts just left of the text and is wide enough for the longest
-        # text this shot shows, so a long line is never cut off
-        longest = max((tx_ for _, tx_, _ in track.keys), key=len, default="")
-        fz = _fit_font(longest or "M", "nunito", 76, sx1 - sx0 - 160, 800)
-        full_w = fz.getlength(longest)
-        cw = min(W * 0.92, max(W / 2.1, full_w + 200))
-        ch = cw * H / W
-        x0 = max(0.0, sx0 + 70 - 90)
-        y0 = sy0 + 140 + fz.size / 2 - ch / 2
-        y0 = min(max(0.0, y0), H - ch)
-        img = img.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + cw, y0 + ch))
+        # the screen goes dark from the top down as the lid tips forward; what is left is the dark glass (see dark above)
+        drop = int((sy1 - sy0 + 44) * lid)
+        darkbase, _ = _screen_base(W, H, look, True)
+        m = Image.new("L", img.size, 0)
+        ImageDraw.Draw(m).rectangle((0, 0, W, sy0 - 22 + drop), fill=255)
+        img.paste(darkbase, (0, 0), m)
+        if lid < 1:
+            ImageDraw.Draw(img).line((sx0 - 22, sy0 - 22 + drop, sx1 + 22, sy0 - 22 + drop), fill=(120, 130, 150), width=5)
+        img = Image.blend(img, Image.new("RGB", img.size, (4, 5, 8)), 0.18 * lid)
     return img
 
 
@@ -278,8 +316,8 @@ def draw_phone(shot: Shot, u: float, d: float, W: int, H: int, look: Look, backd
     lit = 0.0
     for p in pulses:
         x = u - p
-        if 0 <= x < 1.6:
-            lit = max(lit, min(1.0, x / 0.08) * (1.0 if x < 1.1 else max(0.0, 1 - (x - 1.1) / 0.5)))
+        if 0 <= x < 2.8:   # a phone screen stays on for a couple of seconds after it lights, as real ones do
+            lit = max(lit, min(1.0, x / 0.08) * (1.0 if x < 2.2 else max(0.0, 1 - (x - 2.2) / 0.6)))
     pw, ph = int(W * 0.50), int(W * 1.02)
     px0, py0 = (W - pw) // 2, int(H * 0.50 - ph / 2)
     if lit > 0:  # the screen's light spills onto the desk
@@ -307,15 +345,15 @@ def draw_phone(shot: Shot, u: float, d: float, W: int, H: int, look: Look, backd
         k = ease(lit * 1.4)
         bx0, bx1 = scr[0] + 26, scr[2] - 26
         by0 = scr[1] + 40 + int((1 - k) * -60)
-        by1 = by0 + 190
+        by1 = by0 + 236
         bann = Image.new("RGBA", (bx1 - bx0, by1 - by0), (0, 0, 0, 0))
         bd = ImageDraw.Draw(bann)
         bd.rounded_rectangle((0, 0, bann.width - 1, bann.height - 1), radius=34, fill=(235, 238, 244, int(235 * lit)))
-        bd.rounded_rectangle((24, 30, 84, 90), radius=16, fill=look.select + (int(255 * lit),))
-        tf = _fit_font(shot.title or "Messages", "nunito", 40, bann.width - 130, 800)
-        bf = _fit_font(shot.body or "New notification", "nunito", 34, bann.width - 130, 500)
-        bd.text((106, 30), shot.title or "Messages", font=tf, fill=(30, 32, 40, int(255 * lit)))
-        bd.text((106, 92), shot.body or "New notification", font=bf, fill=(80, 86, 100, int(255 * lit)))
+        bd.rounded_rectangle((24, 36, 96, 108), radius=18, fill=look.select + (int(255 * lit),))
+        tf = _fit_font(shot.title or "Messages", "nunito", 54, bann.width - 140, 800)
+        bf = _fit_font(shot.body or "New message", "nunito", 46, bann.width - 140, 600)
+        bd.text((118, 34), shot.title or "Messages", font=tf, fill=(30, 32, 40, int(255 * lit)))
+        bd.text((118, 118), shot.body or "New message", font=bf, fill=(70, 76, 92, int(255 * lit)))
         img.paste(bann, (bx0, by0), bann)
     # camera notch
     dr.ellipse((px0 + pw // 2 - 12, py0 + 30, px0 + pw // 2 + 12, py0 + 54), fill=(12, 12, 16))
@@ -378,6 +416,19 @@ def draw_clock(shot: Shot, u: float, d: float, W: int, H: int, look: Look) -> Im
     small = font("nunito", 46, 700)
     lab = "AM" if shot.clock_from and int(shot.clock_from.split(":")[0]) < 12 else "PM"
     dr.text((cx - small.getlength(lab) / 2, cy + int(f.size * 0.55)), lab, font=small, fill=look.muted)
+    if shot.clock_to and shot.clock_to != shot.clock_from:
+        # pilot 1: the end time alone did not read as time passing; the minutes gone are counted under the ring
+        a, b = _minutes(shot.clock_from), _minutes(shot.clock_to)
+        gone = (b - a) % (24 * 60)
+        shown = (_minutes(val) - a) % (12 * 60) if val else 0
+        k = ease((u - 0.30 * d) / 0.25)
+        if k > 0 and gone:
+            mf = font("anton", 120)
+            txt = f"+{min(gone, shown)} MIN" if gone < 60 else f"+{min(gone, shown) // 60}H {min(gone, shown) % 60:02d}"
+            tw2 = mf.getlength(txt)
+            lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            ImageDraw.Draw(lay).text((cx - tw2 / 2, cy + r + 70), txt, font=mf, fill=look.ink + (int(235 * k),))
+            img.paste(lay, (0, 0), lay)
     return img
 
 

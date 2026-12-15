@@ -37,7 +37,8 @@ Rules:
 3. Painted shots ("place_wide", "detail_insert", "pov", "metaphor") show places and objects only. Their "subject" names
    things, never people: no person, face, eyes, hands, body, reflection of a person, "you" or "your". Describe objects,
    light and the room instead (for "you rub your eyes" use "a desk lamp turned low beside a closed notebook").
-4. One place for the whole story ("place"), unless the words clearly move. A word inside a sentence never changes the
+4. One place for the whole story ("place"), named with the objects the story uses so every painting shows the same
+   room (e.g. "a small dark bedroom desk with an open laptop, a phone and a mug"), unless the words clearly move. A word inside a sentence never changes the
    place ("bridge of your nose" is not a bridge).
 5. Variety: never three shots of the same type in a row; use at least four different types in the film.
 6. "kinetic_text" uses only words the narrator says in that beat. Use it for the hook, a punchline and the final ask.
@@ -45,8 +46,10 @@ Rules:
    carries over from one screen_doc shot to the next. "frame" is "full" or "close". Set "dark": true only when the
    laptop is shut. effect "lid_close" shows the lid shutting.
 8. "clock" uses "clock_from" and "clock_to" as "H:MM"; they must agree with the words (three minutes pass: 2:47 -> 2:50).
-9. "compare" uses "left", "right" (one or two words each) and "left_pattern"/"right_pattern" from {patterns}.
-10. camera is one of {cameras}; effect one of {effects}; sfx one of {sfx}.
+9. "phone_notify" uses "title" (the app, one or two words, e.g. "Messages") and "body" (two to four plain words, e.g.
+   "New message"; never a person's name, never words the narrator does not imply) and "pulses" (1 to 3).
+10. "compare" uses "left", "right" (one or two words each) and "left_pattern"/"right_pattern" from {patterns}.
+11. camera is one of {cameras}; effect one of {effects}; sfx one of {sfx}.
 
 Answer with JSON only:
 {{"place": "the story's place in a few words", "time_of_day": one of {times},
@@ -130,7 +133,7 @@ def plan(title: str, beats: list[Beat], notes: dict[str, str], use_model: bool =
         who = "rules" if who.startswith("failed") is False and who == "rules" else f"rules ({who})"
     text = {b.id: b.text for b in beats}
     shots, sn = sanitize(raw, [b.id for b in beats], text)
-    place = clean_text(raw.get("place"), 60) or "a small home office"
+    place = clean_text(raw.get("place"), 110) or "a small home office"
     tod = str(raw.get("time_of_day", "night")).lower()
     tod = tod if tod in TIMES_OF_DAY else "night"
     sn += repair_variety(shots)

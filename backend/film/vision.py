@@ -118,20 +118,50 @@ def paint_prompt(subject: str) -> str:
 
 
 def judge_painting(img: Image.Image, subject: str) -> dict:
-    """{"ok": bool, "unchecked": bool, "why": [...], "answers": [...]}"""
+    """{"ok": bool, "unchecked": bool, "why": [...], "answers": [...]}
+
+    A person or writing in the picture fails it on any model's word (the cheapest way to keep faces and fake text out).
+    "Does not show the subject", "broken" and "not flat" need the first (stronger) model or every model to say so: on
+    the first pilot the second model called four clean pictures broken that the first model and a human saw as fine.
+    """
     ans = ask(img, paint_prompt(subject), PAINT_KEYS)
     if not ans:
         return {"ok": False, "unchecked": True, "why": ["no free vision model could read it"], "answers": []}
     why = []
-    for a in ans:
-        if not a["shows_subject"]:
-            why.append(f"{a['model']}: does not show the subject")
-        for k in ("person", "writing", "broken"):
+    for k in ("person", "writing"):
+        for a in ans:
             if a[k]:
                 why.append(f"{a['model']}: {k}")
-        if not a["flat_illustration"]:
-            why.append(f"{a['model']}: not a flat illustration")
+    lead = ans[0]
+    for k, bad, label in (("shows_subject", False, "does not show the subject"), ("broken", True, "broken"),
+                          ("flat_illustration", False, "not a flat illustration")):
+        votes = [a for a in ans if a[k] is bad]
+        if lead[k] is bad or len(votes) == len(ans):
+            why.append(f"{', '.join(a['model'] for a in votes)}: {label}")
     return {"ok": not why, "unchecked": False, "why": why, "answers": ans}
+
+
+def locate(img: Image.Image, thing: str) -> tuple[float, float, float, float] | None:
+    """Where `thing` is in the picture, as (x0, y0, x1, y1) shares of its size, from the first vision model that answers
+    with a usable box; None when no model finds it. Used to cut a close-up out of a painting that passed its check."""
+    prompt = (f"Find the main object described here in the picture: {thing}. Answer only with JSON: "
+              '{"found": true or false, "box_2d": [ymin, xmin, ymax, xmax] on a 0 to 1000 scale}')
+    for model in GEMINI_MODELS:
+        text = _gemini(model, img, prompt)
+        m = re.search(r"\{.*\}", text or "", re.S)
+        if not m:
+            continue
+        try:
+            d = json.loads(m.group(0))
+        except ValueError:
+            continue
+        b = d.get("box_2d") if isinstance(d, dict) else None
+        if not d.get("found") or not isinstance(b, list) or len(b) != 4 or not all(isinstance(v, (int, float)) for v in b):
+            continue
+        y0, x0, y1, x1 = (max(0.0, min(1000.0, float(v))) / 1000 for v in b)
+        if x1 - x0 > 0.03 and y1 - y0 > 0.03:
+            return (x0, y0, x1, y1)
+    return None
 
 
 FRAME_KEYS = ["matches", "readable", "defect"]

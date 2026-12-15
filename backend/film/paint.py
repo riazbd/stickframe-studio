@@ -39,7 +39,11 @@ def prompt_for(shot: Shot, place: str, time_of_day: str, palette_words: str) -> 
     """SDXL reads the first 77 tokens: framing and subject first, then place and light, then the look."""
     lead = FRAMING.get(shot.type, "")
     subj = shot.subject
-    parts = [LEAD, f"{lead} {subj}".strip()]
+    if shot.type == "detail_insert":
+        # SDXL draws the whole desk unless the object comes first (first pilot: 4 of 4 close-ups came back as wide desks)
+        parts = [f"close-up of {subj}, the object fills the frame, shallow depth of field", LEAD]
+    else:
+        parts = [LEAD, f"{lead} {subj}".strip()]
     if place and place.lower() not in subj.lower() and shot.type != "metaphor":
         parts.append(f"in {place}")
     parts += [LIGHT.get(time_of_day, LIGHT["night"]), palette_words, STYLE]
@@ -50,17 +54,21 @@ def _key(prompt: str, seed: int, w: int, h: int) -> str:
     return hashlib.sha256(f"{prompt}|{seed}|{w}x{h}".encode()).hexdigest()[:20]
 
 
+CANDIDATES = 2   # pictures per shot in each Kaggle run
+
+
 class Painter:
     """Paints a film's shots into `cache_dir` and records where each picture came from."""
 
     def __init__(self, cache_dir: Path, w: int, h: int, seed_base: int, use_kaggle: bool = True,
-                 use_cloudflare: bool = True, check=vision.judge_painting, log_fn=None):
+                 use_cloudflare: bool = True, check=vision.judge_painting, log_fn=None, recheck: bool = True):
         self.dir = Path(cache_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.w, self.h = w, h
         self.seed_base = seed_base
         self.use_kaggle, self.use_cloudflare = use_kaggle, use_cloudflare
         self.check = check
+        self.recheck = recheck
         self.log = log_fn or (lambda m: log.info(m))
         self.stats = {"kaggle_batches": 0, "kaggle_pictures": 0, "kaggle_wall_s": 0.0, "cloudflare_pictures": 0,
                       "rejected": 0, "reused": 0, "fallback_cards": 0, "vision_calls": 0}
@@ -89,9 +97,20 @@ class Painter:
         # cached and already checked
         for s in todo:
             j = jobs[s.id]
-            key = _key(j["prompt"], self.seed_base + int(s.id[-2:]), self.w, self.h)
-            if self._path(key).exists() and self._meta(key).get("check", {}).get("ok"):
-                self._accept(s, self._path(key), self._meta(key))
+            n = self.seed_base + int(s.id[-2:])
+            for key in [_key(j["prompt"], n + 1000 * k, self.w, self.h) for k in range(2 * CANDIDATES)] + \
+                       [_key(j["prompt"], -1, self.w, self.h) + "_cf"]:
+                if not self._path(key).exists():
+                    continue
+                meta = self._meta(key)
+                if not meta.get("check", {}).get("ok") and self.recheck and not meta.get("rechecked"):
+                    # judged again under the current rules (cheap), so a better check can rescue a good picture
+                    img = Image.open(self._path(key)).convert("RGB")
+                    meta["check"], meta["rechecked"] = self._judge(s, img), True
+                    self._store(key, img, meta)
+                if meta.get("check", {}).get("ok"):
+                    self._accept(s, self._path(key), meta)
+                    break
         for attempt in (0, 1):
             left = [s for s in todo if not s.picture]
             if not left or not self.use_kaggle:
@@ -120,16 +139,17 @@ class Painter:
         return r
 
     def _kaggle(self, left: list[Shot], jobs: dict, attempt: int) -> None:
+        """One Kaggle run paints CANDIDATES pictures per shot (the run's start-up is most of its time, the pictures are
+        seconds each); the first candidate that passes the check is used, so later ones are not even judged."""
         from ..painting import kaggle_painter as kp
         if not kp.configured() or not kp.available():
             self.log("Kaggle painter not available; skipping it")
             self.use_kaggle = False
             return
-        batch = left[: kp.MAX_JOBS]
-        seeds = [self.seed_base + int(s.id[-2:]) + 1000 * attempt for s in batch]
-        req = [{"prompt": jobs[s.id]["prompt"], "width": self.w, "height": self.h, "seed": sd, "raw": True}
-               for s, sd in zip(batch, seeds)]
-        self.log(f"Kaggle: painting {len(req)} shot(s), attempt {attempt + 1}")
+        batch = left[: max(1, kp.MAX_JOBS // CANDIDATES)]
+        slots = [(s, self.seed_base + int(s.id[-2:]) + 1000 * (attempt * CANDIDATES + c)) for s in batch for c in range(CANDIDATES)]
+        req = [{"prompt": jobs[s.id]["prompt"], "width": self.w, "height": self.h, "seed": sd, "raw": True} for s, sd in slots]
+        self.log(f"Kaggle: painting {len(req)} picture(s) for {len(batch)} shot(s), round {attempt + 1}")
         try:
             res = kp.paint(req)
         except Exception as e:  # noqa: BLE001 - unavailable, quota, timeout: the next painter
@@ -138,21 +158,22 @@ class Painter:
             return
         self.stats["kaggle_batches"] += 1
         self.stats["kaggle_wall_s"] += float(res.get("wall_s") or 0)
-        for s, sd, item in zip(batch, seeds, res["images"]):
+        for (s, sd), item in zip(slots, res["images"]):
             if not item or not item.get("png"):
                 continue
             self.stats["kaggle_pictures"] += 1
             img = Image.open(io.BytesIO(item["png"])).convert("RGB")
-            chk = self._judge(s, img)
             key = _key(jobs[s.id]["prompt"], sd, self.w, self.h)
-            meta = {"painter": "kaggle-sdxl-lightning", "prompt": jobs[s.id]["prompt"], "seed": sd, "check": chk,
-                    "shot": s.id}
+            meta = {"painter": "kaggle-sdxl-lightning", "prompt": jobs[s.id]["prompt"], "seed": sd, "shot": s.id, "check": {}}
+            if s.picture:              # an earlier candidate passed: keep this one unjudged for later runs
+                self._store(key, img, meta)
+                continue
+            meta["check"] = chk = self._judge(s, img)
             p = self._store(key, img, meta)
-            s.checks.setdefault("rejected", [])
             if chk.get("ok"):
                 self._accept(s, p, meta)
             else:
-                s.checks["rejected"].append({"painter": "kaggle", "why": chk.get("why"), "file": p.name})
+                s.checks.setdefault("rejected", []).append({"painter": "kaggle", "why": chk.get("why"), "file": p.name})
 
     def _cloudflare(self, left: list[Shot], jobs: dict) -> None:
         from ..painting import cloudflare_painter as cf
@@ -176,15 +197,48 @@ class Painter:
                 s.checks.setdefault("rejected", []).append({"painter": "cloudflare", "why": chk.get("why"), "file": p.name})
 
     def _reuse_or_card(self, s: Shot, todo: list[Shot]) -> None:
-        if s.type in ("place_wide", "pov"):
-            donor = next((o for o in todo if o.picture and o.type == "place_wide" and o is not s), None)
-            if donor:
-                s.picture, s.source = donor.picture, f"fallback:reused {donor.id}"
-                s.checks["painting"] = donor.checks.get("painting", {})
-                self.stats["reused"] += 1
-                return
+        """No passing picture of its own: cut the shot out of a painting of the same room that passed (the object found by
+        a vision model, so the close-up shows what the words name), else show the beat's words (a text card)."""
+        donors = sorted((o for o in todo if o.picture and not o.source.startswith("fallback")),
+                        key=lambda o: (o.type != "place_wide", o.id))
+        used = [tuple(o.checks.get("crop") or ()) for o in todo if o.picture]
+        for donor in donors[:3]:
+            img = Image.open(donor.picture).convert("RGB")
+            box = None
+            if s.type != "place_wide":
+                self.stats["vision_calls"] += 1
+                try:
+                    box = vision.locate(img, s.subject)
+                except Exception:  # noqa: BLE001
+                    box = None
+                if box is None:
+                    continue
+            crop = region(box, img.width, img.height, self.w / self.h)
+            if crop in used:
+                continue
+            s.picture, s.source = donor.picture, f"fallback:crop of {donor.id}"
+            s.checks["crop"] = list(crop)
+            s.checks["painting"] = donor.checks.get("painting", {})
+            self.stats["reused"] += 1
+            return
         s.source = "fallback:card (no passing picture)"
         self.stats["fallback_cards"] += 1
+
+
+def region(box, iw: int, ih: int, aspect: float, min_share: float = 0.5) -> tuple[float, float, float, float]:
+    """A crop of the output's shape around box (shares of the picture), at least min_share of the picture's width so a
+    768-pixel painting is never blown up more than about 2.6 times. box None: a different part of the room."""
+    if box is None:
+        x0, y0, x1, y1 = 0.0, 0.25, 0.62, 1.0
+    else:
+        x0, y0, x1, y1 = box
+    cx, cy = (x0 + x1) / 2 * iw, (y0 + y1) / 2 * ih
+    w = max((x1 - x0) * iw * 1.5, (y1 - y0) * ih * 1.5 * aspect, iw * min_share)
+    w = min(w, iw, ih * aspect)
+    h = w / aspect
+    left = min(max(0.0, cx - w / 2), iw - w)
+    top = min(max(0.0, cy - h / 2), ih - h)
+    return (round(left / iw, 4), round(top / ih, 4), round((left + w) / iw, 4), round((top + h) / ih, 4))
 
 
 def _cover(img: Image.Image, w: int, h: int) -> Image.Image:

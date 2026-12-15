@@ -43,7 +43,8 @@ def sample_time(tl: Timeline, s) -> float:
     """The moment that best shows a shot: late enough that its typing, banner or clock change has happened."""
     d = s.end - s.start
     k = {"screen_doc": 0.80, "phone_notify": 0.45, "clock": 0.85, "kinetic_text": 0.90, "compare": 0.70}.get(s.type, 0.55)
-    return min(s.end - 1 / 30, s.start + d * k)
+    from .editor import FADE_OUT
+    return min(s.end - 1 / 30, s.start + d * k, tl.end - FADE_OUT - 0.15)
 
 
 def frames(video: Path, tl: Timeline, out_dir: Path) -> dict[str, Path]:
@@ -81,9 +82,9 @@ def hard(tl: Timeline, video: Path, shot_frames: dict[str, Path], audio_report: 
         if dist < 24:
             same.append(f"{a.id}/{b.id} differ by {dist}")
     out.append(_check("neighbouring shots look different", not same, ", ".join(same) or "all differ"))
-    pics = [s.picture for s in tl.shots if s.picture]
-    dup = len(pics) - len(set(pics))
-    out.append(_check("painted pictures used at most once", dup == 0, f"{dup} reused" if dup else "", "warn"))
+    uses = [(s.picture, tuple(s.checks.get("crop") or ())) for s in tl.shots if s.picture]
+    dup = len(uses) - len(set(uses))
+    out.append(_check("a painting is shown at most once in the same framing", dup == 0, f"{dup} repeated" if dup else ""))
     # coverage
     beat_ids = [b for s in tl.shots for b in s.beat_ids]
     out.append(_check("every beat has exactly one shot", sorted(beat_ids) == sorted(b.id for b in tl.beats)
@@ -188,8 +189,9 @@ def intended(s, tl: Timeline) -> tuple[str, str]:
         return f"a digital clock showing {val}", val
     if s.type == "compare":
         return f"two labelled lanes: '{s.left}' with a {s.left_pattern} line and '{s.right}' with a {s.right_pattern} line", f"{s.left} {s.right}"
-    if s.type == "kinetic_text" or not s.picture:
-        words = " ".join(w for w, _ in shot_words(tl, s))
+    if s.type == "kinetic_text" or (s.kind == "paint" and not s.picture):
+        u = sample_time(tl, s) - s.start   # the words come up as they are spoken: only those out by the sample
+        words = " ".join(w for w, t in shot_words(tl, s) if t <= u + 0.05)
         return "the narrator's words in large type", words.upper()
     return s.subject, ""
 
