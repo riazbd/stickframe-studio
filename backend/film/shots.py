@@ -31,6 +31,7 @@ SFX = ("none", "typing", "click", "chime", "buzz", "tick", "whoosh", "thud", "bl
 DOC_OPS = ("type", "backspace_all", "backspace", "highlight", "delete", "wait")
 PATTERNS = ("steady", "uneven", "rising", "falling", "flat")
 FRAMES = ("full", "close")
+FIGURE_FRAMES = ("full", "close", "medium", "wide")   # the figure also has a face-and-screen and a whole-room framing
 TIMES_OF_DAY = ("day", "dusk", "night", "dawn")
 FIGURE_POSES = ("listen", "sigh", "rub_nose", "ignore_phone", "stare", "tired", "lean_back")
 FIGURE_CUES = ("none", "hum", "exhale", "blink")
@@ -152,7 +153,7 @@ def sanitize(raw: dict, beat_ids: list[str], beat_text: dict[str, str]) -> tuple
                  camera=_pick(it.get("camera"), CAMERAS, "push_in"),
                  effect=_pick(it.get("effect"), EFFECTS, "none"),
                  sfx=_pick(it.get("sfx"), SFX, "none"),
-                 frame=_pick(it.get("frame"), FRAMES, "full"),
+                 frame=_pick(it.get("frame"), FIGURE_FRAMES if typ == "figure" else FRAMES, "full"),
                  text=clean_text(it.get("text"), 90), emphasis=clean_text(it.get("emphasis"), 24),
                  ops=[o for o in (DocOp.from_any(x) for x in (it.get("ops") or [])[:8]) if o],
                  title=clean_text(it.get("title"), 28), body=clean_text(it.get("body"), 40),

@@ -362,8 +362,9 @@ def draw_phone(shot: Shot, u: float, d: float, W: int, H: int, look: Look, backd
     if backdrop is not None:
         img = backdrop.resize((W, H)).filter(ImageFilter.GaussianBlur(18))
         img = Image.blend(img, Image.new("RGB", (W, H), look.bg_bottom), 0.55)
-    else:
-        img = _gradient(W, H, (40, 30, 26), (18, 14, 12)).copy()
+    else:   # the phone lies on the same desk as the drawn character's, seen from above
+        from . import figure
+        img = figure.desk_top(W, H, look.bg_top, look.bg_bottom, look.cool, look.accent).copy()
     pulses = phone_pulses(shot, d)
     lit = 0.0
     for p in pulses:
@@ -378,10 +379,13 @@ def draw_phone(shot: Shot, u: float, d: float, W: int, H: int, look: Look, backd
     else:
         pw, ph = int(W * 0.62), int(W * 1.26)
         px0, py0 = (W - pw) // 2, int(H * 0.47 - ph / 2)
-    if lit > 0:  # the screen's light spills onto the desk
-        g = _glow(int(pw * 2.6), int(ph * 1.7), look.cool, 1.0, 1.0)
-        img.paste(Image.new("RGB", g.size, (200, 220, 255)), (px0 - int(pw * 0.8), py0 - int(ph * 0.35)),
-                  g.getchannel("A").point(lambda a, k=lit: a * 0.45 * k))
+    if lit > 0:  # the screen's light on the desk: a soft band that keeps the phone's shape, not a round blob
+        halo = Image.new("L", (W // 4, H // 4), 0)
+        gr = int(W * 0.025)
+        ImageDraw.Draw(halo).rounded_rectangle(((px0 - gr) / 4, (py0 - gr) / 4, (px0 + pw + gr) / 4, (py0 + ph + gr) / 4),
+                                               radius=W // 20, fill=255)
+        halo = halo.filter(ImageFilter.GaussianBlur(W / 70)).resize((W, H))
+        img.paste((150, 175, 235), (0, 0), halo.point(lambda a, k=lit: int(a * 0.24 * k)))
     # shadow, body, screen
     sh = Image.new("L", (W, H), 0)
     ImageDraw.Draw(sh).rounded_rectangle((px0 + 24, py0 + 40, px0 + pw + 24, py0 + ph + 40), radius=70, fill=150)

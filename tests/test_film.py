@@ -327,6 +327,31 @@ def test_every_figure_pose_draws(pose):
     assert figure.describe(pose)
 
 
+@pytest.mark.parametrize("pose,frame", [("stare", "medium"), ("lean_back", "wide")])
+def test_figure_has_a_screen_framing_and_a_room_framing(pose, frame):
+    from backend.film import editor, figure, graphics as g
+    raw = {"shots": [{"beats": ["b1"], "type": "figure", "pose": pose, "frame": frame},
+                     {"beats": ["b2"], "type": "kinetic_text", "frame": frame}]}
+    shots, _ = sanitize(raw, ["b1", "b2"], {"b1": "You stare at the word.", "b2": "Okay."})
+    assert shots[0].frame == frame and shots[1].frame == "full"   # only the figure has these framings
+    img = figure.draw_figure(shots[0], 1.0, 3.0, 270, 480, g.NIGHT, [], editor.camera_box)
+    assert img.size == (270, 480)
+
+
+def test_stare_pose_puts_the_word_on_the_screen():
+    from backend.film import figure
+    assert figure.POSES["stare"][0].screen == "Okay"     # pilot 7: the close-up hid the laptop and its word
+
+
+def test_phone_without_a_painting_lies_on_the_drawn_desk():
+    from backend.film import graphics as g
+    p = Shot(id="p", beat_ids=["b1"], type="phone_notify", frame="full", pulses=1, title="Messages", body="New message")
+    img = g.draw_phone(p, 0.5, 3.0, 540, 960, g.NIGHT, None)
+    a = np.asarray(img.convert("RGB"), dtype=float)
+    r, gg, b = a[..., 0].mean(), a[..., 1].mean(), a[..., 2].mean()
+    assert b >= r - 5 and a.mean() < 110   # pilot 7: an orange and purple painted blur; now the navy desk
+
+
 def test_figure_cuts_to_its_second_pose_on_the_spoken_word():
     from backend.film import figure
     raw = {"shots": [{"beats": ["b1"], "type": "figure", "pose": "sigh", "pose2": "rub_nose", "switch": "rub",
