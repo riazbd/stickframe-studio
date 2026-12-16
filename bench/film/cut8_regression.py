@@ -20,6 +20,10 @@ from pathlib import Path
 sys.path.insert(0, "/src")
 
 
+PEAK = [0]
+DONE = [False]
+
+
 def sha(p: Path) -> str:
     h = hashlib.sha256()
     with open(p, "rb") as f:
@@ -81,10 +85,21 @@ def main(root: str, base: str, plan_name: str, seed: str, out_name: str) -> dict
     today_same = [(w.text, w.start, w.end) for w in today] == [(w.text, w.start, w.end) for w in recorded]
 
     pipeline.words_for = lambda _clips: recorded
+    import threading
+
+    def watch():   # the container's memory in use, once a second (memory.peak keeps earlier runs' peaks)
+        while not DONE[0]:
+            try:
+                PEAK[0] = max(PEAK[0], int(Path("/sys/fs/cgroup/memory.current").read_text()))
+            except (OSError, ValueError):
+                pass
+            time.sleep(1)
+    threading.Thread(target=watch, daemon=True).start()
     t0 = time.time()
     rep = pipeline.make_film(d["title"], segs, out_p, paint=False, semantic_check=False, seed=int(seed),
                              fixed_plan=plan, log_fn=lambda m: print(time.strftime("%H:%M:%S"), m, flush=True))
     wall = time.time() - t0
+    DONE[0] = True
 
     a, b = base_p / "film.mp4", out_p / "film.mp4"
     va, vb = framemd5(a, "v"), framemd5(b, "v")
@@ -117,10 +132,7 @@ def main(root: str, base: str, plan_name: str, seed: str, out_name: str) -> dict
     me, kids = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
     res["resources"]["peak_rss_mb"] = {"python": round(me.ru_maxrss / 1024, 1), "largest_child": round(kids.ru_maxrss / 1024, 1)}
     res["resources"]["cpu_s"] = {"python": round(me.ru_utime + me.ru_stime, 1), "children": round(kids.ru_utime + kids.ru_stime, 1)}
-    try:
-        res["resources"]["container_memory_peak_mb"] = round(int(Path("/sys/fs/cgroup/memory.peak").read_text()) / 2**20, 1)
-    except (OSError, ValueError):
-        pass
+    res["resources"]["container_memory_max_sampled_mb"] = round(PEAK[0] / 2**20, 1)
     res["audio_pcm_md5"]["identical"] = res["audio_pcm_md5"]["baseline"] == res["audio_pcm_md5"]["new"]
     res["mix_wav_sha256"]["identical"] = res["mix_wav_sha256"]["baseline"] == res["mix_wav_sha256"]["new"]
     (out_p / "regression.json").write_text(json.dumps(res, indent=1, default=str))
