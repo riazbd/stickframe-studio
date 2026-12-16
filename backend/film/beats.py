@@ -60,10 +60,12 @@ def words_for(clips: list[dict]) -> list[Word]:
     for c in clips:
         # Phase B: the words' measured times when the clip has them, so cuts land on the spoken word
         ws = measured_timings(c["text"], c.get("path"), c["duration"], c["start"])
+        timing = "measured"
         if not ws:
-            ws, _ = word_timings(c["text"], c["duration"], c.get("_audio"), offset=c["start"])
+            ws, timing = word_timings(c["text"], c["duration"], c.get("_audio"), offset=c["start"])
         for w in ws:
             w.segment_id = c["segment_id"]  # type: ignore[attr-defined]
+            w.timing = timing  # type: ignore[attr-defined]   # Phase C: the film timeline records where each time came from
         out.extend(ws)
     return out
 

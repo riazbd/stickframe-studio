@@ -35,7 +35,8 @@ def film_segments(pid: str) -> tuple[str, list[dict]]:
     for key, s in workflow.segments_for_render(pid).items():
         if not s.get("path"):
             raise ValueError(f"segment {key} has no narration")
-        segs.append({"id": key, "text": s["text"], "path": s["path"], "note": notes.get(key, "")})
+        segs.append({"id": key, "text": s["text"], "path": s["path"], "note": notes.get(key, ""),
+                     "voice": {"source": s.get("source")}})
     return str(sc.get("title") or doc.get("title") or "Untitled"), segs
 
 

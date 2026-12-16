@@ -153,12 +153,14 @@ class Captions:
         return None
 
     def draw(self, img: Image.Image, t: float, s: Shot) -> None:
+        a = self.active(t)
+        if a:
+            self.draw_cue(img, a[0], s)
+
+    def draw_cue(self, img: Image.Image, i: int, s: Shot) -> None:
         if s.type == "kinetic_text" or (s.kind == "paint" and not s.picture):
             return
-        a = self.active(t)
-        if not a:
-            return
-        i, c = a
+        c = self.tl.cues[i]
         if i not in self.cache:
             self.cache[i] = _cue_image(c.text, "nunito", 800, self.px, "#FFFFFF", None, 0, (0, 3), (0, 0, 0, 140),
                                        int(self.tl.W * 0.84), 6, plate=(10, 12, 18, 178))
@@ -189,25 +191,36 @@ def shot_at(tl: Timeline, t: float) -> Shot:
     return tl.shots[-1]
 
 
-def render_video(tl: Timeline, out: Path, progress=None) -> dict:
+def render_video(tl: Timeline, out: Path, progress=None, ft=None) -> dict:
+    """Draw every frame the film timeline lists. `tl` is the timeline's working view (film.timeline.view); which shot,
+    which caption and which fade each frame gets come from the timeline's frame ranges, never from adding up times."""
+    from . import timeline as ftl
+    ft = ft if ft is not None else ftl.build(tl)
     look = g.look_for(tl.time_of_day)
     pics = _Pictures(tl.W, tl.H)
     bd_src = next((s.picture for s in tl.shots if s.kind == "paint" and s.picture and s.type in ("place_wide", "detail_insert")), None)
     backdrop = Image.open(bd_src).convert("RGB") if bd_src else None
     caps = Captions(tl)
-    n = int(round(tl.end * FPS))
+    n = ft.frames
+    owner = ftl.frame_owner(ft)
+    shown = ftl.frame_caption(ft)
+    fades = {e.id: e.data for e in ft.track("transitions")}
+    fin = fades.get("fade_in") or {}
+    fout = fades.get("fade_out") or {}
+    end = ftl.seconds(ft.duration)
     enc = FrameEncoder(out, VideoParams(tl.W, tl.H, FPS, crf=18, preset="veryfast", threads=2))  # the dev box gives a render 1.2 GB; "medium" x264 alone took ~470 MB of it
     black = Image.new("RGB", (tl.W, tl.H), (0, 0, 0))
     try:
         for i in range(n):
             t = i / FPS
-            s = shot_at(tl, t)
+            s = tl.shots[owner[i]]
             img = frame_at(tl, s, t, pics, look, backdrop)
-            caps.draw(img, t, s)
-            if t < FADE_IN:
+            if shown[i] is not None:
+                caps.draw_cue(img, shown[i], s)
+            if fin.get("first_frame") is not None and fin["first_frame"] <= i <= fin["last_frame"]:
                 img = Image.blend(black, img, g.ease(t / FADE_IN))
-            elif t > tl.end - FADE_OUT:
-                img = Image.blend(img, black, g.ease((t - (tl.end - FADE_OUT)) / FADE_OUT))
+            elif fout.get("first_frame") is not None and fout["first_frame"] <= i <= fout["last_frame"]:
+                img = Image.blend(img, black, g.ease((t - (end - FADE_OUT)) / FADE_OUT))
             enc.write(img)
             if progress and i % 60 == 0:
                 progress(i / n)
@@ -220,57 +233,37 @@ def render_video(tl: Timeline, out: Path, progress=None) -> dict:
 
 # ------------------------------------------------------------------ sound
 def sound_plan(tl: Timeline, music_profile: str = "tiptoe", seed: str = "film") -> dict:
-    sfx: list[dict] = []
-
-    def add(name: str, at: float, db: float, dur: float | None = None):
-        item = {"sfx": name, "at": round(max(0.0, at), 3), "volume_db": db}
-        if dur:
-            item["duration"] = dur
-        sfx.append(item)
-
-    for i, s in enumerate(tl.shots):
-        d = s.end - s.start
-        if s.type == "screen_doc":
-            last = -1.0
-            for t, name in tl.tracks[s.id].sounds:
-                if t - last < 0.055:      # a key every frame or two is enough; more sounds like rain
-                    continue
-                last = t
-                add(SFX_NAME.get(name, name) if name != "click" else "click", s.start + t, -27 if name == "click" else -22, 0.12)
-            if s.effect == "lid_close":
-                add("thud_soft", s.start + 0.38 * d + max(0.4, 0.34 * d) * 0.92, -16)
-        elif s.type == "phone_notify":
-            for k, p in enumerate(g.phone_pulses(s, d)):
-                add("phone_buzz", s.start + p, -20, 0.55)
-                if k == 0 and s.sfx == "chime":
-                    add("chime", s.start + p + 0.05, -22)
-        elif s.type == "clock":
-            for t in g.clock_ticks(s, d):
-                add("clock_tick", s.start + t, -21, 0.2)
-        elif s.sfx in SFX_NAME and s.sfx not in ("buzz", "tick", "click", "blip", "chime", "thud"):
-            # a key, buzz, tick or thud is heard only over the thing that makes it (pilot 2: a UI blip over the end card)
-            add(SFX_NAME[s.sfx], s.start + 0.05, -22)
-        # a soft air movement on cuts into a painted shot from a code shot, so the change of world is heard
-        if i > 0 and s.kind == "paint" and tl.shots[i - 1].kind == "code":
-            add("whoosh_small", s.start - 0.12, -30)
-    narr = [{"path": c["path"], "start": c["start"], "volume_db": 0.0} for c in tl.clips]
-    return {"duration": round(tl.end, 3), "narration": narr,
-            "music": {"profile": music_profile, "seed": seed, "volume_db": -19, "duck_db": -9, "fade_in": 1.5, "fade_out": 2.5},
-            "ambience": [{"name": "amb_room_night" if tl.time_of_day != "day" else "amb_room_soft", "start": 0.0,
-                          "duration": round(tl.end, 3), "volume_db": -33}],
-            "sfx": sfx, "target_lufs": -14.0, "true_peak_db": -1.0}
+    """The mixer's plan for an edit. It is read from the film timeline (film.timeline), where every sound is an event
+    anchored to the shot or action that makes it; this wrapper keeps the old call working."""
+    from . import timeline as ftl
+    return ftl.mix_plan(ftl.build(tl, music_profile=music_profile, music_seed=seed))
 
 
-def render(tl: Timeline, workdir: Path, name: str = "film", progress=None) -> dict:
+def render(tl: Timeline, workdir: Path, name: str = "film", progress=None, ft=None) -> dict:
+    """Build the film timeline (unless given), save it, read it back, check it, and render picture and sound from the
+    copy that was read back, so the saved file is exactly what was rendered."""
     from ..audio.mixer import render_mix
+    from . import timeline as ftl
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     video = workdir / f"{name}_video.mp4"
     audio = workdir / f"{name}_mix.wav"
     final = workdir / f"{name}.mp4"
-    vr = render_video(tl, video, progress)
-    plan = sound_plan(tl)
+    tl_path = workdir / ("timeline.json" if name == "film" else f"{name}_timeline.json")
+    ft = ft if ft is not None else ftl.build(tl)
+    checksum = ftl.save(ft, tl_path)
+    ft = ftl.load(tl_path)
+    problems = ftl.validate(ft)
+    if problems:
+        raise ftl.TimelineError("the film timeline is inconsistent: " + "; ".join(problems[:8]))
+    view = ftl.view(ft)
+    drift = ftl.rebuild_differences(ft)
+    if drift:
+        raise ftl.TimelineError("the drawers would not follow the film timeline: " + "; ".join(drift[:8]))
+    vr = render_video(view, video, progress, ft)
+    plan = ftl.mix_plan(ft)
     ar = render_mix(plan, audio)
-    mux(video, audio, final, duration=tl.end)
+    mux(video, audio, final, duration=ftl.seconds(ft.duration))
     video.unlink(missing_ok=True)
-    return {"path": str(final), "video": vr, "audio": ar, "sound_plan": plan}
+    return {"path": str(final), "video": vr, "audio": ar, "sound_plan": plan,
+            "timeline": {"path": str(tl_path), "checksum": checksum, "problems": problems, **ftl.summary(ft)}}

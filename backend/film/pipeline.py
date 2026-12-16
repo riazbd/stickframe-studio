@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 
 from ..core.logging_setup import get_logger
 from . import editor, planner, qc
+from . import timeline as film_timeline
 from .beats import make_beats, place_clips, shot_bounds, words_for
 from .graphics import look_for
 from .paint import Painter
@@ -94,8 +95,12 @@ def make_film(title: str, segments: list[dict], workdir: Path, fmt: str = "short
     # 4. edit
     tl = editor.Timeline(shots=shots, beats=beats, words=words, clips=clips, end=end, W=W, H=H, time_of_day=pl["time_of_day"])
     editor.prepare(tl, fmt)
+    # Phase C: one film timeline holds every picture, caption, voice, music, ambience and sound event; the render reads
+    # only the copy saved in timeline.json
+    voices = {s["id"]: s["voice"] for s in segments if s.get("voice")}
+    ft = film_timeline.build(tl, fmt, voices=voices or None, title=title, seed=seed)
     t_render = time.time()
-    rr = editor.render(tl, workdir, "film")
+    rr = editor.render(tl, workdir, "film", ft=ft)
     render_s = time.time() - t_render
     video = Path(rr["path"])
     # 5. checks
@@ -115,7 +120,7 @@ def make_film(title: str, segments: list[dict], workdir: Path, fmt: str = "short
         "resources": {"paint_s": round(paint_s, 1), "render_s": round(render_s, 1), "total_s": round(time.time() - t0, 1),
                       "frame_vision_answers": vision_calls, "painting_vision_checks": painter.stats.get("vision_calls", 0)},
         "audio": {k: rr["audio"].get(k) for k in ("integrated_lufs", "true_peak_dbtp", "voice_to_bed_db")},
-        "raw_plan": pl["raw"],
+        "raw_plan": pl["raw"], "timeline": rr["timeline"],
     }
     (workdir / "report.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     say(f"film done: {report['summary']}")
