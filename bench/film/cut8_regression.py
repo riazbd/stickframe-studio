@@ -113,6 +113,14 @@ def main(root: str, base: str, plan_name: str, seed: str, out_name: str) -> dict
         "todays_word_timing_matches_cut8": today_same,
         "resources": {"wall_s": round(wall, 1), **rep["resources"], "baseline": base_rep["resources"]},
     }
+    import resource
+    me, kids = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
+    res["resources"]["peak_rss_mb"] = {"python": round(me.ru_maxrss / 1024, 1), "largest_child": round(kids.ru_maxrss / 1024, 1)}
+    res["resources"]["cpu_s"] = {"python": round(me.ru_utime + me.ru_stime, 1), "children": round(kids.ru_utime + kids.ru_stime, 1)}
+    try:
+        res["resources"]["container_memory_peak_mb"] = round(int(Path("/sys/fs/cgroup/memory.peak").read_text()) / 2**20, 1)
+    except (OSError, ValueError):
+        pass
     res["audio_pcm_md5"]["identical"] = res["audio_pcm_md5"]["baseline"] == res["audio_pcm_md5"]["new"]
     res["mix_wav_sha256"]["identical"] = res["mix_wav_sha256"]["baseline"] == res["mix_wav_sha256"]["new"]
     (out_p / "regression.json").write_text(json.dumps(res, indent=1, default=str))
