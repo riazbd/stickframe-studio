@@ -1,5 +1,8 @@
 # Unified audiovisual timeline
 
+Built in Phase C on 2026-12-16 (`backend/film/timeline.py`). The schema as built uses integer ticks instead of the
+seconds sketched below; see PHASE_C_FILM_TIMELINE.md for the schema, the cut 8 regression and the limits.
+
 Phase A document 6 of 9. Labels as in AUTONOMOUS_FILM_PRODUCTION_ARCHITECTURE.md section 0.
 
 ## 1. Current state (forensic)

@@ -6,6 +6,9 @@ only planned, the text says so.
 
 The owner accepted **cut 8** as the current experimental pilot baseline on 2026-12-15. No cut 9 is planned yet.
 
+**Updated 2026-12-16 for Phase C (the film timeline): see section 22.** Sections 1 to 21 describe the state on
+2026-12-15 and are kept as they were.
+
 ---
 
 ## 1. Branch and commit
@@ -537,3 +540,63 @@ The owner decided that the studio login is enough for the public-hostname path. 
 - **Dev box isolation:** sufficient for the next architecture phase. The dev box can't write production files, can't reach the live app or its proxy from inside the server, and holds no login. It can reach the public login page like any visitor, which is accepted exposure (21.1).
 - **Open production findings, outside the dev box and for the owner to decide:** no login rate limiting at the server (check 4); no authorization or in-app authentication (check 3); and other projects' containers on the shared network can reach the app without a login (check 3). None of these was changed.
 - **Owner decision, 2026-12-15 19:56 UTC:** the missing login rate limit (check 4) is kept as a known issue. It does not block the next architecture phase. Nothing was changed for it.
+
+## 22. Phase C: the film timeline (2026-12-16, 06:44 to 07:30 UTC)
+
+Approved by the owner on 2026-12-16 06:44 UTC. Branch `redesign/illustrated-film` only; nothing merged, deployed or
+published; production still paused; free resources only; TTS choice and tuning unchanged; no Creative Director work.
+Full write-up: `docs/PHASE_C_FILM_TIMELINE.md`.
+
+### 22.1 Branch and commits
+
+| Item | Value |
+| --- | --- |
+| Branch | `redesign/illustrated-film`, 45 commits ahead of `main` with this document, 0 behind |
+| `main` | unchanged at `54cdfdc` |
+| Phase C code | `a6bad11` (timeline, renderer and mixer on it, tests), `1708003` and `610df56` (regression runner), `56eba53` (sync figures) |
+| Dev container `/src` | pulled to the branch head |
+
+### 22.2 What exists now
+
+- `backend/film/timeline.py`: one timeline with 11 tracks (narration, words, beats, picture, captions, transitions,
+  actions, music, ambience, foley, sfx) on integer ticks (48,000 a second; 1,600 a frame), saved as `timeline.json`
+  with a checksum, validated and rebuild-checked before every render.
+- `editor.render` renders only from the timeline it has just read back; `editor.sound_plan` is a wrapper over it;
+  `make_film` adds `report.json["timeline"]` (path, checksum, problems, event counts).
+
+### 22.3 Cut 8 regression
+
+Rendered again through the timeline into `/work/pilot/run8c_timeline` (comparison in its `regression.json`): the MP4 is
+**byte for byte identical** to `/work/pilot/run8b/film.mp4` (SHA-256 `f196de7a…40e7b3f`); all 1,880 decoded frames, the
+decoded audio, every AAC packet and `film_mix.wav` match; shots, boundaries, beats, words, loudness and duration
+(62.65 s) are equal; the 22 picture and sound checks pass as before.
+
+### 22.4 Tests
+
+558 passed, 1 skipped in the fast suite (13 new timeline tests, 2 of them slow, all passing locally; the timeline and
+film files pass on the dev container too). A pre-existing clash between the old puppet renderer's slow tests and the
+film and painting tests (same result on `bb776ab`) is described in PHASE_C_FILM_TIMELINE.md section 4.1.
+
+### 22.5 Resources
+
+Cut 8 through the timeline: render 557 s, whole run 600 s on 1 CPU; container memory at most 882 MB of 1.2 GB; the
+timeline's own work (build, save, load, checks) takes under 0.1 s. Nothing paid was used; no network calls were made by
+the regression run.
+
+### 22.6 Limits carried forward
+
+Cut 8's word times are estimates (made before Phase B); the mixer still converts seconds itself (kept for identical
+audio; up to one sample early); within-shot animation is still computed by the drawers and checked against the
+timeline rather than read from it; Foley cues are silent; music is one bed; voice style is not yet copied into the
+timeline; no J or L cuts. Details in PHASE_C_FILM_TIMELINE.md section 5.
+
+### 22.7 Safe next steps (each for the owner to approve; none started)
+
+1. Phase D groundwork on the timeline: let the drawers read actions (typed keys, pulses, pose changes) from the
+   timeline instead of computing them, with cut 8 identity as the test.
+2. Move the mixer to read sample positions from the timeline (changes 8 of cut 8's 85 effects by one sample; would
+   be shown as a measured, deliberate difference).
+3. A short test film from Phase B narration, so a timeline with measured word times (`time_source:
+   forced_alignment`) is rendered and checked end to end.
+4. Then the Creative Director and world-building work (Phase D) writing into this timeline.
+

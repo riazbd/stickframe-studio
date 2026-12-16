@@ -1,4 +1,8 @@
-# Phase C plan: one timeline for the whole film (prepared 2026-12-15, not started)
+# Phase C plan: one timeline for the whole film (prepared 2026-12-15)
+
+Superseded on 2026-12-16 by the owner's broader Phase C request; what was built and measured is in
+PHASE_C_FILM_TIMELINE.md. Steps 1 and 3 to 6 below are covered there; the narration builder from studio segments
+(step 1's voice details) is listed there as a limitation.
 
 Branch `redesign/illustrated-film` only. Nothing is merged, deployed or published, and production stays paused.
 Free resources only. This phase does not build the Creative Director, World Building or Sound Design work (Phases D

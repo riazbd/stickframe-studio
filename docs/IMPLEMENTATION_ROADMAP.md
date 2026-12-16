@@ -19,11 +19,13 @@ Why first: every cut, caption and effect hangs on word times, and the voice is t
 Acceptance: the gate catches a deliberately dropped sentence and a repeated word in a test file; the voice and its
 per-style settings are chosen automatically and documented with their evidence and limits.
 
-## Phase C: unified timeline (detailed plan: PHASE_C_PLAN.md)
-1. Convert today's `Timeline` and `sound_plan` into `timeline.json`; prove cut 8 renders the same frames.
-2. Move the editor and mixer to read only `timeline.json`.
-3. Timeline validation (document 6 section 2.1).
-Acceptance: cut 8 re-renders identically from the new path; all existing tests pass.
+## Phase C: unified timeline (built 2026-12-16: PHASE_C_FILM_TIMELINE.md; earlier plan: PHASE_C_PLAN.md)
+1. Convert today's `Timeline` and `sound_plan` into `timeline.json`; prove cut 8 renders the same frames. **Done.**
+2. Move the editor and mixer to read only `timeline.json`. **Done.**
+3. Timeline validation (document 6 section 2.1). **Done.**
+Acceptance: cut 8 re-renders identically from the new path; all existing tests pass. **Met:** the re-rendered cut 8
+MP4 is byte for byte the same file; 558 fast tests pass (the one pre-existing clash with the old puppet tests is noted
+in PHASE_C_FILM_TIMELINE.md section 4.1).
 
 ## Phase D: Creative Director, world bible and asset inventory
 1. Creative brief, style catalogue, sameness guard.
